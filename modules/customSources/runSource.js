@@ -55,7 +55,7 @@ async function runSource(sourceId, deps = {}) {
       if (cut.pieces.length === 0) {
         result = { status: 'failed', message: `${check.message} No pieces could be made from the text.`, documentId: null, pieceCount: 0 };
       } else {
-        const saved = await saveSource({ job, read, check, cut }, deps);
+        const saved = await saveSource({ job: { ...job, fileType: fetched.fileType || null }, read, check, cut }, deps);
         result = {
           status: check.status, // ok or warning
           message: [check.message, ...cut.notes, ...saved.notes].join(' '),

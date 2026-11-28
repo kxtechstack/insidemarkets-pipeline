@@ -27,6 +27,8 @@ const { SourceError } = require('../modules/customSources/sourceError');
 const { deleteSource, deleteClientSources } = require('../modules/customSources/deleteSource');
 const { checkAdmin, useAdminStore, useRunLoginSetting } = require('../modules/customSources/adminAccess');
 const { registerCustomSourcesRoute, useRouteFakes } = require('../modules/customSources/route');
+const { documentKind } = require('../modules/customSources/documentKind');
+const { openSource, readTicketFile } = require('../modules/customSources/openSource');
 
 let passed = 0;
 let failed = 0;
@@ -937,6 +939,7 @@ async function testSaveAndRun() {
   check('run text source: message has what was read, the pieces and the time', /^Read \d+ characters/.test(ok.message) && /Cut into \d+ pieces/.test(ok.message) && /\(\d+(\.\d)? s\)$/.test(ok.message), ok.message);
 
   const pdfRun = await runSource(id(13), runDeps);
+  check('run uploaded pdf: the search data keeps the file type (pdf), so the chat can show the PDF badge', runQdrant.points().filter((p) => p.payload.source_id === id(13)).every((p) => p.payload.file_type === 'pdf') && runQdrant.points().some((p) => p.payload.source_id === id(13)));
   check('run uploaded pdf (little text per page): warning, still saved with page numbers', pdfRun.status === 'warning' && /per page/.test(pdfRun.message) && runQdrant.points().some((p) => p.payload.source_id === id(13) && p.payload.page_from >= 1), pdfRun.message);
   check('run uploaded pdf: the left-out headers are in the log message', /Left out parts marked as not content/.test(logOf(13)[0].error_message));
 
@@ -1279,6 +1282,83 @@ async function testDeleteAndAccess() {
   }
 }
 
+// ── 29 Nov: the kind of a document (badge) and opening it from the chat ──
+async function testOpenSource() {
+  console.log('\nOpen a document from the chat (documentKind.js, openSource.js, route.js)');
+  const k = (a) => documentKind(a);
+  check('kind: pdf, Word, PowerPoint, Excel and website from the file type; a typed note cannot be opened',
+    k({ fileType: 'pdf', sourceType: 'pdf' }).label === 'PDF' && k({ fileType: 'docx', sourceType: 'pdf' }).label === 'Word' && k({ fileType: 'pptx' }).label === 'PowerPoint' &&
+    k({ fileType: 'xlsx' }).label === 'Excel' && k({ fileType: 'html', sourceType: 'website' }).label === 'Website' &&
+    k({ fileType: 'text', sourceType: 'text' }).label === 'Note' && k({ fileType: 'text', sourceType: 'text' }).canOpen === false && k({ fileType: 'pdf' }).canOpen === true);
+  check('kind: pieces saved before 29 Nov (no file type) use the admin console type; unknown = "Document"',
+    k({ sourceType: 'website' }).label === 'Website' && k({ sourceType: 'pdf' }).label === 'PDF' && k({ sourceType: 'text' }).label === 'Note' && k({ sourceType: 'file' }).label === 'Document' && k({}).label === 'Document');
+
+  const C1 = '11111111-1111-4111-8111-111111111111';
+  const C2 = '22222222-2222-4222-8222-222222222222';
+  const sid = (n) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`;
+  const files = { [`${C1}/niq.pdf`]: Buffer.from('%PDF-1.4 niq'), [`${C1}/plan.docx`]: Buffer.from('PK docx') };
+  const db = memoryDb({ 'admin.custom_data_sources': [
+    { id: sid(1), client_id: C1, source_name: 'NIQ-State-of-Beauty-2026', source_type: 'pdf', storage_path: `${C1}/niq.pdf` },
+    { id: sid(2), client_id: C1, source_name: 'Plan 2027', source_type: 'pdf', storage_path: `${C1}/plan.docx` },
+    { id: sid(3), client_id: C1, source_name: 'cosmetics', source_type: 'website', url_or_path: 'https://en.wikipedia.org/wiki/Cosmetics' },
+    { id: sid(4), client_id: C1, source_name: 'Report link', source_type: 'pdf', url_or_path: 'https://example.com/report.pdf' },
+    { id: sid(5), client_id: C1, source_name: 'Notes', source_type: 'text', text_content: 'hello' },
+    { id: sid(6), client_id: C2, source_name: 'Other client file', source_type: 'pdf', storage_path: `${C2}/x.pdf` },
+    { id: sid(7), client_id: C1, source_name: 'Bad link', source_type: 'website', url_or_path: 'javascript:alert(1)' },
+  ] }, {}, files);
+  db.storage = { from() { return { async download(p) { return p in files ? { data: { arrayBuffer: async () => files[p] }, error: null } : { data: null, error: { message: 'Object not found' } }; } }; } };
+  const deps = { db };
+  const status = async (fn) => { try { await fn(); return 'OK'; } catch (e) { return e.status; } };
+
+  const pdf = await openSource({ sourceId: sid(1), clientId: C1 }, deps);
+  const docx = await openSource({ sourceId: sid(2), clientId: C1 }, deps);
+  check('open an uploaded file: a backend file link with a long random ticket, the WHOLE document (no page part)',
+    /^\/custom-source\/file\/[A-Za-z0-9_-]{30,}$/.test(pdf.path) && /^\/custom-source\/file\/[A-Za-z0-9_-]{30,}$/.test(docx.path) && pdf.path !== docx.path && !pdf.url, JSON.stringify([pdf, docx]));
+  const web = await openSource({ sourceId: sid(3), clientId: C1 }, deps);
+  const link = await openSource({ sourceId: sid(4), clientId: C1 }, deps);
+  check('open a website or a PDF link: its address as saved (the whole page or file)', web.url === 'https://en.wikipedia.org/wiki/Cosmetics' && link.url === 'https://example.com/report.pdf', JSON.stringify([web, link]));
+  check('open: another client\'s document = 404 "not found" (never "not yours"); a typed note = 400; a javascript: link = 400; a bad id = 400; a missing one = 404',
+    (await status(() => openSource({ sourceId: sid(6), clientId: C1 }, deps))) === 404 && (await status(() => openSource({ sourceId: sid(5), clientId: C1 }, deps))) === 400 &&
+    (await status(() => openSource({ sourceId: sid(7), clientId: C1 }, deps))) === 400 && (await status(() => openSource({ sourceId: 'x', clientId: C1 }, deps))) === 400 &&
+    (await status(() => openSource({ sourceId: sid(99), clientId: C1 }, deps))) === 404);
+  const pdfFile = await readTicketFile(pdf.path.split('/').pop(), deps);
+  const docxFile = await readTicketFile(docx.path.split('/').pop(), deps);
+  check('the ticket gives the file: a PDF shows in the browser (inline), a Word file downloads with its name; an unknown ticket = 404 "expired"',
+    pdfFile.contentType === 'application/pdf' && pdfFile.inline && pdfFile.bytes.toString() === '%PDF-1.4 niq' && pdfFile.fileName === 'NIQ-State-of-Beauty-2026.pdf' &&
+    /wordprocessingml/.test(docxFile.contentType) && !docxFile.inline && docxFile.fileName === 'Plan 2027.docx' &&
+    (await status(() => readTicketFile('made-up-ticket', deps))) === 404, JSON.stringify([pdfFile.fileName, docxFile.fileName]));
+
+  // the addresses, with the dashboard login faked
+  const express = require('express');
+  const app = express();
+  app.use(express.json());
+  useRouteFakes({
+    whoIsAsking: async (req) => { const t = String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''); if (t === 'user-c1') return { clientId: C1 }; const e = new Error('Please log in again.'); e.httpStatus = 401; e.code = 'LOGIN_NEEDED'; throw e; },
+    openSource: (args) => openSource(args, deps),
+    readTicketFile: (ticket) => readTicketFile(ticket, deps),
+  });
+  registerCustomSourcesRoute(app);
+  const server = await new Promise((ok) => { const sv = app.listen(0, '127.0.0.1', () => ok(sv)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const post = (id, token, body) => fetch(`${base}/custom-source/open/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body || {}) });
+    const noLogin = await post(sid(1));
+    const other = await post(sid(6), 'user-c1');
+    const mine = await post(sid(1), 'user-c1');
+    const mineJson = await mine.json();
+    const file = await fetch(`${base}${mineJson.path}`);
+    const fileText = await file.text();
+    const gone = await fetch(`${base}/custom-source/file/made-up-ticket`);
+    check('Open address: no login 401; another client\'s document 404; my PDF -> a path; the path gives the PDF (inline, not cached); an unknown ticket 404',
+      noLogin.status === 401 && other.status === 404 && mine.status === 200 && /^\/custom-source\/file\//.test(mineJson.path) &&
+      file.status === 200 && file.headers.get('content-type') === 'application/pdf' && /^inline/.test(file.headers.get('content-disposition')) && /no-store/.test(file.headers.get('cache-control')) && fileText === '%PDF-1.4 niq' &&
+      gone.status === 404, JSON.stringify([noLogin.status, other.status, mine.status, file.status, gone.status]));
+  } finally {
+    server.close();
+    useRouteFakes(null);
+  }
+}
+
 async function main() {
   await testReceiveSource();
   await testFetchSource();
@@ -1289,6 +1369,7 @@ async function main() {
   await testSearch();
   await testReadPdf();
   await testDeleteAndAccess();
+  await testOpenSource();
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;

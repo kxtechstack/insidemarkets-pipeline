@@ -152,6 +152,7 @@ async function saveSource({ job, read, check, cut }, deps = {}) {
         piece_no: row.piece_no,
         source_name: job.sourceName,
         source_type: job.sourceType,
+        file_type: job.fileType || null, // pdf, docx, html ... (the badge on the screen)
         title: read.title || job.sourceName,
         heading: pieces[i].heading,
         sheet: pieces[i].sheet,

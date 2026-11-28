@@ -211,4 +211,18 @@ module.exports = {
   CUSTOM_MAX_WORD_PLACE: 2,
   // What the screen and the AI call these sources
   CUSTOM_MODULE_NAME: 'Your documents',
+  // A document says who or where it is about on its cover: a piece passes a
+  // company / place asked when it names it, or when the first this-many
+  // pieces of its document do (a 10-K page says "we", its cover says "Meta")
+  CUSTOM_COVER_PIECES: 3,
+  // An AI job reads at most max_items_to_ai (25) news items, as before; the
+  // client's document pieces get their OWN places on top, at most this many
+  // (so news never loses a place to a document, and a page found always
+  // reaches the AI: doccheck 29 Nov, NIQ page 8 was found but ranked 20th)
+  CUSTOM_MAX_TO_AI: 8,
+  // A document piece is already cut to at most 200 words (customSources),
+  // so the checks and the AI read it whole, up to this many letters (news:
+  // ITEM_TEXT_CHARS / AI_ITEM_CHARS 600, as before). doccheck 29 Nov #19:
+  // "We expect 2022 capital expenditures ..." was after letter 600.
+  CUSTOM_ITEM_CHARS: 2500,
 };

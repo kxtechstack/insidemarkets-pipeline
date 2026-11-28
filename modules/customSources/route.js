@@ -23,12 +23,24 @@
  *   Removes every source of one client (call it BEFORE deleting the client).
  *   Always needs an admin login.
  *   200 { deleted: true, sources, files, notes }, 400, 401, 403, 409, 500
+ *
+ * POST /custom-source/open/:sourceId
+ *   The dashboard (a click on a document source in the chat). Needs the
+ *   dashboard login (the same check as the chat: the client comes from the
+ *   login). 200 { url } (a website or link) or { path } (an uploaded file:
+ *   open API address + path), 400 (a typed note), 401, 403, 404
+ *
+ * GET /custom-source/file/:ticket
+ *   The uploaded file of a ticket from /open (works for 10 minutes).
+ *   A PDF shows in the browser, other files download. 404 when expired.
  */
 
 const { createClient } = require('@supabase/supabase-js');
 const { runSource, isRunning } = require('./runSource');
 const { deleteSource, deleteClientSources, isDeleting } = require('./deleteSource');
 const { adminOrStop } = require('./adminAccess');
+const { openSource, readTicketFile } = require('./openSource');
+const { whoIsAsking } = require('../dynamicRag/chatAccess');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -68,6 +80,34 @@ function registerCustomSourcesRoute(app) {
     // In the background. runSource always reports, also when it fails.
     pick('runSource', runSource)(sourceId).catch((e) => console.error(`[CustomSources] Background run of ${sourceId} broke:`, e));
     return undefined;
+  });
+
+  // 29 Nov: open a client document from the chat's sources
+  app.post('/custom-source/open/:sourceId', async (req, res) => {
+    let who;
+    try {
+      who = await pick('whoIsAsking', whoIsAsking)(req);
+    } catch (e) {
+      return res.status(e.httpStatus || 401).json({ error: e.message, code: e.code || null });
+    }
+    try {
+      return res.json(await pick('openSource', openSource)({ sourceId: req.params.sourceId, clientId: who.clientId }));
+    } catch (e) {
+      return sendError(res, e);
+    }
+  });
+
+  app.get('/custom-source/file/:ticket', async (req, res) => {
+    try {
+      const f = await pick('readTicketFile', readTicketFile)(req.params.ticket);
+      res.setHeader('Content-Type', f.contentType);
+      res.setHeader('Content-Disposition', `${f.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.fileName)}`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(f.bytes);
+    } catch (e) {
+      return res.status(e.status || 500).type('text/plain').send(e.message);
+    }
   });
 
   // (before "/:sourceId", so "client" is never read as a source id)

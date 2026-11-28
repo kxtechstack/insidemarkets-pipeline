@@ -5118,16 +5118,23 @@ async function testCustomInChat() {
   const { sourceBook } = require('../modules/dynamicRag/generateAnswer');
   const understood = { client: { company_name: 'Lumière Beauty Group', industry: 'Cosmetics', competitors: ['Lancôme'] }, companies: [], question_text: 'test question' };
   const MODS = ['policy', 'market', 'outlook', 'competitor'];
-  const hit = (n, extra = {}) => ({ score: 0.03, meaningScore: 0.7, wordPlace: null, sourceId: 'src-1', documentId: 'doc-1', sourceName: 'NIQ State of Beauty', title: 'NIQ State of Beauty', heading: `Part ${n}`, sheet: null, pageFrom: n, pageTo: n, pieceNo: n, pieceId: `piece-${n}`, text: `Document text number ${n} about cosmetics rules.`, url: null, publishedAt: '2025-03-01T00:00:00Z', readAt: null, ...extra });
+  const hit = (n, extra = {}) => ({ score: 0.03, meaningScore: 0.7, wordPlace: null, sourceId: 'src-1', documentId: 'doc-1', sourceName: 'NIQ State of Beauty', title: 'NIQ State of Beauty', heading: `Part ${n}`, sheet: null, pageFrom: n, pageTo: n, pieceNo: n, pieceId: `piece-${n}`, sourceType: 'pdf', fileType: 'pdf', text: `Document text number ${n} about cosmetics rules.`, url: null, publishedAt: '2025-03-01T00:00:00Z', readAt: null, ...extra });
   let calls = [];
-  const go = async ({ on, hits = [], fail = false, inputs = {} }) => {
-    const st = fakeStep9Store();
+  let coverCalls = [];
+  const go = async ({ on, hits = [], fail = false, inputs = {}, covers = null, coverFail = false, byQuestion = null, storeOpts = {}, tasks: moreTasks = null, u = understood }) => {
+    const st = fakeStep9Store(storeOpts);
     calls = [];
-    st.searchCustom = async (args) => { calls.push(args); if (fail) throw new Error('Qdrant is down'); return { results: hits, wordSearch: 'on' }; };
+    coverCalls = [];
+    st.searchCustom = async (args) => {
+      calls.push(args);
+      if (fail === true || (fail === 'question' && args.question === u.question_text)) throw new Error('Qdrant is down');
+      return { results: byQuestion && args.question === u.question_text ? byQuestion : hits, wordSearch: 'on' };
+    };
+    st.readCustomCovers = async (args) => { coverCalls.push(args); if (coverFail) throw new Error('db down'); return (covers || []).filter((c) => args.documentIds.includes(c.document_id)); };
     runner.useStore(st);
     runner.useCustomSources(on);
-    const tasks = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'cosmetics rules', modules: MODS, ...inputs }, depends_on: [] }];
-    const out = await runner.runWorkflow({ status: 'approved', batches: [['T1']] }, { tasks }, understood, { client_id: st.clientId }, { aiBudget: 10 });
+    const tasks = moreTasks || [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'cosmetics rules', modules: MODS, ...inputs }, depends_on: [] }];
+    const out = await runner.runWorkflow({ status: 'approved', batches: tasks.map((t) => [t.task_id]) }, { tasks }, { ...u }, { client_id: st.clientId }, { aiBudget: 10 });
     runner.useCustomSources(null);
     return out;
   };
@@ -5145,7 +5152,7 @@ async function testCustomInChat() {
     const d = docs(out);
     return (d.length === 2 && d[0].source_id === 'custom:piece-1' && d[0].document.page_from === 1 && d[0].title === 'NIQ State of Beauty · Part 1 · page 1' &&
       d.map((it) => it.document.piece_no).join() === '1,3' && o.removed.reasons['documents: not close enough to the question'] === 1 &&
-      /2 pieces of the client's own documents added \(NIQ State of Beauty\)/.test(o.note) && calls[0].clientId === 'client-1' && calls[0].question === 'cosmetics rules') || { d, o: o.note, r: o.removed, calls };
+      /2 pieces of the client's own documents added \(NIQ State of Beauty\)/.test(o.note) && calls.every((c) => c.clientId === 'client-1') && calls.some((c) => c.question === 'cosmetics rules') && calls.some((c) => c.question === 'test question')) || { d, o: o.note, r: o.removed, calls };
   });
   await check('Custom sources ON: a document piece goes among the news by closeness (0.7 after the 0.81 and 0.77 news, before the 0.62 one)', async () => {
     const out = await go({ on: true, hits: [hit(1)] });
@@ -5171,11 +5178,76 @@ async function testCustomInChat() {
     const nr = niq.results.T1.output.removed.reasons;
     const niqPlace = await go({ on: true, inputs: { date_from: '2026-01-01', date_to: '2026-12-31', countries: ['United Arab Emirates'] }, hits: [
       hit(1, { publishedAt: null, sourceName: 'NIQ State of Beauty 2026', title: 'NIQ State of Beauty 2026', text: 'Skincare in Japan.' })] });
-    return (docs(place).map((it) => it.document.piece_no).join() === '1' && pr['documents: do not name the place asked'] === 1 &&
+    return (docs(place).map((it) => it.document.piece_no).join() === '1' && pr['documents: neither the piece nor its cover names the place asked'] === 1 &&
       docs(dates).map((it) => it.document.piece_no).join() === '1' && dr['documents: no date, and no year of the period asked in the document'] === 1 && dr['documents: outside the dates asked'] === 1 &&
       docs(niq).map((it) => it.document.piece_no).join() === '1,3' && nr['documents: no date, and no year of the period asked in the document'] === 1 &&
       docs(niqPlace).length === 0) ||
       { p: docs(place).length, pr, d: docs(dates).length, dr, n: docs(niq).map((it) => it.document.piece_no), nr, np: docs(niqPlace).length };
+  });
+  await check('Custom sources ON: a company asked ("Meta revenue 2021"): a 10-K page that says "we" passes when the COVER of its document names the company; a document whose cover does not name it is left out; no company asked -> the covers are never read', async () => {
+    const tenK = hit(52, { documentId: 'doc-10k', sourceName: '2021-Annual-Report', title: '2021-Annual-Report', publishedAt: null, text: 'Revenue was $117,929 million in 2021. Headcount was 71,970.' });
+    const other = hit(7, { documentId: 'doc-niq', sourceName: 'NIQ-State-of-Beauty-2026', title: 'NIQ-State-of-Beauty-2026', publishedAt: null, text: 'Beauty value grew 10% in 2021.' });
+    const covers = [{ document_id: 'doc-10k', text: 'FORM 10-K Meta Platforms, Inc. Exact name of registrant' }, { document_id: 'doc-niq', text: 'State of Beauty NielsenIQ' }];
+    const out = await go({ on: true, inputs: { companies: ['Meta'], date_from: '2021-01-01', date_to: '2021-12-31' }, hits: [tenK, other], covers });
+    const r = out.results.T1.output.removed.reasons;
+    const plain = await go({ on: true, hits: [tenK], covers });
+    const plainCoverReads = coverCalls.length;
+    const broken = await go({ on: true, inputs: { companies: ['Meta'] }, hits: [tenK], covers, coverFail: true });
+    return (docs(out).map((it) => it.document.piece_no).join() === '52' && r['documents: neither the piece nor its cover names the company asked'] === 1 &&
+      plainCoverReads === 0 && docs(plain).length === 1 &&
+      docs(broken).length === 0 && /the covers could not be read \(db down\)/.test(broken.results.T1.output.note)) ||
+      { kept: docs(out).map((it) => it.document.piece_no), r, plain: docs(plain).length, broken: broken.results.T1.output.note };
+  });
+  await check('29 Nov (doccheck #19): the documents are searched with the USER\'S QUESTION too (it keeps the year the search words drop): a piece only that search finds is kept; it runs ONCE per question for all its searches; one of the two failing is noted, the other still used', async () => {
+    const yearPiece = hit(53, { pieceId: 'piece-capex', text: 'We expect 2022 capital expenditures to be in the range of $29-34 billion.' });
+    const twoSearches = [0, 1].map((k) => ({ task_id: `T${k + 1}`, capability: 'retrieve_data', inputs: { query: k ? 'cosmetics bans' : 'cosmetics rules', modules: MODS }, depends_on: [] }));
+    const out = await go({ on: true, hits: [hit(1)], byQuestion: [yearPiece], tasks: twoSearches });
+    const asked = calls.filter((c) => c.question === 'test question').length;
+    const allCalls = calls.length;
+    const ids = (t) => out.results[t].output.items.filter((it) => it.module === 'custom').map((it) => it.source_id).join();
+    const half = await go({ on: true, hits: [hit(1)], byQuestion: [yearPiece], fail: 'question' });
+    return (asked === 1 && allCalls === 3 && ids('T1').includes('custom:piece-capex') && ids('T2').includes('custom:piece-capex') && ids('T1').includes('custom:piece-1') &&
+      docs(half).map((it) => it.source_id).join() === 'custom:piece-1' && /one of the two searches failed \(Qdrant is down\)/.test(half.results.T1.output.note)) ||
+      { asked, calls: allCalls, t1: ids('T1'), t2: ids('T2'), half: half.results.T1.output.note };
+  });
+  await check('29 Nov (doccheck #3): an AI job reads the best NEWS as before (at most 25), and the document pieces in their OWN places after them (at most 8): a page that ranks below all the news still reaches the AI, and no news loses its place to a document', async () => {
+    let prompt = '';
+    runner.usePrompts((id) => `PROMPT ${id}\n{{evidence}}`);
+    runner.useAi(async (messages) => { prompt = messages[0].content; return JSON.stringify({ facts: [] }); });
+    const low = [1, 2, 3].map((n) => hit(n, { meaningScore: 0.46 }));
+    const twoSearches = [0, 1].map((k) => ({ task_id: `T${k + 1}`, capability: 'retrieve_data', inputs: { query: k ? 'kuwait filler rules' : 'cosmetics rules', modules: MODS }, depends_on: [] }));
+    const tasks = [...twoSearches, { task_id: 'T3', capability: 'extract_facts', inputs: { evidence: ['T1.output', 'T2.output'], what_to_find: ['rules'] }, depends_on: ['T1', 'T2'] }];
+    const on = await go({ on: true, hits: low, tasks, storeOpts: { filler: 40 } });
+    const lines = prompt.split('\n').filter((l) => /^\[S\d+\]/.test(l));
+    const docLines = lines.filter((l) => l.includes("client's own document"));
+    const promptOn = prompt;
+    const off = await go({ on: false, tasks, storeOpts: { filler: 40 } });
+    const newsOff = prompt.split('\n').filter((l) => /^\[S\d+\]/.test(l));
+    const newsOn = lines.filter((l) => !l.includes("client's own document"));
+    return (docLines.length === 3 && newsOn.length >= 20 && newsOn.length === newsOff.length &&
+      newsOn.map((l) => l.replace(/^\[S\d+\] /, '')).join('|') === newsOff.map((l) => l.replace(/^\[S\d+\] /, '')).join('|') && on.results.T3.status === 'done') ||
+      { docs: docLines.length, newsOn: newsOn.length, newsOff: newsOff.length, sample: promptOn.slice(0, 300) };
+  });
+  await check('29 Nov (doccheck #19): a document piece is checked and given to the AI WHOLE (news still cut at 600 letters): "We expect 2022 capital expenditures ..." after letter 600 passes the year check for "2022" and is in the AI prompt', async () => {
+    let prompt = '';
+    runner.usePrompts((id) => `PROMPT ${id}\n{{evidence}}`);
+    runner.useAi(async (messages) => { prompt = messages[0].content; return JSON.stringify({ facts: [] }); });
+    const filler = 'We also saw a deceleration in our community growth rates as the size of our community continued to increase. '.repeat(7);
+    const long = hit(53, { publishedAt: null, sourceName: '2021-Annual-Report', title: '2021-Annual-Report', text: `${filler}We expect 2022 capital expenditures to be in the range of $29-34 billion.` });
+    const tasks = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'expected capital expenditures', modules: MODS, date_from: '2022-01-01', date_to: '2022-12-31' }, depends_on: [] },
+      { task_id: 'T2', capability: 'extract_facts', inputs: { evidence: ['T1.output'], what_to_find: ['capex'] }, depends_on: ['T1'] }];
+    const out = await go({ on: true, hits: [long], tasks });
+    const line = prompt.split('\n').find((l) => l.includes("client's own document")) || '';
+    const newsCut = prompt.split('\n').filter((l) => /^\[S\d+\]/.test(l) && !l.includes("client's own document")).every((l) => l.length < 1000);
+    return (filler.length > 600 && docs(out).length === 1 && /2022 capital expenditures to be in the range of \$29-34 billion/.test(line) && newsCut) ||
+      { kept: docs(out).length, note: out.results.T1.output.note, line: line.slice(-160) };
+  });
+  await check('29 Nov: a list answer shows a document as "name — PDF" once (no page, no "no date"), even when several of its pieces were found', async () => {
+    const answerer = require('../modules/dynamicRag/generateAnswer');
+    const out = await go({ on: true, hits: [hit(1), hit(2), hit(3)] });
+    const book = answerer.sourceBook(out);
+    const n = book.nums(['custom:piece-1'])[0];
+    return (n && book.nums(['custom:piece-2'])[0] === n && book.list[n - 1].title === 'NIQ State of Beauty' && book.list[n - 1].module_name === 'PDF') || book.list;
   });
   await check('Custom sources ON: the document search fails -> the news answer goes on (done), with a note; never a crash', async () => {
     const out = await go({ on: true, fail: true, hits: [hit(1)] });
@@ -5186,14 +5258,20 @@ async function testCustomInChat() {
     const out = await go({ on: true, hits: [] });
     return (docs(out).length === 0 && !/document/.test(out.results.T1.output.note || '')) || out.results.T1.output.note;
   });
-  await check('The answer\'s source list: a document piece is a source named "Your documents" with its document and page; news sources have document null', async () => {
-    const out = await go({ on: true, hits: [hit(4)] });
+  await check('The answer\'s source list (29 Nov): a document shows its KIND as the badge ("PDF", "Website", "Word") and only its NAME as the title (no page); the pieces of one document are ONE source (one number, the pages kept for the tests); a typed note cannot be opened; news sources have document null', async () => {
+    const out = await go({ on: true, hits: [hit(4), hit(9, { pageTo: 11 }), hit(5, { sourceId: 'src-web', documentId: 'doc-web', fileType: 'html', sourceType: 'website', sourceName: 'cosmetics', title: 'Cosmetics - Wikipedia', pageFrom: null, pageTo: null }),
+      hit(6, { sourceId: 'src-docx', documentId: 'doc-docx', fileType: 'docx', sourceName: 'Plan 2027' }), hit(7, { sourceId: 'src-note', documentId: 'doc-note', fileType: 'text', sourceType: 'text', sourceName: 'Notes' })] });
     const book = sourceBook(out);
-    const n = book.nums(['custom:piece-4'])[0];
-    const s = book.list[n - 1];
+    const num = (k) => book.nums([`custom:piece-${k}`])[0];
+    const src = (k) => book.list[num(k) - 1];
+    const s = src(4);
     const news = book.list[book.nums(['policy:p1'])[0] - 1];
-    return (s && s.module === 'custom' && s.module_name === 'Your documents' && s.document && s.document.page_from === 4 && s.document.name === 'NIQ State of Beauty' && s.card === null &&
-      news && news.document === null) || { s, news };
+    const both = book.nums(['custom:piece-4', 'custom:piece-9']);
+    return (s && s.module === 'custom' && s.module_name === 'PDF' && s.title === 'NIQ State of Beauty' && s.document.source_id === 'src-1' &&
+      num(4) === num(9) && both.length === 1 && s.document.pages.join() === '4,9,10,11' && s.same_link.includes('custom:piece-9') && s.document.can_open === true && s.card === null &&
+      src(5).module_name === 'Website' && src(5).title === 'cosmetics' && src(6).module_name === 'Word' && src(6).title === 'Plan 2027' && num(6) !== num(4) &&
+      src(7).module_name === 'Note' && src(7).document.can_open === false &&
+      news && news.document === null && news.module_name === 'Policy and Risk') || { s, w: src(5), n: src(7), news, both };
   });
 }
 
@@ -5927,15 +6005,15 @@ async function testStep10() {
       job('T4', 'analyse_risks', { evidence: ['T1.output'] }, ['T1']), job('T5', 'validate_evidence', { findings: ['T3.output', 'T4.output'] }, ['T3', 'T4'])], { aiOpts: { aiCalls: 1 } });
     return (/Offer a paraben-free range.*_\(idea to test\)_/.test(a.answer_text) && /\[Critical\] Halal certification costs/.test(a.answer_text) && a.sections.length === 2) || a.answer_text;
   });
-  await check('29 Nov: a point resting only on the client\'s documents (no date) says "(one-off event)", never "(one-off event,)"; the document is listed as "YOUR DOCUMENTS · name · heading · page" with "no date"', async () => {
-    const niq = { score: 0.03, meaningScore: 0.7, wordPlace: null, sourceId: 'src-1', documentId: 'doc-1', sourceName: 'NIQ State of Beauty 2026', title: 'NIQ State of Beauty 2026', heading: 'Beauty Sales Growth', pageFrom: 7, pageTo: 7, pieceNo: 3, pieceId: 'piece-3', text: 'Beauty value growth is strongest in developing markets.', url: null, publishedAt: null };
+  await check('29 Nov: a point resting only on the client\'s documents (no date) says "(one-off event)", never "(one-off event,)"; the document is listed as "PDF · name" (no page, no "no date")', async () => {
+    const niq = { score: 0.03, meaningScore: 0.7, wordPlace: null, sourceId: 'src-1', documentId: 'doc-1', sourceName: 'NIQ State of Beauty 2026', title: 'NIQ State of Beauty 2026', heading: 'Beauty Sales Growth', pageFrom: 7, pageTo: 7, pieceNo: 3, pieceId: 'piece-3', sourceType: 'pdf', fileType: 'pdf', text: 'Beauty value growth is strongest in developing markets.', url: null, publishedAt: null };
     replies = {
       dynamic_rag_job_patterns_v1: (t) => J({ patterns: [{ name: 'Growth led by developing markets', description: 'Developing markets grow fastest', sources: [code(t, 'NIQ State of Beauty')] }] }),
       dynamic_rag_answer_v1: 'no json',
     };
     const { a } = await answerFor([search('T1'), job('T2', 'identify_patterns', { evidence: ['T1.output'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])], { aiOpts: { aiCalls: 1 }, custom: [niq] });
     return (/Growth led by developing markets.*\(one-off event\)/.test(a.answer_text) && !/one-off event,\)/.test(a.answer_text) &&
-      /YOUR DOCUMENTS · NIQ State of Beauty 2026 · Beauty Sales Growth · page 7 — no date/.test(a.answer_text)) || a.answer_text;
+      /\[\d+\] PDF · NIQ State of Beauty 2026\n/.test(`${a.answer_text}\n`) && !/page 7/.test(a.answer_text) && !/no date/.test(a.answer_text)) || a.answer_text;
   });
   await check('A comparison is a table; a side with no news shows "no news found" in its cells and is listed in what was not found', async () => {
     replies = { dynamic_rag_job_compare_v1: (t) => J({ rows: [{ point: 'rules', cells: { A: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] }, B: { text: 'Halal rules', sources: [code(t, 'Saudi Arabia sets halal')] }, C: { text: '', sources: [] } } }], differences: [] }), dynamic_rag_answer_v1: 'x' };
@@ -6890,11 +6968,13 @@ const STEP9_REAL_QUESTIONS = [
 // must hold, or that the data has no answer (nothing_found). The full chat
 // runs on the server with the real AI. A failed question prints what each
 // search looked for and found, so the cause can be traced.
-async function testDbCheck() {
-  console.log('\nDB CHECK — questions whose answer is in the client data (full chat, real AI; takes about 20–30 minutes)');
+async function testDbCheck(file = 'dbCheckQuestions.json') {
+  console.log(file === 'dbCheckQuestions.json'
+    ? '\nDB CHECK — questions whose answer is in the client data (full chat, real AI; takes about 20–30 minutes)'
+    : `\nDOC CHECK — questions whose answer is in the client's own documents (${file}; full chat, real AI; DR_CUSTOM_SOURCES=on)`);
   const fs = require('fs');
   const path = require('path');
-  const bank = JSON.parse(fs.readFileSync(path.join(__dirname, 'dbCheckQuestions.json'), 'utf8'));
+  const bank = JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'));
   const lines = [];
   const out = (t = '') => { lines.push(t); };
   const byKind = {};
@@ -6925,6 +7005,16 @@ async function testDbCheck() {
     // group of title words = any source whose title holds all those words
     (t.expectTitles || []).forEach((words, g) => {
       if (!shown.some((x) => words.every((w) => String(x.title || '').toLowerCase().includes(String(w).toLowerCase())))) problems.push(`title group ${g + 1}: no source title with ${words.join(' + ')}`);
+    });
+    // 29 Nov: a piece of the client's own document, on one of the pages
+    // where the answer really is (no pages = any piece of that document)
+    (t.expectDocs || []).forEach((d, g) => {
+      const fits = (x) => x.module === 'custom' && x.document && String(x.document.name || x.title || '').toLowerCase().includes(String(d.doc).toLowerCase()) &&
+        (!(d.pages || []).length || d.pages.some((p) => (x.document.pages || [x.document.page_from]).includes(p)));
+      if (!shown.some(fits)) {
+        const docsShown = shown.filter((x) => x.module === 'custom').map((x) => `${(x.document && x.document.name) || x.title} p${x.document ? (x.document.pages || [x.document.page_from]).join('/') : '?'}`);
+        problems.push(`document ${g + 1}: no piece of "${d.doc}"${(d.pages || []).length ? ` on page ${d.pages.join('/')}` : ''} in the answer (documents shown: ${docsShown.join(', ') || 'none'})`);
+      }
     });
     const text = String(j.answer || '');
     for (const w of t.say || []) if (!text.toLowerCase().includes(String(w).toLowerCase())) problems.push(`the answer does not say "${w}"`);
@@ -6976,9 +7066,10 @@ async function testDbCheck() {
   for (const [kind, c] of Object.entries(byKind)) out(`   ${c.fail ? 'FAIL' : 'ok  '} ${kind}: ${c.pass} passed, ${c.fail} failed`);
   const dir = path.join(__dirname, 'logs');
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `dbcheck_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`);
-  fs.writeFileSync(file, `${lines.join('\n')}\n`, 'utf8');
-  console.log(`\nReport saved: ${file}`);
+  const name = file === 'dbCheckQuestions.json' ? 'dbcheck' : 'doccheck';
+  const report = path.join(dir, `${name}_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`);
+  fs.writeFileSync(report, `${lines.join('\n')}\n`, 'utf8');
+  console.log(`\nReport saved: ${report}`);
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -7626,13 +7717,14 @@ async function main() {
   const wanted = args.map(Number).filter(Boolean);
   // ("real" alone runs only the real-data Step 9 check, not every step)
   const wantDbCheck = args.includes('dbcheck');
+  const wantDocCheck = args.includes('doccheck');
   const wantBank = args.includes('bank');
   const wantBankMake = wantBank && args.includes('make');
   const wantBankRun = wantBank && args.includes('run');
-  const runAll = wanted.length === 0 && !wantBig && !wantBig5 && !wantBig6 && !wantBig7 && !wantShow && !wantRegistry && !wantAccess && !wantLlm && !args.includes('real') && !wantDbCheck && !wantBank;
+  const runAll = wanted.length === 0 && !wantBig && !wantBig5 && !wantBig6 && !wantBig7 && !wantShow && !wantRegistry && !wantAccess && !wantLlm && !args.includes('real') && !wantDbCheck && !wantDocCheck && !wantBank;
   const run = (n) => runAll || wanted.includes(n);
   const want9Real = args.includes('real');
-  const needsServer = [1, 2, 3, 5, 6, 7].some(run) || wantShow || want9Real || wantDbCheck || wantBankRun;
+  const needsServer = [1, 2, 3, 5, 6, 7].some(run) || wantShow || want9Real || wantDbCheck || wantDocCheck || wantBankRun;
 
   if (needsServer) {
     try {
@@ -7656,6 +7748,7 @@ async function main() {
     if (run(10) && !want9Real) await testStep10();
     if (want9Real) await testStep9Real();
     if (wantDbCheck) await testDbCheck();
+    if (wantDocCheck) await testDbCheck('docCheckQuestions.json');
     if (wantBankMake) await makeQuestionBank();
     if (wantBankRun) await runQuestionBank();
     if (wantBank && !wantBankMake && !wantBankRun) console.log('Use  bank make  (write the questions) or  bank run  (ask them).');

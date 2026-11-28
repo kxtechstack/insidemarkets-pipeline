@@ -168,6 +168,8 @@ async function searchCustomSources({ question, clientId, limit = SEARCH_LIMIT, s
       pageTo: p.page_to ?? null,
       pieceNo: p.piece_no,
       pieceId: p.piece_id || e.id,
+      sourceType: p.source_type || null,
+      fileType: p.file_type || null,
       text: p.text,
       url: p.url || null,
       publishedAt: p.published_at || null,

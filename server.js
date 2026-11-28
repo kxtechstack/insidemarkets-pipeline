@@ -1167,6 +1167,8 @@ registerCompetitiveRadarRoute(app);
 registerEmailAlertsRoute(app);
 registerVoiceOfMarketRoute(app);
 registerCustomSourcesRoute(app);
+const { registerUserAccessRoute } = require('./modules/userAccess/route');
+registerUserAccessRoute(app);
 
 app.listen(PORT, () => {
   console.log(`KX Pipeline server running on port ${PORT}`);

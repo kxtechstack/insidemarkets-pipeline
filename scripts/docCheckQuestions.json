@@ -1,0 +1,337 @@
+{
+ "about": "DI chat questions whose answer is in Lumiere's own documents (29 Nov 2026): NIQ-State-of-Beauty-2026 (pages checked by hand in the PDF), 2021-Annual-Report (Meta 10-K, PDF page numbers checked by hand), cosmetics (Wikipedia page, no pages). expectDocs: at least one source of the answer (Key Signals or other) is a piece of a document whose name holds 'doc', on one of 'pages' (no pages = any). say: words the answer text must hold. Run: node scripts/testDynamicRag.js doccheck (server running, DR_CUSTOM_SOURCES=on, playground on).",
+ "questions": [
+  {
+   "kind": "NIQ, number",
+   "q": "How fast is global beauty sales growing?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      7
+     ]
+    }
+   ],
+   "say": [
+    "10%"
+   ]
+  },
+  {
+   "kind": "NIQ, regions",
+   "q": "Which regions are driving beauty growth and where is it slowing?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      7
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "NIQ, online vs stores",
+   "q": "How fast is online beauty growing compared with stores?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      8
+     ]
+    }
+   ],
+   "say": [
+    "18%"
+   ]
+  },
+  {
+   "kind": "NIQ, social commerce",
+   "q": "What share of consumers have bought a product through TikTok Shop?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      10
+     ]
+    }
+   ],
+   "say": [
+    "22%"
+   ]
+  },
+  {
+   "kind": "NIQ, China",
+   "q": "How big are beauty livestream sales on Douyin in China?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      11
+     ]
+    }
+   ],
+   "say": [
+    "26"
+   ]
+  },
+  {
+   "kind": "NIQ, US channels (29 Nov: the chat could not plan this comparison; a planning limit, not documents)",
+   "q": "Is Amazon winning against beauty specialty stores in the US?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      12,
+      13
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "NIQ, categories (chart page 14: known limit)",
+   "q": "Which beauty categories are driving industry growth?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      14
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "NIQ, prices",
+   "q": "Are beauty prices rising globally?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      22,
+      25
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "NIQ, chart heading (indie vs conglomerate)",
+   "q": "In mass market beauty, are prices rising faster for conglomerate brands or indie brands?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      25
+     ]
+    }
+   ],
+   "say": [
+    "conglomerate"
+   ]
+  },
+  {
+   "kind": "NIQ, elasticity",
+   "q": "Does low price elasticity protect beauty from price increases?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      24
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "NIQ, digital shelf",
+   "q": "What are the keys to winning on the digital shelf?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      28,
+      29,
+      30,
+      31
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "NIQ, AI",
+   "q": "How will AI change shelf strategy for beauty brands?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      32
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "NIQ, trends with year",
+   "q": "What are the beauty market trends in 2026?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      3,
+      7,
+      15,
+      16
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "NIQ, place (columns on a chart page, may fail)",
+   "q": "What are the key beauty trends in Saudi Arabia?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      15
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "10-K, company + year, page says we",
+   "q": "What was Meta's revenue in 2021?",
+   "expectDocs": [
+    {
+     "doc": "Annual-Report",
+     "pages": [
+      52,
+      65,
+      66,
+      81,
+      94,
+      95
+     ]
+    }
+   ],
+   "say": [
+    "117"
+   ]
+  },
+  {
+   "kind": "10-K, company + year",
+   "q": "How many employees did Meta have at the end of 2021?",
+   "expectDocs": [
+    {
+     "doc": "Annual-Report",
+     "pages": [
+      11,
+      30,
+      52
+     ]
+    }
+   ],
+   "say": [
+    "71,970"
+   ]
+  },
+  {
+   "kind": "10-K, users",
+   "q": "How many daily active users did Facebook have in December 2021?",
+   "expectDocs": [
+    {
+     "doc": "Annual-Report",
+     "pages": [
+      51,
+      58
+     ]
+    }
+   ],
+   "say": [
+    "1.93"
+   ]
+  },
+  {
+   "kind": "10-K, segment loss (answer only in a table cell: known limit)",
+   "q": "How much money did Reality Labs lose in 2021?",
+   "expectDocs": [
+    {
+     "doc": "Annual-Report",
+     "pages": [
+      52,
+      66,
+      67,
+      68
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "10-K, outlook year",
+   "q": "What capital expenditures did Meta expect for 2022?",
+   "expectDocs": [
+    {
+     "doc": "Annual-Report",
+     "pages": [
+      53
+     ]
+    }
+   ],
+   "say": [
+    "29"
+   ]
+  },
+  {
+   "kind": "10-K, risk",
+   "q": "How did Apple iOS changes affect Meta's advertising revenue?",
+   "expectDocs": [
+    {
+     "doc": "Annual-Report",
+     "pages": [
+      18,
+      22,
+      52,
+      53
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "10-K, fact",
+   "q": "Where is Meta Platforms headquartered?",
+   "expectDocs": [
+    {
+     "doc": "Annual-Report",
+     "pages": [
+      2,
+      47
+     ]
+    }
+   ],
+   "say": [
+    "Menlo Park"
+   ]
+  },
+  {
+   "kind": "website, ingredients",
+   "q": "Which ingredients are commonly used in cosmetics products?",
+   "expectDocs": [
+    {
+     "doc": "cosmetics"
+    }
+   ]
+  },
+  {
+   "kind": "website, rules",
+   "q": "How are cosmetics regulated in the European Union?",
+   "expectDocs": [
+    {
+     "doc": "cosmetics"
+    }
+   ]
+  },
+  {
+   "kind": "website, definition",
+   "q": "What are the main types of cosmetics products?",
+   "expectDocs": [
+    {
+     "doc": "cosmetics"
+    }
+   ]
+  }
+ ]
+}

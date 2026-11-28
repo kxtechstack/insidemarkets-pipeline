@@ -43,7 +43,7 @@ const {
   SEARCH_MAX_PIECES, EXACT_READ_MAX_ROWS, TAGGED_MAX_SIGNALS, RARE_WORD_MAX_SIGNALS,
   JOB_PROMPT_IDS, AI_ITEM_CHARS, AI_MAX_FINDINGS_IN, CLUSTER_AI_MIN, ANSWER_AI_CALLS, AI_CALL_TIMEOUT_MS,
   REPORTED_LATER_DAYS, MIN_SUPPORTED, ANSWER_TEXT, POINT_SOURCES_CHECK_FROM,
-  CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME,
+  CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS,
 } = require('./chatConfig');
 const COMPARE_BY_CODE_POINT = ANSWER_TEXT.compare_by_code_point;
 
@@ -101,6 +101,13 @@ function realStore() {
     async searchCustom(args) {
       const { searchCustomSources } = require('../customSources/searchCustomSources');
       return searchCustomSources(args, { embed });
+    },
+    // the first pieces of these documents (their cover): [{ document_id, text }]
+    async readCustomCovers({ clientId, documentIds, pieces }) {
+      const { data, error } = await supabase.from('custom_source_pieces').select('document_id, heading, text')
+        .eq('client_id', clientId).in('document_id', documentIds).lte('piece_no', pieces);
+      if (error) throw new Error(error.message);
+      return (data || []).map((r) => ({ document_id: r.document_id, text: [r.heading, r.text].filter(Boolean).join(' ') }));
     },
     async searchPieces({ vector, clientId, moduleIds, dateFrom, dateTo, limit, offset = 0, only = null }) {
       const base = [{ key: 'client_id', match: { value: clientId } }, { key: 'module_id', match: { any: moduleIds } }];
@@ -911,19 +918,25 @@ const holdsWord = (it, words) => { const t = ` ${plain(`${it.title} ${it.text ||
 //     a close document piece is not cut off after 20 news
 //   - a problem never breaks the chat: the news answer goes on, with a note
 let customOn = null;
+// the search of the documents by the user's question, once per question
+// (key: the question's understood object, shared by all its searches)
+const questionSearches = new WeakMap();
 /** Tests: turn the documents search on / off; null = .env (DR_CUSTOM_SOURCES). */
 function useCustomSources(on) { customOn = on; }
 
 function customToItem(hit) {
+  const { documentKind } = require('../customSources/documentKind');
   const pages = hit.pageFrom == null ? '' : hit.pageFrom === hit.pageTo || hit.pageTo == null ? `page ${hit.pageFrom}` : `pages ${hit.pageFrom}-${hit.pageTo}`;
-  const title = [hit.sourceName || hit.title || 'Document', hit.heading, pages].filter(Boolean).join(' · ');
+  const name = hit.sourceName || hit.title || 'Document';
+  const title = [name, hit.heading, pages].filter(Boolean).join(' · ');
+  const kind = documentKind({ fileType: hit.fileType, sourceType: hit.sourceType });
   return {
     source_id: `custom:${hit.pieceId || `${hit.documentId}:${hit.pieceNo}`}`,
     module: 'custom',
     signal_id: hit.pieceId || null,
     article_id: null,
     title: cut(title, 200),
-    text: cutAtWord(hit.text || '', ITEM_TEXT_CHARS),
+    text: cutAtWord(hit.text || '', CUSTOM_ITEM_CHARS),
     date: dayOf(hit.publishedAt),
     url: hit.url || null,
     countries: [],
@@ -931,9 +944,15 @@ function customToItem(hit) {
     impact: null,
     group: null,
     score: hit.meaningScore == null ? null : Math.round(hit.meaningScore * 1000) / 1000,
+    // 29 Nov (Sneha): what the screen shows and opens: the document name as
+    // the title, the kind as the badge (PDF, Website, Word ...); a click opens
+    // the whole document (not a typed note)
     document: {
-      source_id: hit.sourceId, document_id: hit.documentId, name: hit.sourceName || hit.title || null,
+      source_id: hit.sourceId, document_id: hit.documentId, name,
       page_from: hit.pageFrom == null ? null : hit.pageFrom, page_to: hit.pageTo == null ? null : hit.pageTo, piece_no: hit.pieceNo,
+      kind: kind.kind, kind_label: kind.label, can_open: kind.canOpen,
+      // (Sneha, 29 Nov: no page on the screen, a click opens the whole document)
+      short_title: name, section: hit.heading || null,
     },
   };
 }
@@ -954,18 +973,61 @@ async function withCustomSources(out, inputs, ctx) {
   if (!on || !out || !Array.isArray(out.items) || typeof s.searchCustom !== 'function') return out;
   const notes = [];
   const reasons = {};
-  let hits;
-  try {
-    const found = await s.searchCustom({ question: searchTextOf(inputs.query), clientId: ctx.clientId, limit: CUSTOM_MAX_ITEMS * 3 });
-    hits = (found && found.results) || [];
-    if (found && found.wordSearch === 'off') notes.push(`documents: word search is off (${String(found.wordSearchProblem || '').slice(0, 80)}), meaning search only`);
-  } catch (e) {
-    return { ...out, note: [out.note, `the client's documents could not be searched (${String(e.message).slice(0, 100)}); the answer uses the news only`].filter(Boolean).join('; ') };
+  // 29 Nov (doccheck #19 "What capital expenditures did Meta expect for
+  // 2022?"): the search words of a job leave the year out ("Meta expected
+  // capital expenditures"), and the page saying "We expect 2022 capital
+  // expenditures ..." was too far. The documents are searched with the
+  // user's own question too (once per question, kept for every search), and
+  // the two lists are taken in turn.
+  const asked = ctx.understood && String(ctx.understood.question_text || ctx.understood.question_typed || '').trim();
+  const search = (question) => s.searchCustom({ question, clientId: ctx.clientId, limit: CUSTOM_MAX_ITEMS * 3 });
+  let byQuestion = null;
+  if (asked && ctx.understood) {
+    if (!questionSearches.has(ctx.understood)) questionSearches.set(ctx.understood, search(asked));
+    byQuestion = questionSearches.get(ctx.understood);
+  }
+  const words = searchTextOf(inputs.query);
+  const [qr, sr] = await Promise.allSettled([byQuestion || Promise.resolve(null), words && words !== asked ? search(words) : Promise.resolve(null)]);
+  const lists = [qr, sr].filter((r) => r.status === 'fulfilled' && r.value).map((r) => r.value);
+  const failed = [qr, sr].filter((r) => r.status === 'rejected');
+  if (!lists.length && failed.length) {
+    return { ...out, note: [out.note, `the client's documents could not be searched (${String(failed[0].reason && failed[0].reason.message).slice(0, 100)}); the answer uses the news only`].filter(Boolean).join('; ') };
+  }
+  if (failed.length) notes.push(`documents: one of the two searches failed (${String(failed[0].reason && failed[0].reason.message).slice(0, 80)})`);
+  const off = lists.find((f) => f.wordSearch === 'off');
+  if (off) notes.push(`documents: word search is off (${String(off.wordSearchProblem || '').slice(0, 80)}), meaning search only`);
+  const hits = [];
+  const seenHit = new Set();
+  const results = lists.map((f) => f.results || []);
+  for (let k = 0; results.some((r) => k < r.length); k += 1) {
+    for (const r of results) {
+      const h = r[k];
+      const key = h && (h.pieceId || `${h.documentId}:${h.pieceNo}`);
+      if (!h || seenHit.has(key)) continue;
+      seenHit.add(key);
+      hits.push(h);
+    }
   }
   if (!hits.length) return out;
 
   const dated = inputs.date_from || inputs.date_to;
   const until = inputs.date_to ? readUntil(inputs, ctx.understood) : null;
+  // 29 Nov ("What was Meta's revenue in 2021?" on Meta's 10-K): the pages
+  // say "we", only the cover says "Meta". When a company or place is asked,
+  // the cover of each document (its first CUSTOM_COVER_PIECES pieces) counts too.
+  const covers = new Map();
+  if ((inputs.companies || []).length || (inputs.countries || []).length) {
+    const ids = [...new Set(hits.map((h) => h.documentId).filter(Boolean))];
+    if (ids.length && typeof s.readCustomCovers === 'function') {
+      try {
+        for (const r of await s.readCustomCovers({ clientId: ctx.clientId, documentIds: ids, pieces: CUSTOM_COVER_PIECES })) {
+          covers.set(r.document_id, `${covers.get(r.document_id) || ''} ${r.text}`);
+        }
+      } catch (e) {
+        notes.push(`documents: the covers could not be read (${String(e.message).slice(0, 80)}), each piece must name the company or place itself`);
+      }
+    }
+  }
   const kept = [];
   for (const hit of hits) {
     const close = (hit.meaningScore != null && hit.meaningScore >= CUSTOM_MIN_MEANING) || (hit.wordPlace != null && hit.wordPlace <= CUSTOM_MAX_WORD_PLACE);
@@ -980,8 +1042,10 @@ async function withCustomSources(out, inputs, ctx) {
       if (!it.date && !namesYearOf(text, inputs.date_from, until)) { count(reasons, 'documents: no date, and no year of the period asked in the document'); continue; }
       if (it.date && ((inputs.date_from && it.date < String(inputs.date_from).slice(0, 10)) || (until && it.date > String(until).slice(0, 10)))) { count(reasons, 'documents: outside the dates asked'); continue; }
     }
-    if ((inputs.countries || []).length && !inputs.countries.some((p) => textNamesPlace(text, p))) { count(reasons, 'documents: do not name the place asked'); continue; }
-    if ((inputs.companies || []).length && !inputs.companies.some((c) => namesCompany(it, c))) { count(reasons, 'documents: do not name the company asked'); continue; }
+    const cover = covers.get(hit.documentId) || '';
+    const withCover = { ...it, text: `${it.text} ${cover}` };
+    if ((inputs.countries || []).length && !inputs.countries.some((p) => textNamesPlace(`${text} ${cover}`, p))) { count(reasons, 'documents: neither the piece nor its cover names the place asked'); continue; }
+    if ((inputs.companies || []).length && !inputs.companies.some((c) => namesCompany(withCover, c))) { count(reasons, 'documents: neither the piece nor its cover names the company asked'); continue; }
     if ((inputs.not_countries || []).some((p) => textNamesPlace(text, p))) { count(reasons, 'documents: name a place left out'); continue; }
     if ((inputs.not_companies || []).some((c) => namesCompany(it, c))) { count(reasons, 'documents: name a company left out'); continue; }
     kept.push(it);
@@ -1646,6 +1710,15 @@ function pickItems(lists, max) {
   return { items: out, left_out: total - out.length };
 }
 
+// News items as before (the best of each search, at most max), and the
+// client's document pieces in their OWN places after them (at most docMax):
+// a document never takes a news item's place (29 Nov).
+function pickWithDocs(lists, max, docMax = CUSTOM_MAX_TO_AI) {
+  const news = pickItems(lists.map((l) => l.filter((it) => it.module !== 'custom')), max);
+  const docs = pickItems(lists.map((l) => l.filter((it) => it.module === 'custom')), docMax);
+  return { items: news.items.concat(docs.items), left_out: news.left_out + docs.left_out };
+}
+
 // The inputs of a job -> news items + earlier findings (nothing missing
 // silently: refs that did not finish are listed).
 function gather(refs, ctx) {
@@ -1658,7 +1731,7 @@ function gather(refs, ctx) {
     if (Array.isArray(r.output.items)) lists.push(r.output.items);
     else findings.push(...findingsOf(r));
   }
-  const picked = pickItems(lists, RUN_LIMITS.max_items_to_ai);
+  const picked = pickWithDocs(lists, RUN_LIMITS.max_items_to_ai);
   return { items: picked.items, left_out: picked.left_out, findings: findings.slice(0, AI_MAX_FINDINGS_IN), findings_left_out: Math.max(0, findings.length - AI_MAX_FINDINGS_IN), missing };
 }
 
@@ -1668,7 +1741,7 @@ function itemLine(code, it) {
   return [`[${code}] ${it.date || 'no date'}`, MODULE_NAMES[it.module] || it.module, where,
     ...(it.companies && it.companies.length ? [it.companies.join(', ')] : []),
     ...(it.impact ? [`impact ${it.impact}`] : []),
-    `${cut(it.title, 200)}. ${cutAtWord(it.text, AI_ITEM_CHARS)}`].join(' | ');
+    `${cut(it.title, 200)}. ${cutAtWord(it.text, it.module === 'custom' ? CUSTOM_ITEM_CHARS : AI_ITEM_CHARS)}`].join(' | ');
 }
 // numbered items: code -> { sources (signal ids), kind }
 function numbered(items, findings, letter = 'S') {
@@ -2102,7 +2175,7 @@ async function compare(inputs, ctx) {
   let sides = [].concat(inputs.sides || []).slice(0, 4).map((sd, k) => {
     const r = resultOf(sd.ref, ctx);
     const all = r && Array.isArray(r.output.items) ? r.output.items : [];
-    const picked = pickItems([all], Math.floor(RUN_LIMITS.max_items_to_ai / Math.max(2, (inputs.sides || []).length)));
+    const picked = pickWithDocs([all], Math.floor(RUN_LIMITS.max_items_to_ai / Math.max(2, (inputs.sides || []).length)), Math.floor(CUSTOM_MAX_TO_AI / Math.max(2, (inputs.sides || []).length)));
     // how many news items the side's search found in the data: the ones it
     // kept and the ones over its limit (26 Nov: "Which competitor is the
     // busiest?" — the AI said Lancôme, 8 news items, while Estée Lauder had

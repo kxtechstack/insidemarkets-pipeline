@@ -83,23 +83,38 @@ function sourceBook(run) {
   // titles) was listed as two sources. The same link = one source number.
   const byUrl = new Map();
   const urlKey = (u) => String(u || '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[/#?]+$/, '');
+  // 29 Nov (Sneha): the pieces of one client document are ONE source (one
+  // row, one number: the screen shows the document, not its pages); the
+  // pages used are kept on it (document.pages, for the tests)
+  const pagesOf = (d) => {
+    if (!d || d.page_from == null) return [];
+    const to = d.page_to == null ? d.page_from : Math.min(d.page_to, d.page_from + 50);
+    const out = [];
+    for (let p = d.page_from; p <= to; p += 1) out.push(p);
+    return out;
+  };
+  const keyOf = (it) => (it.module === 'custom' && it.document && it.document.source_id ? `custom-doc:${it.document.source_id}` : urlKey(it.url));
   const num = (id) => {
     if (!all[id]) return null;                      // never a source that is not a signal of this run
-    const key = urlKey(all[id].url);
+    const key = keyOf(all[id]);
     // (the other copy is kept on the source as same_link: never hidden)
     if (!byId.has(id) && key && byUrl.has(key)) {
       const n = byUrl.get(key);
       byId.set(id, n);
       const s = list[n - 1];
       if (s.source_id !== id && !s.same_link.includes(id)) s.same_link.push(id);
+      if (s.document) for (const p of pagesOf(all[id].document)) if (!s.document.pages.includes(p)) s.document.pages.push(p);
     }
     if (!byId.has(id)) {
       const it = all[id];
       if (key) byUrl.set(key, list.length + 1);
       byId.set(id, list.length + 1);
       list.push({
-        n: list.length + 1, source_id: id, module: it.module, module_name: MODULE_NAMES[it.module] || it.module,
-        signal_id: it.signal_id, title: it.title, date: it.date, url: it.url || null,
+        // 29 Nov (Sneha): a client document shows its kind as the badge ("PDF",
+        // "Website" ...) and "name · page N" as the title (the section on hover)
+        n: list.length + 1, source_id: id, module: it.module,
+        module_name: (it.module === 'custom' && it.document && it.document.kind_label) || MODULE_NAMES[it.module] || it.module,
+        signal_id: it.signal_id, title: (it.module === 'custom' && it.document && it.document.short_title) || it.title, date: it.date, url: it.url || null,
         // 27 Nov: the one news a click opens in its tab (a Competitive Radar
         // card: the article closest to the question; others: the signal)
         open_id: it.open_id || it.signal_id,
@@ -111,7 +126,7 @@ function sourceBook(run) {
         countries: it.countries || [], companies: it.companies || [], same_link: [],
         // 29 Nov: a piece of the client's own document (module "custom"):
         // which document and page, for the screen (null for news)
-        document: it.document || null,
+        document: it.document ? { ...it.document, pages: pagesOf(it.document) } : null,
       });
     }
     return byId.get(id);
@@ -120,6 +135,10 @@ function sourceBook(run) {
   return { list, nums, item: (n) => all[list[n - 1] && list[n - 1].source_id] };
 }
 const cites = (ns) => ns.map((n) => `[${n}]`).join('');
+// 29 Nov (Sneha): a client document in a list reads "NIQ-State-of-Beauty-2026
+// — PDF" (its name and kind, no page, no "no date"); news as before
+const shownTitle = (it) => (it.module === 'custom' && it.document && it.document.short_title) || it.title;
+const shownModule = (it) => (it.module === 'custom' && it.document && it.document.kind_label) || MODULE_NAMES[it.module] || it.module;
 
 // ── 2. The parts of the answer, from the results the evidence check read ──
 function resultRefs(run, workflow) {
@@ -161,8 +180,10 @@ function buildSections(run, workflow, book) {
     const o = r.output;
     const title = SECTION_TITLES[r.capability] || 'Findings';
     if (SEARCHES.includes(r.capability)) {
-      const items = (o.items || []).map((it) => ({ title: it.title, module_name: MODULE_NAMES[it.module] || it.module, date: it.date, impact: it.impact || null, text: listText(it), sources: book.nums([it.source_id]) }))
-        .filter((x) => x.sources.length);
+      // (the pieces of one document are one source: listed once)
+      const once = new Set();
+      const items = (o.items || []).map((it) => ({ title: shownTitle(it), module_name: shownModule(it), date: it.date, impact: it.impact || null, text: listText(it), sources: book.nums([it.source_id]), custom: it.module === 'custom' }))
+        .filter((x) => x.sources.length && !(x.custom && once.has(x.sources.join())) && (!x.custom || once.add(x.sources.join())));
       if (items.length) sections.push({ title, kind: 'list', from: r.capability, items });
       continue;
     }
@@ -301,7 +322,7 @@ function namedLists(run, workflow, book) {
       if (!sources.length || seen.has(it.source_id) || seen.has(sources.join())) continue;
       seen.add(it.source_id);
       seen.add(sources.join());
-      items.push({ title: it.title, module_name: MODULE_NAMES[it.module] || it.module, date: it.date, impact: it.impact || null, text: listText(it), sources });
+      items.push({ title: shownTitle(it), module_name: shownModule(it), date: it.date, impact: it.impact || null, text: listText(it), sources, custom: it.module === 'custom' });
     }
   }
   return items.length ? [{ title: SECTION_TITLES.retrieve_data || 'News found', kind: 'list', from: 'named', items }] : [];
@@ -370,7 +391,7 @@ function pointsForAi(sections) {
     // only the titles and wrote "the name of the new director is not
     // specified"; the text said "Ryoko Nagata". Each listed news item now
     // gives its text too (the start, LIST_TEXT_CHARS).
-    if (s.kind === 'list') for (const it of s.items) lines.push({ kind: 'fact', text: `${it.title} (${it.module_name}, ${it.date || 'no date'})${it.text ? `: ${it.text}` : ''}`, sources: it.sources });
+    if (s.kind === 'list') for (const it of s.items) lines.push({ kind: 'fact', text: `${it.title} (${[it.module_name, it.date || (it.custom ? null : 'no date')].filter(Boolean).join(', ')})${it.text ? `: ${it.text}` : ''}`, sources: it.sources });
   }
   return lines.slice(0, 30).map((l, k) => ({ ...l, code: `P${k + 1}` }));
 }
@@ -689,7 +710,7 @@ function renderAnswer(summary, sections, confidence, limits, sources, withSource
   const kindTag = (k) => (KIND_WORDS[k] ? ` _(${KIND_WORDS[k]})_` : '');
   for (const s of sections) {
     L.push(`### ${s.title}`);
-    if (s.kind === 'list') for (const it of s.items) L.push(`- ${it.title} — ${it.module_name}, ${it.date || 'no date'}${it.impact ? `, ${it.impact} impact` : ''} ${cites(it.sources)}`);
+    if (s.kind === 'list') for (const it of s.items) L.push(`- ${it.title} — ${[it.module_name, it.date || (it.custom ? null : 'no date'), it.impact ? `${it.impact} impact` : null].filter(Boolean).join(', ')} ${cites(it.sources)}`);
     if (s.kind === 'points') {
       const byHeading = new Map();
       for (const p of s.points) { const h = p.heading || ''; if (!byHeading.has(h)) byHeading.set(h, []); byHeading.get(h).push(p); }
@@ -711,7 +732,8 @@ function renderAnswer(summary, sections, confidence, limits, sources, withSource
   if (sources.length && withSources) {
     L.push('', `**${ANSWER_TEXT.sources_title}:**`);
     // "[1] FORWARD OUTLOOK · Red Pantz ... — 2026-09-29" (the tab first, like the old cards)
-    for (const s of sources) L.push(`[${s.n}] ${String(s.module_name || '').toUpperCase()} · ${s.title} — ${s.date || 'no date'}`);
+    // (a client document has no date: none is written)
+    for (const s of sources) L.push(`[${s.n}] ${String(s.module_name || '').toUpperCase()} · ${s.title}${s.module === 'custom' && !s.date ? '' : ` — ${s.date || 'no date'}`}`);
   }
   return L.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
