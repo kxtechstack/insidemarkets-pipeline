@@ -1048,6 +1048,13 @@ async function withCustomSources(out, inputs, ctx) {
     if ((inputs.companies || []).length && !inputs.companies.some((c) => namesCompany(withCover, c))) { count(reasons, 'documents: neither the piece nor its cover names the company asked'); continue; }
     if ((inputs.not_countries || []).some((p) => textNamesPlace(text, p))) { count(reasons, 'documents: name a place left out'); continue; }
     if ((inputs.not_companies || []).some((c) => namesCompany(it, c))) { count(reasons, 'documents: name a company left out'); continue; }
+    // 29 Nov (doccheck #21 "Where is Meta Platforms headquartered?"): page 11
+    // says "Our headquarters are located in Menlo Park" and passed because
+    // its cover names Meta; the facts step then removed that fact as "not
+    // about Meta Platforms" (the piece says "our"). The piece is tagged with
+    // the company / place it passed for, so every later check agrees.
+    it.companies = (inputs.companies || []).filter((c) => namesCompany(withCover, c));
+    it.countries = (inputs.countries || []).filter((p) => textNamesPlace(`${text} ${cover}`, p));
     kept.push(it);
     if (kept.length >= CUSTOM_MAX_ITEMS) break;
   }
@@ -2622,6 +2629,13 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
       const win = { from: inp.date_from || null, until: inp.date_to ? readUntil(inp, ctx.understood) : null };
       await openSignalsOf(r.output.items, ctx, inp, r.output);
       for (const it of r.output.items) {
+        // 29 Nov: a client document piece found by two searches (one for a
+        // company, one without) keeps the companies / places of both
+        const before = it.module === 'custom' ? ctx.sources.get(it.source_id) : null;
+        if (before) {
+          it.companies = [...new Set([...(before.companies || []), ...(it.companies || [])])];
+          it.countries = [...new Set([...(before.countries || []), ...(it.countries || [])])];
+        }
         ctx.sources.set(it.source_id, it);
         if (!ctx.windows.has(it.source_id)) ctx.windows.set(it.source_id, []);
         ctx.windows.get(it.source_id).push(win);

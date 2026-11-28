@@ -246,18 +246,22 @@
    ]
   },
   {
-   "kind": "10-K, segment loss (answer only in a table cell: known limit)",
+   "kind": "10-K, segment loss",
    "q": "How much money did Reality Labs lose in 2021?",
    "expectDocs": [
     {
      "doc": "Annual-Report",
      "pages": [
+      26,
       52,
       66,
       67,
       68
      ]
     }
+   ],
+   "say": [
+    "10"
    ]
   },
   {
@@ -291,13 +295,15 @@
    ]
   },
   {
-   "kind": "10-K, fact",
+   "kind": "10-K, fact (page says \"our\", cover says Meta)",
    "q": "Where is Meta Platforms headquartered?",
    "expectDocs": [
     {
      "doc": "Annual-Report",
      "pages": [
       2,
+      11,
+      12,
       47
      ]
     }

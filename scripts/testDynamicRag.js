@@ -5242,6 +5242,32 @@ async function testCustomInChat() {
     return (filler.length > 600 && docs(out).length === 1 && /2022 capital expenditures to be in the range of \$29-34 billion/.test(line) && newsCut) ||
       { kept: docs(out).length, note: out.results.T1.output.note, line: line.slice(-160) };
   });
+  await check('29 Nov (doccheck #21): a document piece that passed for a company only by its COVER ("Our headquarters are located in Menlo Park", cover: Meta Platforms) is tagged with that company, so the facts step keeps its fact (it was removed as "not about Meta Platforms")', async () => {
+    runner.usePrompts((id) => `PROMPT ${id}\n{{evidence}}`);
+    runner.useAi(async (messages) => {
+      const t = messages[0].content;
+      const code = (t.split('\n').find((l) => l.includes('Menlo Park')) || '').match(/^\[([A-Z]\d+)\]/);
+      const other = (t.split('\n').find((l) => l.includes('UAE bans parabens')) || '').match(/^\[([A-Z]\d+)\]/);
+      const del = (t.split('\n').find((l) => l.includes('Delaware corporation')) || '').match(/^\[([A-Z]\d+)\]/);
+      return JSON.stringify({ facts: [
+        { about: 'hq', text: 'The headquarters are located in Menlo Park, California', sources: [code ? code[1] : 'S99'] },
+        { about: 'hq', text: 'Meta Platforms, Inc. is a Delaware corporation', sources: [del ? del[1] : 'S99'] },
+        ...(other ? [{ about: 'hq', text: 'The UAE bans parabens in cosmetics', sources: [other[1]] }] : []),
+      ] });
+    });
+    const hq = hit(11, { documentId: 'doc-10k', sourceName: '2021-Annual-Report', title: '2021-Annual-Report', publishedAt: null, text: 'Our headquarters are located in Menlo Park, California and we have offices in more than 80 cities.' });
+    const del = hit(4, { documentId: 'doc-10k', sourceName: '2021-Annual-Report', title: '2021-Annual-Report', publishedAt: null, text: 'Meta Platforms, Inc. is a Delaware corporation, incorporated in July 2004.' });
+    const covers = [{ document_id: 'doc-10k', text: 'FORM 10-K Meta Platforms, Inc. Exact name of registrant' }];
+    const u = { ...understood, companies: [{ name: 'Meta Platforms' }], question_text: 'Where is Meta Platforms headquartered?' };
+    const tasks = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'Meta Platforms headquarters location', modules: MODS, companies: ['Meta Platforms'] }, depends_on: [] },
+      { task_id: 'T2', capability: 'retrieve_data', inputs: { query: 'cosmetics rules', modules: MODS }, depends_on: [] },
+      { task_id: 'T3', capability: 'extract_facts', inputs: { evidence: ['T1.output', 'T2.output'], what_to_find: ['hq'] }, depends_on: ['T1', 'T2'] }];
+    const out = await go({ on: true, hits: [hq, del], covers, tasks, u });
+    const piece = out.results.T1.output.items.find((it) => it.module === 'custom' && /Menlo/.test(it.text));
+    const facts = (out.results.T3.output.findings || []).map((f) => f.text);
+    return (piece && piece.companies.join() === 'Meta Platforms' && facts.some((f) => /Menlo Park/.test(f)) && facts.some((f) => /Delaware/.test(f)) && !facts.some((f) => /parabens/.test(f))) ||
+      { companies: piece && piece.companies, facts, removed: out.results.T3.output.removed };
+  });
   await check('29 Nov: a list answer shows a document as "name — PDF" once (no page, no "no date"), even when several of its pieces were found', async () => {
     const answerer = require('../modules/dynamicRag/generateAnswer');
     const out = await go({ on: true, hits: [hit(1), hit(2), hit(3)] });
