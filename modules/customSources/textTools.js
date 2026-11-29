@@ -27,7 +27,9 @@ function stripBullet(text) {
   const match = String(text).match(/^([\p{S}\p{Po}\p{Pd}])\s+(?=\S)/u);
   if (!match) return { text, isBullet: false };
   const rest = text.slice(match[0].length);
-  if (/^\p{Sc}$/u.test(match[1]) && /^\d/.test(rest)) return { text, isBullet: false };
+  // a money sign is never a bullet ("$ 5", "$ share of skincare", 29 Nov);
+  // "¢" is: some PDFs draw their bullet with it
+  if (/^\p{Sc}$/u.test(match[1]) && match[1] !== '\u00a2') return { text, isBullet: false };
   if (/^[+\-\u2212\u2013]$/.test(match[1]) && /^\d/.test(rest)) return { text, isBullet: false }; // "- 0.57" is a minus number
   return { text: rest, isBullet: true };
 }

@@ -84,6 +84,15 @@ module.exports = {
   PDF_HEADING_SIZE: 1.2,      // text at least 1.2 x the normal letter size is a heading
   PDF_BOLD_HEADING_MAX_CHARS: 120, // a bold line on its own, up to this long, is a heading too
   PDF_PARAGRAPH_GAP: 1.75,    // a line further down than 1.75 x the letter size starts a new paragraph
+  // Slides with side-by-side columns (NIQ page 15: one column per country)
+  // are read one column at a time (29 Nov). A page is cut into bands at
+  // empty gaps (title, body, footer); a band is cut into columns at empty
+  // up-and-down strips. Only when it is really columns of text:
+  PDF_BAND_GAP: 1.5,           // an empty gap of 1.5 x the letter size between bands
+  PDF_COLUMN_GUTTER: 2.0,      // an empty strip of 2 x the letter size between columns
+  PDF_COLUMN_MIN_LINES: 3,     // every column has at least 3 lines (else: small chart labels)
+  PDF_COLUMN_NUMERIC_MAX: 0.3, // under 30% numbers in the band and in each column (else: a table)
+  PDF_COLUMN_ALIGNED_MAX: 0.6, // under 60% of the lines sit on the same rows in all columns (else: a table)
   SCANNED_PAGE_MIN_CHARS: 30, // a page with less real text than this is a picture (scanned)
   SCANNED_SHARE_FOR_OCR: 0.5, // when half the pages or more are pictures, the whole PDF is read as pictures
 

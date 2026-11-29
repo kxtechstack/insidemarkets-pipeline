@@ -30,6 +30,7 @@
 
 const {
   PDF_MAX_PAGES, PDF_CELL_GAP, PDF_HEADING_SIZE, PDF_BOLD_HEADING_MAX_CHARS, PDF_PARAGRAPH_GAP, HEADING_MAX_CHARS,
+  PDF_BAND_GAP, PDF_COLUMN_GUTTER, PDF_COLUMN_MIN_LINES, PDF_COLUMN_NUMERIC_MAX, PDF_COLUMN_ALIGNED_MAX,
   SCANNED_PAGE_MIN_CHARS, SCANNED_SHARE_FOR_OCR,
   REPEATED_LINE_MAX_CHARS, REPEATED_LINE_MIN_PAGES, REPEATED_LINE_PAGE_SHARE,
 } = require('./customSourceConfig');
@@ -121,7 +122,82 @@ function withoutDoubles(items) {
  * @param {Array} items  [{ text, x, y, size, width, rotated }]
  * @returns [{ text, size, y, cells, rotated }] top to bottom
  */
+// ── Columns (29 Nov) ─────────────────────────────────────────────────────
+// NIQ page 15 has 5 country columns side by side. Read line by line across
+// the page, "• +26% ecommerce | • +65% ecommerce | • +13% $ growth" mixed
+// Mexico, Saudi Arabia and India, and answers gave one country's trends to
+// another. Such a page is read one column at a time. Number tables, text
+// tables (rows line up) and small chart labels are read as before.
+const medianOf = (values) => {
+  const s = [...values].sort((p, q) => p - q);
+  return s.length ? s[Math.floor(s.length / 2)] : 10;
+};
+const looksNumeric = (text) => /^[\s$€£¥+\-\u2212\u2013(#]*\d[\d.,%\s$€£¥BMKbnx()\-\u2212]*$/.test(String(text).trim());
+// [from, to] spans that overlap or sit closer than `join` become one
+function spansOf(items, from, to, join) {
+  const spans = items.map((i) => [from(i), to(i)]).sort((p, q) => p[0] - q[0]);
+  const out = [];
+  for (const [a, b] of spans) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1] + join) last[1] = Math.max(last[1], b); else out.push([a, b]);
+  }
+  return out;
+}
+// the heights (y) of the rows of these items
+function rowHeights(items, tolerance) {
+  const rows = [];
+  for (const it of [...items].sort((p, q) => q.y - p.y)) {
+    if (rows.length && Math.abs(rows[rows.length - 1] - it.y) <= tolerance) continue;
+    rows.push(it.y);
+  }
+  return rows;
+}
+/**
+ * @returns the page's items in blocks, in reading order (bands from the
+ *   top; inside a band of columns, the columns from the left), or null when
+ *   no band is columns of text (the page is read as before)
+ */
+function blocksOfPage(items) {
+  const flat = items.filter((i) => !i.rotated);
+  if (flat.length < 2) return null;
+  const m = medianOf(flat.map((i) => i.size));
+  const bands = spansOf(flat, (i) => i.y - 0.25 * i.size, (i) => i.y + i.size, PDF_BAND_GAP * m).sort((p, q) => q[0] - p[0]);
+  const blocks = [];
+  let columns = false;
+  for (const [lo, hi] of bands) {
+    const band = flat.filter((i) => i.y >= lo && i.y <= hi);
+    const cols = spansOf(band, (i) => i.x, (i) => i.x + i.width, PDF_COLUMN_GUTTER * m);
+    const colItems = cols.map(([a, b]) => band.filter((i) => i.x >= a && i.x <= b));
+    const rows = colItems.map((c) => rowHeights(c, 0.3 * m));
+    const numeric = (list) => list.filter((i) => looksNumeric(i.text)).length / Math.max(1, list.length);
+    const lines = rows.reduce((t, r) => t + r.length, 0);
+    const fullRows = cols.length >= 2 ? rows[0].filter((y) => rows.every((r) => r.some((v) => Math.abs(v - y) <= 0.3 * m))).length : 0;
+    const isColumns = cols.length >= 2
+      && rows.every((r) => r.length >= PDF_COLUMN_MIN_LINES)
+      && numeric(band) < PDF_COLUMN_NUMERIC_MAX
+      && colItems.every((c) => numeric(c) < PDF_COLUMN_NUMERIC_MAX)
+      && (fullRows * cols.length) / lines < PDF_COLUMN_ALIGNED_MAX;
+    if (isColumns) { columns = true; blocks.push(...colItems); } else blocks.push(band);
+  }
+  return columns ? blocks : null;
+}
+
 function linesOfPage(items) {
+  const blocks = blocksOfPage(items);
+  const lines = blocks
+    ? blocks.flatMap((block, n) => linesOfBlock(block).map((line) => ({ ...line, block: n })))
+    : linesOfBlock(items).map((line) => ({ ...line, block: 0 }));
+  if (blocks) lines.columns = true;
+  // Sideways text: each piece is its own line, at the end of the page
+  for (const item of items.filter((i) => i.rotated).sort((p, q) => p.x - q.x)) {
+    const text = cleanText(item.text);
+    if (text) lines.push({ text, size: item.size, y: -Infinity, cells: 1, rotated: true, block: -1 });
+  }
+  return lines;
+}
+
+// One block (a whole page, a band or a column) -> its lines, top to bottom
+function linesOfBlock(items) {
   const flat = items.filter((i) => !i.rotated).sort((p, q) => q.y - p.y || p.x - q.x);
   const groups = [];
   for (const item of flat) {
@@ -164,12 +240,6 @@ function linesOfPage(items) {
     const bold = withLetters.length > 0 && withLetters.every((item) => item.bold);
     return { text: cleanText(text), size, y: group.y, cells, rotated: false, bold };
   }).filter((line) => line.text);
-
-  // Sideways text: each piece is its own line, at the end of the page
-  for (const item of items.filter((i) => i.rotated).sort((p, q) => p.x - q.x)) {
-    const text = cleanText(item.text);
-    if (text) lines.push({ text, size: item.size, y: -Infinity, cells: 1, rotated: true });
-  }
   return lines;
 }
 
@@ -239,6 +309,7 @@ function partsFromLines(pages, pageCount) {
   let repeatCount = 0;
   let pageNumberCount = 0;
   let spacedCount = 0;
+  const columnPages = [];
   const parts = [];
   const pageChars = {};
 
@@ -285,11 +356,13 @@ function partsFromLines(pages, pageCount) {
         if (bullet.isBullet) { type = 'list-start'; text = bullet.text; }
       }
 
-      const gap = current && current.lastY !== null && line.y !== -Infinity ? current.lastY - line.y : Infinity;
+      // a new column (block) never continues the text of the one before
+      const sameBlock = !current || current.block === undefined || line.block === undefined || current.block === line.block;
+      const gap = current && sameBlock && current.lastY !== null && line.y !== -Infinity ? current.lastY - line.y : Infinity;
       const sameSize = current && Math.abs(current.size - line.size) <= 0.15 * Math.max(current.size, line.size);
       const close = sameSize && gap <= PDF_PARAGRAPH_GAP * line.size;
 
-      if (type === 'table' && current && current.type === 'table' && gap <= 3 * line.size) {
+      if (type === 'table' && current && current.type === 'table' && gap >= 0 && gap <= 3 * line.size) {
         current.text += `\n${text}`;
       } else if (type === 'title' && current && current.type === 'title' && close) {
         current.text += ` ${text}`;
@@ -306,9 +379,12 @@ function partsFromLines(pages, pageCount) {
         };
       }
       current.lastY = line.y === -Infinity ? null : line.y;
+      current.block = line.block;
     }
     finish();
+    if (lines.columns) columnPages.push(page);
   }
+  if (columnPages.length) notes.push(`Read ${columnPages.length} pages laid out in side-by-side columns one column at a time (pages ${columnPages.slice(0, 10).join(', ')}${columnPages.length > 10 ? ', ...' : ''}).`);
 
   if (repeatCount) {
     const examples = [...removedRepeats.values()].filter(Boolean).slice(0, 2).map((t) => `"${short(t)}"`);
@@ -338,4 +414,4 @@ async function readPdf(bytes, deps = {}) {
   return { needsPictureReading: false, parts, pageCount, pageChars, notes };
 }
 
-module.exports = { readPdf, linesOfPage, partsFromLines, isSpacedLetters, withoutDoubles };
+module.exports = { readPdf, linesOfPage, partsFromLines, isSpacedLetters, withoutDoubles, blocksOfPage };

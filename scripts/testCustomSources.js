@@ -1359,6 +1359,74 @@ async function testOpenSource() {
   }
 }
 
+// ── 29 Nov: slides with side-by-side columns are read one column at a time ──
+function testColumns() {
+  console.log('\nPDF columns (readPdf.js): a slide with one column per country is read column by column; tables stay rows');
+  const it = (text, x, y, size = 12, width = null) => ({ text, x, y, size, width: width === null ? text.length * size * 0.5 : width, rotated: false, bold: false });
+  const read = (items) => partsFromLines([{ page: 1, lines: linesOfPage(items) }], 1);
+  const footer = it('Confidential report', 30, 15, 8);
+
+  // A slide like NIQ page 15: 3 countries, headings on 2 lines, bullets that
+  // wrap, the lines of the columns NOT on the same rows
+  const slide = [
+    it('Key Trends to Watch', 30, 500, 24),
+    it('Mexico', 30, 300, 16),
+    it('Great', 260, 309, 16), it('Britain', 260, 293, 16),
+    it('Saudi', 490, 309, 16), it('Arabia', 490, 293, 16),
+    it('• +26% ecommerce', 30, 262), it('growth', 42, 249), it('• Clean Brands', 30, 226), it('• Drugstore Expansion', 30, 204),
+    it('• K-Beauty: 8%', 260, 256), it('$ share of skincare', 272, 243), it('online', 272, 230), it('• TikTok Shop', 260, 207), it('• Routine', 260, 185), it('Simplification', 272, 172),
+    it('• +65% ecommerce', 490, 259), it('• Clean & Conscious', 490, 237), it('Beauty', 502, 224), it('• Climate-Specific', 490, 201), it('Formulas', 502, 188),
+    footer,
+  ];
+  const r = read(slide);
+  const seq = r.parts.map((p) => `${p.type}:${p.text}`);
+  const after = (heading) => { const i = seq.indexOf(`title:${heading}`); const out = []; for (let k = i + 1; k < seq.length && !seq[k].startsWith('title:'); k += 1) out.push(seq[k]); return out; };
+  check('columns: each country heading is followed by its OWN bullets only (Mexico, Great Britain, Saudi Arabia)',
+    after('Mexico').join('|') === 'list:+26% ecommerce growth|list:Clean Brands|list:Drugstore Expansion'
+    && after('Great Britain').join('|') === 'list:K-Beauty: 8% $ share of skincare online|list:TikTok Shop|list:Routine Simplification'
+    && after('Saudi Arabia').join('|').startsWith('list:+65% ecommerce|list:Clean & Conscious Beauty|list:Climate-Specific Formulas'), JSON.stringify(seq));
+  check('columns: no line mixes two countries (no " | " row across columns), and the notes say the page was read by columns',
+    !seq.some((x) => x.includes(' | ')) && /laid out in side-by-side columns/.test(r.notes.join(' ')), JSON.stringify({ seq, notes: r.notes }));
+
+  // A number table: rows line up and are mostly numbers -> rows as before
+  const table = [it('Channel', 30, 400), it('$ share', 200, 400), it('% chg', 320, 400)];
+  [['Amazon', '23.0', '23.9%'], ['Mass', '21.0', '2.4%'], ['Beauty Specialty', '18.3', '4.8%'], ['Grocery', '6.7', '7.2%']].forEach((row, k) => {
+    table.push(it(row[0], 30, 380 - 20 * k), it(row[1], 200, 380 - 20 * k), it(row[2], 320, 380 - 20 * k));
+  });
+  const t = read([...table, footer]);
+  check('columns: a number table stays rows ("Amazon | 23.0 | 23.9%"), read as before',
+    t.parts.some((p) => p.type === 'table' && p.text.includes('Amazon | 23.0 | 23.9%') && p.text.includes('Grocery | 6.7 | 7.2%')) && !/side-by-side/.test(t.notes.join(' ')), JSON.stringify(t.parts));
+
+  // A text table: words only, but the rows line up -> rows as before
+  const people = [];
+  [['Mark Lee', 'Chief Executive Officer'], ['Ana Ruiz', 'Chief Operating Officer'], ['Tom Field', 'Head of Research'], ['Jo Park', 'General Counsel']].forEach((row, k) => {
+    people.push(it(row[0], 30, 400 - 20 * k), it(row[1], 250, 400 - 20 * k));
+  });
+  const pt = read([...people, footer]);
+  check('columns: a text table whose rows line up stays rows ("Mark Lee | Chief Executive Officer")',
+    pt.parts.some((p) => p.type === 'table' && p.text.includes('Mark Lee | Chief Executive Officer') && p.text.includes('Jo Park | General Counsel')), JSON.stringify(pt.parts));
+
+  // Small chart labels: 2-line "columns" of numbers -> as before
+  const labels = [it('14%', 30, 200), it('13%', 30, 185), it('North America', 120, 200), it('Latin America', 120, 185), it('#6', 300, 198), it('#7', 300, 183), it('USA', 360, 198), it('Spain', 360, 183)];
+  const lb = read([...labels, footer]);
+  check('columns: small chart labels (2 lines a column, numbers) are read as before (rows), not as columns',
+    !/side-by-side/.test(lb.notes.join(' ')) && lb.parts.some((p) => p.text.includes('#6 | USA') || p.text.includes('USA')), JSON.stringify(lb.parts));
+
+  // A report page with 2 columns of text: each paragraph whole, never mixed
+  const left = ['Beauty is entering 2026 with its usual', 'resilience but also with a new level of', 'complexity for brands and for retailers.', 'Consumers spend with more intention now.'];
+  const right = ['Ecommerce now leads beauty sales in most', 'markets, and the winners are the brands', 'that crack the code on digital success and', 'stay available, visible and attractive.'];
+  const page = [it('Our view', 30, 480, 20)];
+  left.forEach((t2, k) => page.push(it(t2, 30, 400 - 14 * k, 11, 210)));
+  right.forEach((t2, k) => page.push(it(t2, 300, 405 - 14 * k, 11, 210)));
+  const rp = read([...page, footer]);
+  const texts = rp.parts.filter((p) => p.type === 'text' && p.text !== 'Confidential report').map((p) => p.text);
+  check('columns: a 2-column report page gives each column as its own whole paragraph, in order (left, then right), never mixed',
+    texts.length === 2 && texts[0] === left.join(' ') && texts[1] === right.join(' '), JSON.stringify(texts));
+
+  check('a money sign is never a bullet ("$ share of skincare", "€ 20"); "¢" still is (a broken bullet)',
+    !stripBullet('$ share of skincare').isBullet && !stripBullet('€ 20').isBullet && stripBullet('¢ Audit the claims').isBullet);
+}
+
 async function main() {
   await testReceiveSource();
   await testFetchSource();
@@ -1368,6 +1436,7 @@ async function main() {
   await testSaveAndRun();
   await testSearch();
   await testReadPdf();
+  testColumns();
   await testDeleteAndAccess();
   await testOpenSource();
 

@@ -1,5 +1,5 @@
 {
- "about": "DI chat questions whose answer is in Lumiere's own documents (29 Nov 2026): NIQ-State-of-Beauty-2026 (pages checked by hand in the PDF), 2021-Annual-Report (Meta 10-K, PDF page numbers checked by hand), cosmetics (Wikipedia page, no pages). expectDocs: at least one source of the answer (Key Signals or other) is a piece of a document whose name holds 'doc', on one of 'pages' (no pages = any). say: words the answer text must hold. Run: node scripts/testDynamicRag.js doccheck (server running, DR_CUSTOM_SOURCES=on, playground on).",
+ "about": "DI chat questions whose answer is in Lumiere's own documents (29 Nov 2026): NIQ-State-of-Beauty-2026 (pages checked by hand in the PDF), 2021-Annual-Report (Meta 10-K, PDF page numbers checked by hand), cosmetics (Wikipedia page, no pages). expectDocs: at least one source of the answer (Key Signals or other) is a piece of a document whose name holds 'doc', on one of 'pages' (no pages = any). say: words the answer text must hold. Run: node scripts/testDynamicRag.js doccheck (server running, DR_CUSTOM_SOURCES=on, playground on). notSay: words the answer must NOT hold (another country of the same slide).",
  "questions": [
   {
    "kind": "NIQ, number",
@@ -181,7 +181,7 @@
    ]
   },
   {
-   "kind": "NIQ, place (columns on a chart page, may fail)",
+   "kind": "NIQ, place (page 15, columns read one at a time)",
    "q": "What are the key beauty trends in Saudi Arabia?",
    "expectDocs": [
     {
@@ -190,6 +190,33 @@
       15
      ]
     }
+   ],
+   "notSay": [
+    "Natural + Conscious",
+    "Natural and conscious",
+    "TikTok Shop",
+    "Ingredient upgrade"
+   ]
+  },
+  {
+   "kind": "NIQ, place (page 15, columns read one at a time)",
+   "q": "What are the key beauty trends to watch in Great Britain?",
+   "expectDocs": [
+    {
+     "doc": "NIQ",
+     "pages": [
+      15
+     ]
+    }
+   ],
+   "say": [
+    "TikTok"
+   ],
+   "notSay": [
+    "Clean & Conscious",
+    "Clean and Conscious",
+    "Natural + Conscious",
+    "Climate-Specific"
    ]
   },
   {

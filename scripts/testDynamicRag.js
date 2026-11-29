@@ -7044,6 +7044,8 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
     });
     const text = String(j.answer || '');
     for (const w of t.say || []) if (!text.toLowerCase().includes(String(w).toLowerCase())) problems.push(`the answer does not say "${w}"`);
+    // 29 Nov: words of another country on the same slide must not be said
+    for (const w of t.notSay || []) if (text.toLowerCase().includes(String(w).toLowerCase())) problems.push(`the answer says "${w}" (it belongs to something else)`);
     // 27 Nov: a comparison question must show its side-by-side table
     if (t.table && !/### Comparison/.test(text)) problems.push('the answer has no comparison table');
     const ok = problems.length === 0;
