@@ -1,5 +1,5 @@
 {
- "about": "DI chat questions whose answer is in Lumiere's own documents (29 Nov 2026): NIQ-State-of-Beauty-2026 (pages checked by hand in the PDF), 2021-Annual-Report (Meta 10-K, PDF page numbers checked by hand), cosmetics (Wikipedia page, no pages). expectDocs: at least one source of the answer (Key Signals or other) is a piece of a document whose name holds 'doc', on one of 'pages' (no pages = any). say: words the answer text must hold. Run: node scripts/testDynamicRag.js doccheck (server running, DR_CUSTOM_SOURCES=on, playground on). notSay: words the answer must NOT hold (another country of the same slide, or a number on the slide that does not belong to what was asked).",
+ "about": "DI chat questions whose answer is in Lumiere's own documents (29 Nov 2026): NIQ-State-of-Beauty-2026 (pages checked by hand in the PDF), 2021-Annual-Report (Meta 10-K, PDF page numbers checked by hand), cosmetics (Wikipedia page, no pages), Lumiere-Skincare-Market-Notes-2027 (Word, the client's own notes), Lumiere-Q4-2026-Review (PowerPoint, the client's own board review). Questions 26-35 are about the client itself (Lumiere). expectDocs: at least one source of the answer (Key Signals or other) is a piece of a document whose name holds 'doc', on one of 'pages' (no pages = any). say: words the answer text must hold. Run: node scripts/testDynamicRag.js doccheck (server running, DR_CUSTOM_SOURCES=on, playground on). notSay: words the answer must NOT hold (another country of the same slide, or a number on the slide that does not belong to what was asked).",
  "questions": [
   {
    "kind": "NIQ, number",
@@ -368,6 +368,135 @@
     {
      "doc": "cosmetics"
     }
+   ]
+  },
+  {
+   "kind": "Word, own number + year",
+   "q": "How much does Lumiere expect serum sales to grow in 2027?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Skincare-Market-Notes"
+    }
+   ],
+   "say": [
+    "14%"
+   ]
+  },
+  {
+   "kind": "Word, table (fastest growth)",
+   "q": "Which country had the fastest sales growth for Lumiere in 2026?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Skincare-Market-Notes"
+    }
+   ],
+   "say": [
+    "India",
+    "21%"
+   ]
+  },
+  {
+   "kind": "Word, table (one row)",
+   "q": "What were Lumiere's sales in Singapore in 2026?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Skincare-Market-Notes"
+    }
+   ],
+   "say": [
+    "18.2"
+   ]
+  },
+  {
+   "kind": "Word, price plan",
+   "q": "When will Lumiere raise prices on its mass skincare range?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Skincare-Market-Notes"
+    }
+   ],
+   "say": [
+    "4%",
+    "January 2027"
+   ],
+   "notSay": [
+    "26%"
+   ]
+  },
+  {
+   "kind": "Word, risks",
+   "q": "What are the risks for Lumiere in 2027?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Skincare-Market-Notes"
+    }
+   ],
+   "say": [
+    "allergen",
+    "retinol"
+   ]
+  },
+  {
+   "kind": "PowerPoint, results",
+   "q": "How did Lumiere perform in Q4 2026?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Q4-2026-Review"
+    }
+   ],
+   "say": [
+    "11%",
+    "38 million"
+   ]
+  },
+  {
+   "kind": "PowerPoint, table (fastest channel; pharmacies have the biggest share, not the fastest growth)",
+   "q": "Which sales channel grew fastest for Lumiere in Q4 2026?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Q4-2026-Review"
+    }
+   ],
+   "say": [
+    "TikTok Shop",
+    "64%"
+   ]
+  },
+  {
+   "kind": "PowerPoint, table (falling channel)",
+   "q": "Which channels are declining for Lumiere?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Q4-2026-Review"
+    }
+   ],
+   "say": [
+    "Department stores"
+   ]
+  },
+  {
+   "kind": "PowerPoint, plans",
+   "q": "What are Lumiere's plans for 2027?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere-Q4-2026-Review"
+    }
+   ],
+   "say": [
+    "SPF50",
+    "Singapore"
+   ]
+  },
+  {
+   "kind": "Word + PowerPoint, same fact",
+   "q": "When is Lumiere launching its SPF50 sun care line?",
+   "expectDocs": [
+    {
+     "doc": "Lumiere"
+    }
+   ],
+   "say": [
+    "March 2027"
    ]
   }
  ]

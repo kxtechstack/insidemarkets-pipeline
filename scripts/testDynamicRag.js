@@ -5162,6 +5162,30 @@ async function testCustomInChat() {
     return (/NIQ State of Beauty · The New Beauty Counter is Algorithmic\./.test(line) && !/page 10/i.test(line) && /page 10/.test(it.title) && it.document.page_from === 10 &&
       newsLine === '[S2] 2026-10-01 | Market Dynamics | India | Brand X opens 40 stores. Brand X opened 40 stores.') || { line, title: it.title, newsLine };
   });
+  await check('29 Nov (doccheck #26-35, "How much does Lumiere expect serum sales to grow in 2027?"): the user typed "Lumiere", Step 5 asks for the client "Lumière Beauty Group", the client\'s own Word file only says "Lumiere": its piece is KEPT (the short form the user typed, the start of the name) and tagged with the full name; a piece of another company\'s document stays out; news filtering is unchanged', async () => {
+    const lu = { ...understood, client: { ...understood.client, company_name: 'Lumière Beauty Group' }, question_text: 'How much does Lumiere expect serum sales to grow in 2027?' };
+    const ours = hit(1, { sourceName: 'Lumiere-Skincare-Market-Notes-2027', heading: '1. Summary', text: 'Lumiere plans to grow its serum range in Australia and Singapore in 2027. The team expects serum sales to rise by 14% next year.', pageFrom: null, pageTo: null });
+    const meta = hit(2, { sourceId: 'src-2', documentId: 'doc-2', sourceName: '2021-Annual-Report', heading: 'Revenue', text: 'Revenue was 117,929 million in 2021 and we expect growth.', pageFrom: 66, pageTo: 66 });
+    const out = await go({ on: true, hits: [ours, meta], inputs: { companies: ['Lumière Beauty Group'] }, u: lu });
+    const d = docs(out);
+    const r = out.results.T1.output.removed.reasons;
+    return (d.length === 1 && d[0].document.name === 'Lumiere-Skincare-Market-Notes-2027' && d[0].companies.join() === 'Lumière Beauty Group' &&
+      r['documents: neither the piece nor its cover names the company asked'] === 1) || { d: d.map((x) => [x.document.name, x.companies]), r };
+  });
+  await check('29 Nov: the typed short form is only the START of the company name and only when the full name is not typed ("Lumiere" for "Lumière Beauty Group", "Meta" for "Meta Platforms"; never "beauty", never "body" when "The Body Shop" is typed in full)', async () => {
+    const t = runner.typedShortNames;
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    return (eq(t('Lumière Beauty Group', 'How much does Lumiere expect serum sales to grow?'), ['lumiere']) && eq(t('Lumière Beauty Group', 'what are the beauty trends'), []) &&
+      eq(t('Lumière Beauty Group', 'How is Lumiere Beauty Group doing?'), []) && eq(t('Meta Platforms', 'What was Meta revenue in 2021?'), ['meta']) &&
+      eq(t('Meta Platforms', 'metaverse plans'), []) && eq(t('The Body Shop', 'The Body Shop body lotion sales'), [])) ||
+      [t('Lumière Beauty Group', 'How much does Lumiere expect serum sales to grow?'), t('Lumière Beauty Group', 'what are the beauty trends'), t('The Body Shop', 'The Body Shop body lotion sales')];
+  });
+  await check('29 Nov: a question that names Lumiere only by a later word ("Beauty") does not let in a piece that does not name the company', async () => {
+    const lu = { ...understood, question_text: 'What are the beauty trends for the group?' };
+    const piece = hit(1, { sourceName: 'Some report', heading: 'Trends', text: 'Beauty trends keep growing in Asia.', pageFrom: 3, pageTo: 3 });
+    const out = await go({ on: true, hits: [piece], inputs: { companies: ['Lumière Beauty Group'] }, u: lu });
+    return docs(out).length === 0 || docs(out).map((x) => x.document.name);
+  });
   await check('Custom sources ON: a document piece goes among the news by closeness (0.7 after the 0.81 and 0.77 news, before the 0.62 one)', async () => {
     const out = await go({ on: true, hits: [hit(1)] });
     const items = out.results.T1.output.items;

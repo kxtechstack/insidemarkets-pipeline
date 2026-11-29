@@ -323,6 +323,33 @@ const readUntil = (inputs, understood) => { const l = reportedLater(inputs, unde
 // the signal's company, or its text names the company
 const namesCompany = (it, name) => it.companies.some((c) => sameCompany(name, c)) || hasWords(`${it.title} ${it.text}`, companyCore(name)) ||
   namesWordRun(`${it.title} ${it.text}`, name);
+// 29 Nov (doccheck #26-35, "How much does Lumiere expect serum sales to
+// grow in 2027?"): the user typed "Lumiere", Step 5 made it the client's
+// full name "Lumière Beauty Group", and the client's own Word file only says
+// "Lumiere", so every piece was left out as "neither the piece nor its cover
+// names the company asked". The short form the user TYPED counts too, when
+// it is the start of the company name (at least SQUEEZE_MIN letters):
+// "Lumiere" for "Lumière Beauty Group", "Meta" for "Meta Platforms" — never a
+// later word ("Beauty"). Used for document pieces only (news is unchanged).
+// Only when the question does not hold the full name ("The Body Shop body
+// lotion" keeps the full name only, never "body").
+function typedShortNames(name, question) {
+  const target = squeeze(companyCore(name));
+  if (target.length < SQUEEZE_MIN || namesWordRun(question, name) || hasWords(question, companyCore(name))) return [];
+  const words = plain(question).split(' ').filter(Boolean);
+  const out = new Set();
+  for (let i = 0; i < words.length; i += 1) {
+    let run = '';
+    for (let j = i; j < Math.min(words.length, i + 4); j += 1) {
+      run += words[j];
+      if (run.length > target.length || !target.startsWith(run)) break;
+      if (run.length >= SQUEEZE_MIN && run !== target) out.add(words.slice(i, j + 1).join(' '));
+    }
+  }
+  return [...out];
+}
+const namesCompanyAsTyped = (it, name, question) => namesCompany(it, name) ||
+  typedShortNames(name, question).some((short) => hasWords(`${it.title} ${it.text}`, short));
 // 26 Nov (DB check, "What did L'Oréal do with NVIDIA?"): two or more
 // companies asked together -> the news naming ALL of them comes first (it
 // was the 20 newest L'Oréal news, the NVIDIA one was older); the rest after.
@@ -1045,7 +1072,7 @@ async function withCustomSources(out, inputs, ctx) {
     const cover = covers.get(hit.documentId) || '';
     const withCover = { ...it, text: `${it.text} ${cover}` };
     if ((inputs.countries || []).length && !inputs.countries.some((p) => textNamesPlace(`${text} ${cover}`, p))) { count(reasons, 'documents: neither the piece nor its cover names the place asked'); continue; }
-    if ((inputs.companies || []).length && !inputs.companies.some((c) => namesCompany(withCover, c))) { count(reasons, 'documents: neither the piece nor its cover names the company asked'); continue; }
+    if ((inputs.companies || []).length && !inputs.companies.some((c) => namesCompanyAsTyped(withCover, c, asked))) { count(reasons, 'documents: neither the piece nor its cover names the company asked'); continue; }
     if ((inputs.not_countries || []).some((p) => textNamesPlace(text, p))) { count(reasons, 'documents: name a place left out'); continue; }
     if ((inputs.not_companies || []).some((c) => namesCompany(it, c))) { count(reasons, 'documents: name a company left out'); continue; }
     // 29 Nov (doccheck #21 "Where is Meta Platforms headquartered?"): page 11
@@ -1053,7 +1080,7 @@ async function withCustomSources(out, inputs, ctx) {
     // its cover names Meta; the facts step then removed that fact as "not
     // about Meta Platforms" (the piece says "our"). The piece is tagged with
     // the company / place it passed for, so every later check agrees.
-    it.companies = (inputs.companies || []).filter((c) => namesCompany(withCover, c));
+    it.companies = (inputs.companies || []).filter((c) => namesCompanyAsTyped(withCover, c, asked));
     it.countries = (inputs.countries || []).filter((p) => textNamesPlace(`${text} ${cover}`, p));
     kept.push(it);
     if (kept.length >= CUSTOM_MAX_ITEMS) break;
@@ -2683,7 +2710,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 
 module.exports = {
   runWorkflow, useStore, useAi, usePrompts, useCustomSources, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
-  newestShare, isCommonWord, searchTextOf, withoutCodes, itemLine,
+  newestShare, isCommonWord, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
   readReplyText: (text) => { const o = strictReply(text); return o !== undefined ? o : readReply(text); },
