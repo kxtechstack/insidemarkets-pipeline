@@ -1423,6 +1423,32 @@ function testColumns() {
   check('columns: a 2-column report page gives each column as its own whole paragraph, in order (left, then right), never mixed',
     texts.length === 2 && texts[0] === left.join(' ') && texts[1] === right.join(' '), JSON.stringify(texts));
 
+  // A chart beside a separate ranking table (NIQ page 10): its rows sit at
+  // other heights, a wide empty strip runs between them
+  const pct = [['38%', 'Asia Pacific', 400], ['14%', 'North America', 340], ['13%', 'Latin America', 316], ['8%', 'Europe', 280]];
+  const rank = [['Ranking', 'Country', 410], ['#2', 'United Kingdom', 388], ['#6', 'USA', 352], ['#7', 'Spain', 318], ['#9', 'Italy', 298], ['#19', 'France', 274]];
+  const side = [it('22% of global consumers say they bought on TikTok Shop', 30, 440)];
+  pct.forEach(([a, b, y]) => side.push(it(a, 40, y), it(b, 120, y)));
+  rank.forEach(([a, b, y]) => side.push(it(a, 520, y), it(b, 640, y)));
+  const sd = read([...side, footer]);
+  const sdText = sd.parts.map((p) => p.text).join('\n');
+  check('chart beside a table: "13% | Latin America" and "#7 | Spain" are read as their own rows, never on one line ("Latin America | #7 | Spain")',
+    /13% \| Latin America/.test(sdText) && /#7 \| Spain/.test(sdText) && !/Latin America \| #7/.test(sdText) && /8% \| Europe/.test(sdText), sdText);
+  // A bar chart (NIQ page 14): bare labels on the left, their values far right on the same rows -> as before
+  const bars = [];
+  [['Skin Care', '+13%', 300], ['Fragrance', '+12%', 260], ['Hair Care', '+8%', 220], ['Cosmetics', '+5%', 180]].forEach(([a, b, y]) => bars.push(it(a, 40, y), it(b, 600, y - 2)));
+  const br = read([...bars, footer]);
+  const brText = br.parts.map((p) => p.text).join('\n');
+  check('chart beside a table: a bar chart (labels left, values far right on the same rows) stays "Fragrance | +12%" (not split)',
+    /Fragrance \| \+12%/.test(brText) && /Cosmetics \| \+5%/.test(brText), brText);
+  // A financial table (10-K): labels far from their numbers, rows line up exactly -> rows as before
+  const fin = [];
+  [['Revenue', '$ 117,929', '$ 85,965', 400], ['Costs and expenses', '71,176', '53,294', 384], ['Income from operations', '46,753', '32,671', 368], ['Net income', '$ 39,370', '$ 29,146', 352]].forEach(([a, b, c, y]) => fin.push(it(a, 40, y), it(b, 480, y), it(c, 580, y)));
+  const fn = read([...fin, footer]);
+  const fnText = fn.parts.map((p) => p.text).join('\n');
+  check('chart beside a table: a financial table (labels far from numbers, rows line up) stays rows ("Revenue | $ 117,929 | $ 85,965")',
+    /Revenue \| \$ 117,929 \| \$ 85,965/.test(fnText) && /Net income \| \$ 39,370 \| \$ 29,146/.test(fnText), fnText);
+
   check('a money sign is never a bullet ("$ share of skincare", "€ 20"); "¢" still is (a broken bullet)',
     !stripBullet('$ share of skincare').isBullet && !stripBullet('€ 20').isBullet && stripBullet('¢ Audit the claims').isBullet);
 }

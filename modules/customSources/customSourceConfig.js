@@ -93,6 +93,15 @@ module.exports = {
   PDF_COLUMN_MIN_LINES: 3,     // every column has at least 3 lines (else: small chart labels)
   PDF_COLUMN_NUMERIC_MAX: 0.3, // under 30% numbers in the band and in each column (else: a table)
   PDF_COLUMN_ALIGNED_MAX: 0.6, // under 60% of the lines sit on the same rows in all columns (else: a table)
+  // A chart beside a separate table or key (NIQ page 10: a % chart beside a
+  // country ranking; page 24: elasticities beside their key) is read one
+  // side at a time when a wide empty strip runs down both, each side has
+  // 3+ rows, the rows of the two sides do not line up (a real table's do),
+  // and neither side is just bare labels whose values sit across the strip
+  // (a bar chart: "Fragrance ......... +12%", NIQ page 14).
+  PDF_SIDE_GUTTER: 5,          // the empty strip is at least 5 x the letter size wide
+  PDF_SIDE_ALIGNED_MAX: 0.5,   // under half of the rows line up across the strip
+  PDF_SIDE_BARE_MAX: 0.5,      // under half of a side's rows are bare labels with a partner across
   SCANNED_PAGE_MIN_CHARS: 30, // a page with less real text than this is a picture (scanned)
   SCANNED_SHARE_FOR_OCR: 0.5, // when half the pages or more are pictures, the whole PDF is read as pictures
 

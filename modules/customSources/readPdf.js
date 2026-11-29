@@ -31,6 +31,7 @@
 const {
   PDF_MAX_PAGES, PDF_CELL_GAP, PDF_HEADING_SIZE, PDF_BOLD_HEADING_MAX_CHARS, PDF_PARAGRAPH_GAP, HEADING_MAX_CHARS,
   PDF_BAND_GAP, PDF_COLUMN_GUTTER, PDF_COLUMN_MIN_LINES, PDF_COLUMN_NUMERIC_MAX, PDF_COLUMN_ALIGNED_MAX,
+  PDF_SIDE_GUTTER, PDF_SIDE_ALIGNED_MAX, PDF_SIDE_BARE_MAX,
   SCANNED_PAGE_MIN_CHARS, SCANNED_SHARE_FOR_OCR,
   REPEATED_LINE_MAX_CHARS, REPEATED_LINE_MIN_PAGES, REPEATED_LINE_PAGE_SHARE,
 } = require('./customSourceConfig');
@@ -152,12 +153,81 @@ function rowHeights(items, tolerance) {
   }
   return rows;
 }
+// A chart beside a separate table or key (29 Nov, NIQ page 10: "13% Latin
+// America" was read on one line with "#7 Spain" of the ranking beside it).
+// Looks for a wide empty strip running down several bands; returns
+// { top, bottom, cut } or null.
+function sideBySideOf(flat, bands, m) {
+  let best = null;
+  const rowsOf = (list, tol) => {
+    const rows = [];
+    for (const it of [...list].sort((p, q) => q.y - p.y)) {
+      const r = rows[rows.length - 1];
+      if (r && Math.abs(r.y - it.y) <= tol) r.items.push(it); else rows.push({ y: it.y, items: [it] });
+    }
+    return rows;
+  };
+  for (let a = 0; a < bands.length; a += 1) {
+    for (let b = a + 1; b < bands.length; b += 1) {
+      if (best && b - a <= best.size) continue;
+      const top = bands[a][1];
+      const bottom = bands[b][0];
+      const region = flat.filter((i) => i.y >= bottom && i.y <= top);
+      const cols = spansOf(region, (i) => i.x, (i) => i.x + i.width, 0);
+      for (let k = 1; k < cols.length; k += 1) {
+        if (cols[k][0] - cols[k - 1][1] < PDF_SIDE_GUTTER * m) continue;
+        const cut = (cols[k][0] + cols[k - 1][1]) / 2;
+        const left = region.filter((i) => i.x < cut);
+        const right = region.filter((i) => i.x >= cut);
+        const L = rowsOf(left, 0.3 * m);
+        const R2 = rowsOf(right, 0.3 * m);
+        if (L.length < PDF_COLUMN_MIN_LINES || R2.length < PDF_COLUMN_MIN_LINES) continue;
+        // a real table: its rows line up across the strip
+        const aligned = L.filter((r) => R2.some((o) => Math.abs(o.y - r.y) <= 0.15 * m)).length / Math.min(L.length, R2.length);
+        if (aligned >= PDF_SIDE_ALIGNED_MAX) continue;
+        // a bar chart: one side is bare labels, their values across the strip
+        const bare = (side, other) => {
+          const rows = rowsOf(side, 0.45 * m);
+          const lone = rows.filter((r) => r.items.length === 1 && String(r.items[0].text).trim().split(/\s+/).length <= 3
+            && other.some((o) => Math.abs(o.y - r.y) <= 0.45 * m));
+          return lone.length / rows.length;
+        };
+        if (bare(left, right) >= PDF_SIDE_BARE_MAX || bare(right, left) >= PDF_SIDE_BARE_MAX) continue;
+        best = { top, bottom, cut, size: b - a };
+      }
+    }
+  }
+  return best;
+}
+
 /**
- * @returns the page's items in blocks, in reading order (bands from the
- *   top; inside a band of columns, the columns from the left), or null when
- *   no band is columns of text (the page is read as before)
+ * @returns the page's items in blocks, in reading order, or null when the
+ *   page has no columns and no chart beside a table (read as before).
+ *   A chart beside a table: above it, its left side, its right side, below
+ *   it; each block then by columnBlocks (columns of text inside a side).
  */
 function blocksOfPage(items) {
+  const flat = items.filter((i) => !i.rotated);
+  if (flat.length < 2) return null;
+  const m = medianOf(flat.map((i) => i.size));
+  const bands = spansOf(flat, (i) => i.y - 0.25 * i.size, (i) => i.y + i.size, PDF_BAND_GAP * m).sort((p, q) => q[0] - p[0]);
+  const side = sideBySideOf(flat, bands, m);
+  if (!side) return columnBlocks(flat);
+  const inSide = (i) => i.y >= side.bottom && i.y <= side.top;
+  const parts = [
+    flat.filter((i) => i.y > side.top),
+    flat.filter((i) => inSide(i) && i.x < side.cut),
+    flat.filter((i) => inSide(i) && i.x >= side.cut),
+    flat.filter((i) => i.y < side.bottom),
+  ].filter((part) => part.length);
+  return parts.flatMap((part) => columnBlocks(part) || [part]);
+}
+
+/**
+ * Columns of text: the items in blocks (bands from the top; inside a band
+ * of columns, the columns from the left), or null when no band is columns.
+ */
+function columnBlocks(items) {
   const flat = items.filter((i) => !i.rotated);
   if (flat.length < 2) return null;
   const m = medianOf(flat.map((i) => i.size));
@@ -384,7 +454,7 @@ function partsFromLines(pages, pageCount) {
     finish();
     if (lines.columns) columnPages.push(page);
   }
-  if (columnPages.length) notes.push(`Read ${columnPages.length} pages laid out in side-by-side columns one column at a time (pages ${columnPages.slice(0, 10).join(', ')}${columnPages.length > 10 ? ', ...' : ''}).`);
+  if (columnPages.length) notes.push(`Read ${columnPages.length} pages laid out in side-by-side columns or blocks (a chart beside a table) one at a time (pages ${columnPages.slice(0, 10).join(', ')}${columnPages.length > 10 ? ', ...' : ''}).`);
 
   if (repeatCount) {
     const examples = [...removedRepeats.values()].filter(Boolean).slice(0, 2).map((t) => `"${short(t)}"`);
