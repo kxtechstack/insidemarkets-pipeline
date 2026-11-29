@@ -5186,6 +5186,15 @@ async function testCustomInChat() {
     const out = await go({ on: true, hits: [piece], inputs: { companies: ['Lumière Beauty Group'] }, u: lu });
     return docs(out).length === 0 || docs(out).map((x) => x.document.name);
   });
+  await check('29 Nov (doccheck #26 / #30, "How much does Lumiere expect serum sales to grow in 2027?"): the search reads the last 12 months (2027 is in the future), but an undated document piece naming the year ASKED ("2027") is kept; a piece naming only another year (2019) still stays out', async () => {
+    const lu = { ...understood, question_text: 'How much does Lumiere expect serum sales to grow in 2027?', time: { ranges: [{ text: '2027', from: '2027-01-01', to: '2027-12-31' }], from: '2027-01-01', to: '2027-12-31' } };
+    const plan = hit(1, { sourceName: 'Notes', heading: '1. Summary', text: 'The team expects serum sales to rise by 14% in 2027.', publishedAt: null, pageFrom: null, pageTo: null });
+    const old = hit(2, { sourceName: 'Notes', heading: 'History', text: 'In 2019 serum sales were small.', publishedAt: null, pageFrom: null, pageTo: null });
+    const out = await go({ on: true, hits: [plan, old], inputs: { date_from: '2025-11-29', date_to: '2026-11-29' }, u: lu });
+    const d = docs(out);
+    const r = out.results.T1.output.removed.reasons;
+    return (d.length === 1 && /14% in 2027/.test(d[0].text) && r['documents: no date, and no year of the period asked in the document'] === 1) || { d: d.map((x) => x.text), r };
+  });
   await check('Custom sources ON: a document piece goes among the news by closeness (0.7 after the 0.81 and 0.77 news, before the 0.62 one)', async () => {
     const out = await go({ on: true, hits: [hit(1)] });
     const items = out.results.T1.output.items;

@@ -1066,7 +1066,14 @@ async function withCustomSources(out, inputs, ctx) {
       // PDF has no date, so every piece of "NIQ State of Beauty 2026" was
       // left out. An undated piece is kept when its document name or text
       // names a year of the period asked ("2026"); other undated pieces stay out.
-      if (!it.date && !namesYearOf(text, inputs.date_from, until)) { count(reasons, 'documents: no date, and no year of the period asked in the document'); continue; }
+      // 29 Nov (doccheck #26 / #30, "How much does Lumiere expect serum
+      // sales to grow in 2027?"): a future period is searched in the last 12
+      // months (news cannot be from the future), but a plan or forecast in
+      // the client's own document names the year ASKED ("2027"). The years
+      // of the period the user asked (Step 5) count too.
+      const askedTime = (ctx.understood && ctx.understood.time) || null;
+      const namesAskedYear = Boolean(askedTime && (askedTime.from || askedTime.to) && namesYearOf(text, askedTime.from, askedTime.to));
+      if (!it.date && !namesYearOf(text, inputs.date_from, until) && !namesAskedYear) { count(reasons, 'documents: no date, and no year of the period asked in the document'); continue; }
       if (it.date && ((inputs.date_from && it.date < String(inputs.date_from).slice(0, 10)) || (until && it.date > String(until).slice(0, 10)))) { count(reasons, 'documents: outside the dates asked'); continue; }
     }
     const cover = covers.get(hit.documentId) || '';
