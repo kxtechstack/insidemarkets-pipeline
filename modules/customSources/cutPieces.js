@@ -24,6 +24,12 @@
  *      never get pieces of one or two words. At the top of a new page (a new
  *      slide) a heading starts a new piece unless the piece is under half that. Two headings in a row are kept
  *      together ("Chapter 2 › Market overview"), at most 2 levels.
+ *      When a piece takes in a second heading as a line (several small
+ *      sections on one slide, like five countries), its own heading
+ *      ("Mexico") is written as its first line too, so every section in the
+ *      text starts with its name. This line is added when the piece is closed
+ *      and does not count for the piece sizes, so where pieces are cut never
+ *      changes (and it is left out if the piece would go over PIECE_MAX_WORDS).
  *      A new Excel sheet starts a new piece too.
  *   2. A piece is about PIECE_TARGET_WORDS long and never over PIECE_MAX_WORDS.
  *   3. Never cut inside a sentence. Only one giant sentence with no full stop
@@ -109,8 +115,20 @@ function cutPieces(job, read) {
       carry = null;
       return;
     }
+    // The piece took in another heading: its own heading goes in as its first
+    // line (after the repeated sentence of the piece before, if any)
+    let units = current.units;
+    let addedWords = 0;
+    const own = current.ownHeading;
+    if (own && current.words + countWords(own) <= PIECE_MAX_WORDS) {
+      const at = units[0].isOverlap ? 1 : 0;
+      units = [...units];
+      if (units[at]) units[at] = { ...units[at], newBlock: true };
+      units.splice(at, 0, { text: own, words: countWords(own), newBlock: at > 0 });
+      addedWords = countWords(own);
+    }
     let text = '';
-    current.units.forEach((u, i) => {
+    units.forEach((u, i) => {
       if (i === 0) text = u.text;
       else text += (u.newBlock ? '\n' : ' ') + u.text;
     });
@@ -123,6 +141,9 @@ function cutPieces(job, read) {
       wordCount: countWords(text),
       isTable: current.isTable,
       overlapText: current.units[0].isOverlap ? current.units[0].text : null,
+      // words of the added heading line: not counted when pieces are joined below
+      addedWords,
+      opensWithHeading: addedWords > 0 && !current.units[0].isOverlap,
     });
     const last = current.units[current.units.length - 1];
     carry = withOverlap && last.isSentence && !last.isOverlap && last.words <= OVERLAP_MAX_WORDS
@@ -164,7 +185,9 @@ function cutPieces(job, read) {
       const tinyLimit = newPage ? PIECE_MIN_WORDS / 2 : PIECE_MIN_WORDS;
       if (current && current.words > 0 && current.words < tinyLimit) {
         // The piece so far is tiny: keep the heading inside it as a line.
+        // Its own heading is written as its first line when it is closed.
         // Pieces after this one get the new heading.
+        if (!current.isTable && current.heading && !current.ownHeading) current.ownHeading = current.heading.split(' › ').pop();
         addSentence({ text: part.text, words: countWords(part.text), page: part.page, sheet, newBlock: true, isSentence: false });
         heading = part.text;
         lastPartWasHeading = false;
@@ -235,16 +258,19 @@ function cutPieces(job, read) {
   const merged = [];
   for (const piece of pieces) {
     const before = merged[merged.length - 1];
-    const tinySameSection = !piece.isTable && !before?.isTable && piece.wordCount < PIECE_MIN_WORDS
+    const pieceWords = piece.wordCount - (piece.addedWords || 0);
+    const beforeWords = before ? before.wordCount - (before.addedWords || 0) : 0;
+    const tinySameSection = !piece.isTable && !before?.isTable && pieceWords < PIECE_MIN_WORDS
       && before?.heading === piece.heading && before?.sheet === piece.sheet;
     // A crumb (a few words, like a lone chart number) joins the piece before it on the same page, whatever kind
-    const crumb = piece.wordCount < CRUMB_WORDS && before && before.sheet === piece.sheet
+    const crumb = pieceWords < CRUMB_WORDS && before && before.sheet === piece.sheet
       && (before.pageTo === piece.pageFrom || (before.pageTo === null && piece.pageFrom === null));
-    if (before && (tinySameSection || crumb) && before.wordCount + piece.wordCount <= PIECE_MAX_WORDS) {
+    if (before && (tinySameSection || crumb) && beforeWords + pieceWords <= PIECE_MAX_WORDS
+      && before.wordCount + piece.wordCount <= PIECE_MAX_WORDS + (before.addedWords || 0) + (piece.addedWords || 0)) {
       // The tiny piece may start with the repeated last sentence of the piece before: drop that copy
       const raw = piece.overlapText ? piece.text.slice(piece.overlapText.length) : piece.text;
       let rest = raw.trim();
-      let newLine = raw.startsWith('\n') || rest.startsWith('- ');
+      let newLine = raw.startsWith('\n') || rest.startsWith('- ') || piece.opensWithHeading;
       // A crumb from another section brings its heading along as a line, so it is not lost
       if (piece.heading && piece.heading !== before.heading) {
         rest = `${piece.heading.split(' › ').pop()}\n${rest}`;
@@ -252,6 +278,7 @@ function cutPieces(job, read) {
       }
       if (rest) before.text += (newLine ? '\n' : ' ') + rest;
       before.wordCount = countWords(before.text);
+      before.addedWords = (before.addedWords || 0) + (piece.addedWords || 0);
       before.pageFrom = [before.pageFrom, piece.pageFrom].filter((p) => p !== null).reduce((a, b) => Math.min(a, b), Infinity);
       before.pageTo = [before.pageTo, piece.pageTo].filter((p) => p !== null).reduce((a, b) => Math.max(a, b), -Infinity);
       if (!Number.isFinite(before.pageFrom)) before.pageFrom = null;

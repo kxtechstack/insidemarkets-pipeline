@@ -680,6 +680,28 @@ function testCutPieces() {
   check('headings: search text has the title and the heading', risk.searchText.startsWith('Report › Risks: Sentence 100'), risk.searchText.slice(0, 50));
   check('headings: the stored text has no title added', !risk.text.includes('Report'));
 
+  // Several small sections on one slide (NIQ page 15: five countries, a few bullets each).
+  // Old bug: the piece was labelled "Key Trends to Watch › Mexico" but its text
+  // did not say "Mexico", so the Great Britain bullets looked like they sat under Mexico.
+  const country = (name, bullets) => [{ type: 'title', page: 15, sheet: null, text: name }, ...bullets.map((b) => ({ type: 'list', page: 15, sheet: null, text: b }))];
+  const slideParts = [
+    { type: 'title', page: 15, sheet: null, text: 'Key Trends to Watch' },
+    ...country('Mexico', ['+26% ecommerce growth', 'Multifunctional Products', 'Clean Brands']),
+    ...country('Great Britain', ['K-Beauty: 8% $ share of skincare online', 'TikTok Shop', 'Routine Simplification']),
+    ...country('Saudi Arabia', ['+65% ecommerce', 'Clean & Conscious Beauty']),
+  ];
+  const slide = cutPieces(job, { title: 'NIQ', parts: slideParts });
+  const slidePiece = slide.pieces.find((p) => p.text.includes('TikTok Shop'));
+  check('several sections on one slide: one piece, its own heading is its first line', slide.pieces.length === 1 && slidePiece.text.startsWith('Mexico\n- +26% ecommerce growth'), JSON.stringify(slide.pieces.map((p) => p.text.slice(0, 40))));
+  check('several sections on one slide: every section name is in the text, before its own bullets', ['Mexico', 'Great Britain', 'Saudi Arabia'].every((n) => slidePiece.text.includes(`${n}\n- `))
+    && slidePiece.text.indexOf('Great Britain') < slidePiece.text.indexOf('TikTok Shop') && slidePiece.text.indexOf('Mexico') < slidePiece.text.indexOf('Clean Brands'), slidePiece.text);
+  check('several sections on one slide: the label stays as it was', slidePiece.heading === 'Key Trends to Watch › Mexico', slidePiece.heading);
+  // The added line never changes where pieces are cut
+  const plain = cutPieces(job, { title: 'NIQ', parts: slideParts.filter((p) => p.type !== 'title' || p.text === 'Key Trends to Watch') });
+  check('several sections on one slide: no piece over the maximum with the added line', slide.pieces.every((p) => p.wordCount <= 200) && plain.pieces.length === 1);
+  // A piece that took in no other heading is not changed
+  check('a piece with one heading gets no extra line', !sections.pieces.some((p) => p.text.startsWith('Market overview') || p.text.startsWith('Risks\n')), JSON.stringify(sections.pieces.map((p) => p.text.slice(0, 20))));
+
   // A tiny last piece of a section joins the piece before
   const tiny = cutPieces(job, { title: 'T', parts: [textPart(paragraph(1, 9)), textPart('Short end.')] });
   check('tiny end piece joins the piece before', tiny.pieces.length === 1 && tiny.pieces[0].text.endsWith('Short end.'), tiny.pieces.map((p) => p.wordCount).join(','));
