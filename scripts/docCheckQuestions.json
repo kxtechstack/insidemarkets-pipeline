@@ -1,5 +1,5 @@
 {
- "about": "DI chat questions whose answer is in Lumiere's own documents (29 Nov 2026): NIQ-State-of-Beauty-2026 (pages checked by hand in the PDF), 2021-Annual-Report (Meta 10-K, PDF page numbers checked by hand), cosmetics (Wikipedia page, no pages). expectDocs: at least one source of the answer (Key Signals or other) is a piece of a document whose name holds 'doc', on one of 'pages' (no pages = any). say: words the answer text must hold. Run: node scripts/testDynamicRag.js doccheck (server running, DR_CUSTOM_SOURCES=on, playground on). notSay: words the answer must NOT hold (another country of the same slide).",
+ "about": "DI chat questions whose answer is in Lumiere's own documents (29 Nov 2026): NIQ-State-of-Beauty-2026 (pages checked by hand in the PDF), 2021-Annual-Report (Meta 10-K, PDF page numbers checked by hand), cosmetics (Wikipedia page, no pages). expectDocs: at least one source of the answer (Key Signals or other) is a piece of a document whose name holds 'doc', on one of 'pages' (no pages = any). say: words the answer text must hold. Run: node scripts/testDynamicRag.js doccheck (server running, DR_CUSTOM_SOURCES=on, playground on). notSay: words the answer must NOT hold (another country of the same slide, or a number on the slide that does not belong to what was asked).",
  "questions": [
   {
    "kind": "NIQ, number",
@@ -112,7 +112,7 @@
    ]
   },
   {
-   "kind": "NIQ, chart heading (indie vs conglomerate)",
+   "kind": "NIQ, chart heading (indie vs conglomerate; known limit: the +22.3% / +6.1% circle beside the price chart does not say what it measures, same layout as the page 7 circles that are right, so only the AI can judge it)",
    "q": "In mass market beauty, are prices rising faster for conglomerate brands or indie brands?",
    "expectDocs": [
     {
@@ -124,6 +124,10 @@
    ],
    "say": [
     "conglomerate"
+   ],
+   "notSay": [
+    "22.3%",
+    "6.1%"
    ]
   },
   {

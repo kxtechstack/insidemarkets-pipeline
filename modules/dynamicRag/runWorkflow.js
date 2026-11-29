@@ -1742,13 +1742,20 @@ function gather(refs, ctx) {
   return { items: picked.items, left_out: picked.left_out, findings: findings.slice(0, AI_MAX_FINDINGS_IN), findings_left_out: Math.max(0, findings.length - AI_MAX_FINDINGS_IN), missing };
 }
 
+// 29 Nov (Sneha: no page numbers anywhere the client reads): the AI gets a
+// document piece as "document name · section", without its page, so an
+// answer never says "page 10" (the page stays in it.title for the run log
+// and in it.document.pages for the tests).
+const aiTitleOf = (it) => (it.module === 'custom' && it.document
+  ? [it.document.name, it.document.section].filter(Boolean).join(' · ') || it.title
+  : it.title);
 function itemLine(code, it) {
   const where = it.countries && it.countries.length ? it.countries.join(', ')
     : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? "client's own document" : 'Global');
   return [`[${code}] ${it.date || 'no date'}`, MODULE_NAMES[it.module] || it.module, where,
     ...(it.companies && it.companies.length ? [it.companies.join(', ')] : []),
     ...(it.impact ? [`impact ${it.impact}`] : []),
-    `${cut(it.title, 200)}. ${cutAtWord(it.text, it.module === 'custom' ? CUSTOM_ITEM_CHARS : AI_ITEM_CHARS)}`].join(' | ');
+    `${cut(aiTitleOf(it), 200)}. ${cutAtWord(it.text, it.module === 'custom' ? CUSTOM_ITEM_CHARS : AI_ITEM_CHARS)}`].join(' | ');
 }
 // numbered items: code -> { sources (signal ids), kind }
 function numbered(items, findings, letter = 'S') {
@@ -2676,7 +2683,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 
 module.exports = {
   runWorkflow, useStore, useAi, usePrompts, useCustomSources, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
-  newestShare, isCommonWord, searchTextOf, withoutCodes,
+  newestShare, isCommonWord, searchTextOf, withoutCodes, itemLine,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
   readReplyText: (text) => { const o = strictReply(text); return o !== undefined ? o : readReply(text); },

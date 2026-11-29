@@ -5154,6 +5154,14 @@ async function testCustomInChat() {
       d.map((it) => it.document.piece_no).join() === '1,3' && o.removed.reasons['documents: not close enough to the question'] === 1 &&
       /2 pieces of the client's own documents added \(NIQ State of Beauty\)/.test(o.note) && calls.every((c) => c.clientId === 'client-1') && calls.some((c) => c.question === 'cosmetics rules') && calls.some((c) => c.question === 'test question')) || { d, o: o.note, r: o.removed, calls };
   });
+  await check('29 Nov (Sneha: no page numbers for the client): the AI reads a document piece as "name · section" without its page (an answer had "The finding is in NIQ-State-of-Beauty-2026, page 10"); the page stays in the run log title and in document.pages; news lines are unchanged', async () => {
+    const it = runner.customToItem(hit(10, { heading: 'The New Beauty Counter is Algorithmic' }));
+    const line = runner.itemLine('S1', it);
+    const news = { source_id: 'n1', module: 'market', title: 'Brand X opens 40 stores', text: 'Brand X opened 40 stores.', date: '2026-10-01', countries: ['India'], companies: [] };
+    const newsLine = runner.itemLine('S2', news);
+    return (/NIQ State of Beauty · The New Beauty Counter is Algorithmic\./.test(line) && !/page 10/i.test(line) && /page 10/.test(it.title) && it.document.page_from === 10 &&
+      newsLine === '[S2] 2026-10-01 | Market Dynamics | India | Brand X opens 40 stores. Brand X opened 40 stores.') || { line, title: it.title, newsLine };
+  });
   await check('Custom sources ON: a document piece goes among the news by closeness (0.7 after the 0.81 and 0.77 news, before the 0.62 one)', async () => {
     const out = await go({ on: true, hits: [hit(1)] });
     const items = out.results.T1.output.items;
