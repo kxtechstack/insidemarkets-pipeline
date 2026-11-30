@@ -1195,7 +1195,7 @@ const classifyArticle = async (promptTemplate, industry, article, clientContext 
       // the AI's picks from the client's own lists (checked by code before use)
       competitors_named: asList(parsed.competitors_named),
       focus_matches: asList(parsed.focus_matches),
-      avoid_matches: asList(parsed.avoid_matches),
+      avoid_matches: asList(parsed.avoid_matches), is_official_rule: isYes(parsed.is_official_rule),
     };
 
   } catch (err) {
@@ -1798,7 +1798,7 @@ const processArticlesForRelevance = async (articles, clientId, industry, jobId, 
             ? applySustainabilityRules(classification)
             : applyPolicyRules(classification);
           if (classification.is_relevant) {
-            classification = { ...classification, ...decideImpact(classification, article, clientProfile) };
+            classification = { ...classification, ...(moduleId === SUSTAINABILITY_MODULE_ID ? require('./sustainabilityImpact').decideSustainabilityImpact : decideImpact)(classification, article, clientProfile) };
             console.log(`  [Impact] ${classification.impact_level} - ${classification.impact_reason}`);
           }
         }
