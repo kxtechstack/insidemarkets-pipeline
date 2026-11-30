@@ -33,6 +33,7 @@ const qdrantClient = new QdrantClient({
   checkCompatibility: false,
 });
 const POLICY_COLLECTION = process.env.POLICY_QDRANT_COLLECTION || 'policy_articles';
+const SUSTAINABILITY_MODULE_ID = 'ab5dc719-9d19-4e17-af80-5f7179d4e827';   // NEW: Sustainability Intelligence
 
 const app = express();
 app.use(cors());
@@ -221,10 +222,12 @@ app.get('/similar/:signalId', async (req, res) => {
     const { signalId } = req.params;
     const { moduleId } = req.query;
     const TOP_SIMILAR = 3;
+    // NEW: Sustainability signals live in their own table
+    const signalsTable = moduleId === SUSTAINABILITY_MODULE_ID ? 'sustainability_signals' : 'policy_signals';
 
     // Step 1 — get signal from Supabase
     const { data: signal, error } = await supabaseClient
-      .from('policy_signals')
+      .from(signalsTable)
       .select('article_id, client_id, industry, signal_title, source_article_url')
       .eq('id', signalId)
       .single();
@@ -293,7 +296,7 @@ app.get('/similar/:signalId', async (req, res) => {
    // Fetch signal_title and signal id from policy_signals for each result
     const articleIds = similar.map(s => s.article_id);
     const { data: signals } = await supabaseClient
-      .from('policy_signals')
+      .from(signalsTable)
       .select('id, signal_title, article_id')
       .in('article_id', articleIds)
       .eq('client_id', signal.client_id);

@@ -46,6 +46,7 @@ const { standardPlaces, placeCovers } = require('./placeNames');
 const FORWARD_OUTLOOK_MODULE_ID = '2eb989fd-0ea0-4320-b73a-f7eb8b970473';
 const MARKET_DYNAMICS_MODULE_ID = '55c5ee19-bfca-468b-81b3-b89ca4f303c8';
 const POLICY_MODULE_ID = '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960';
+const SUSTAINABILITY_MODULE_ID = 'ab5dc719-9d19-4e17-af80-5f7179d4e827';   // NEW: Sustainability Intelligence
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 
 // ── Log each article's processing result to Supabase ────────────────────────
@@ -130,6 +131,7 @@ const SIGNAL_TABLE_BY_MODULE = {
   '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960': 'policy_signals',            // Policy & Risk
   '55c5ee19-bfca-468b-81b3-b89ca4f303c8': 'market_dynamics_signals',  // Market Dynamics
   '2eb989fd-0ea0-4320-b73a-f7eb8b970473': 'trend_signals',            // Forward Outlook
+  'ab5dc719-9d19-4e17-af80-5f7179d4e827': 'sustainability_signals',   // Sustainability Intelligence
 };
 
 const getSignalTableForModule = (moduleId) => {
@@ -218,6 +220,7 @@ const MODULE_RELEVANCE_PROMPTS = {
   '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960': 'policy_risk_relevance_v1',
   '55c5ee19-bfca-468b-81b3-b89ca4f303c8': 'market_dynamics_relevance_v1',
   '2eb989fd-0ea0-4320-b73a-f7eb8b970473': 'forward_outlook_relevance_v1',
+  'ab5dc719-9d19-4e17-af80-5f7179d4e827': 'sustainability_relevance_v1',   // NEW: Sustainability Intelligence
 };
 
 // NEW: Which modules should use client-specific context (competitors, sectors)
@@ -885,6 +888,47 @@ const applyPolicyRules = (classification) => {
   return fixed;
 };
 
+// ── Sustainability Intelligence: allowed values ─────────────────────────────
+// Same idea as Policy: the AI may only pick one of the 7 tabs. A close name is
+// mapped; anything else is NOT saved (it would not show in any tab).
+const SUSTAINABILITY_CATEGORIES = [
+  'Climate & Emissions', 'Energy Transition', 'Water Management', 'Waste Management',
+  'Biodiversity & Nature', 'Sustainable Supply Chains', 'Workforce Sustainability',
+];
+const SUSTAINABILITY_CATEGORY_MAP = {
+  'climate': 'Climate & Emissions', 'emissions': 'Climate & Emissions', 'climate change': 'Climate & Emissions',
+  'carbon': 'Climate & Emissions', 'climate and carbon': 'Climate & Emissions',
+  'energy': 'Energy Transition', 'renewable energy': 'Energy Transition', 'clean energy': 'Energy Transition',
+  'energy efficiency': 'Energy Transition',
+  'water': 'Water Management', 'water use': 'Water Management',
+  'waste': 'Waste Management', 'packaging': 'Waste Management', 'recycling': 'Waste Management',
+  'circular economy': 'Waste Management', 'packaging and plastics': 'Waste Management',
+  'biodiversity': 'Biodiversity & Nature', 'nature': 'Biodiversity & Nature', 'deforestation': 'Biodiversity & Nature',
+  'supply chain': 'Sustainable Supply Chains', 'supply chains': 'Sustainable Supply Chains',
+  'sustainable supply chain': 'Sustainable Supply Chains', 'responsible sourcing': 'Sustainable Supply Chains',
+  'workforce': 'Workforce Sustainability', 'labor': 'Workforce Sustainability', 'labor rights': 'Workforce Sustainability',
+};
+// same source types as Policy, plus two for standards and industry-wide commitments
+const SUSTAINABILITY_SOURCES = [...POLICY_SOURCES, 'Standard or Framework', 'Industry Initiative'];
+
+/** Sustainability: checks category / source type / country. Returns the fixed classification, or not-relevant. */
+const applySustainabilityRules = (classification) => {
+  if (!classification.is_relevant) return classification;
+  const fixed = { ...classification };
+  const cat = String(fixed.category || '').trim();
+  const mapped = SUSTAINABILITY_CATEGORIES.find((c) => sameItem(c, cat)) || SUSTAINABILITY_CATEGORY_MAP[plain(cat)];
+  if (!mapped) {
+    console.log(`  [SustainabilityRules] category "${cat}" is not one of the 7 sustainability categories -> not relevant`);
+    return { ...fixed, is_relevant: false, reason: `Not one of the 7 sustainability categories (AI said category "${cat}")` };
+  }
+  if (mapped !== cat) console.log(`  [SustainabilityRules] category "${cat}" -> "${mapped}"`);
+  fixed.category = mapped;
+  const src = String(fixed.source_type || '').trim();
+  fixed.source_type = SUSTAINABILITY_SOURCES.find((x) => sameItem(x, src)) || POLICY_SOURCE_MAP[src.toLowerCase()] || 'News Report';
+  fixed.country = standardPlaces(fixed.country).join(', ') || 'Unknown';
+  return fixed;
+};
+
 // ── Fill prompt placeholders ─────────────────────────────────────────────────
 // CHANGED: now accepts clientContext (optional) — inserted wherever the
 // prompt template has a {client_context} placeholder. Prompts that don't
@@ -1351,6 +1395,7 @@ const isSameEvent = async (a, b) => {
 // Where each module keeps its signals (the same check works for Policy and Market Dynamics)
 const SIGNAL_TABLES = {
   [POLICY_MODULE_ID]: { table: 'policy_signals', dateCol: 'source_published_date', globalCounts: false },
+  [SUSTAINABILITY_MODULE_ID]: { table: 'sustainability_signals', dateCol: 'source_published_date', globalCounts: false },   // NEW
   // Market Dynamics: most signals are "Global" (company and market news), so Global counts as a place there
   [MARKET_DYNAMICS_MODULE_ID]: { table: 'market_dynamics_signals', dateCol: 'published_date', globalCounts: true },
   // Forward Outlook signals have no country: every signal counts as "Global"
@@ -1579,7 +1624,7 @@ const storeRelevantArticle = async (article, classification, clientId, industry,
     signalInsert.business_impact = classification.business_impact;
   }
 
-  const targetSignalsTable = moduleId === FORWARD_OUTLOOK_MODULE_ID ? 'trend_signals' : 'policy_signals';
+  const targetSignalsTable = SIGNAL_TABLE_BY_MODULE[moduleId] || 'policy_signals';   // CHANGED: each module has its own table (Sustainability -> sustainability_signals)
 
   let { data: newSignal, error: signalError } = await supabase
     .from(targetSignalsTable)
@@ -1648,7 +1693,7 @@ const processArticlesForRelevance = async (articles, clientId, industry, jobId, 
   // Policy & Risk: the client's profile (competitors, focus, countries) goes into the
   // prompt so the AI can pick from it, and is used by code to decide impact.
   let clientProfile = null;
-  if (moduleId === POLICY_MODULE_ID) {
+  if (moduleId === POLICY_MODULE_ID || moduleId === SUSTAINABILITY_MODULE_ID) {   // CHANGED: Sustainability uses the same profile
     clientProfile = await getClientProfile(clientId);
     clientContext = profileForPrompt(clientProfile);
   }
@@ -1743,8 +1788,10 @@ const processArticlesForRelevance = async (articles, clientId, industry, jobId, 
 
         // Policy & Risk: allowed category / source type, standard country names,
         // and impact decided by code from the client's profile.
-        if (moduleId === POLICY_MODULE_ID && !classification.technical_failure) {
-          classification = applyPolicyRules(classification);
+        if ((moduleId === POLICY_MODULE_ID || moduleId === SUSTAINABILITY_MODULE_ID) && !classification.technical_failure) {
+          classification = moduleId === SUSTAINABILITY_MODULE_ID
+            ? applySustainabilityRules(classification)
+            : applyPolicyRules(classification);
           if (classification.is_relevant) {
             classification = { ...classification, ...decideImpact(classification, article, clientProfile) };
             console.log(`  [Impact] ${classification.impact_level} - ${classification.impact_reason}`);
@@ -2160,6 +2207,7 @@ const retryFailedArticles = async (clientId, submoduleId = null, deadlineTs = nu
   FORWARD_OUTLOOK_MODULE_ID,
   MARKET_DYNAMICS_MODULE_ID,
   POLICY_MODULE_ID,
+  SUSTAINABILITY_MODULE_ID,
   // used by scripts/testPolicyPipeline.js
   isYes,
   cleanTitle,
@@ -2171,4 +2219,4 @@ const retryFailedArticles = async (clientId, submoduleId = null, deadlineTs = nu
   undoSave,          // used by scripts/cleanPolicyData.js (removes one article everywhere)
   checkIndustry,     // used by scripts/cleanPolicyData.js (the same industry question for old rows)
   isSameEvent,       // used by scripts/cleanPolicyData.js (the same "same event?" question for old rows)
-};
+};
