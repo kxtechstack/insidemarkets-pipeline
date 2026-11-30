@@ -889,11 +889,12 @@ const applyPolicyRules = (classification) => {
 };
 
 // ── Sustainability Intelligence: allowed values ─────────────────────────────
-// Same idea as Policy: the AI may only pick one of the 7 tabs. A close name is
+// Same idea as Policy: the AI may only pick one of the 11 tabs. A close name is
 // mapped; anything else is NOT saved (it would not show in any tab).
 const SUSTAINABILITY_CATEGORIES = [
   'Climate & Emissions', 'Energy Transition', 'Water Management', 'Waste Management',
   'Biodiversity & Nature', 'Sustainable Supply Chains', 'Workforce Sustainability',
+  'Social Impact', 'Sustainable Innovation', 'Green Investments', 'ESG Governance',
 ];
 const SUSTAINABILITY_CATEGORY_MAP = {
   'climate': 'Climate & Emissions', 'emissions': 'Climate & Emissions', 'climate change': 'Climate & Emissions',
@@ -907,9 +908,13 @@ const SUSTAINABILITY_CATEGORY_MAP = {
   'supply chain': 'Sustainable Supply Chains', 'supply chains': 'Sustainable Supply Chains',
   'sustainable supply chain': 'Sustainable Supply Chains', 'responsible sourcing': 'Sustainable Supply Chains',
   'workforce': 'Workforce Sustainability', 'labor': 'Workforce Sustainability', 'labor rights': 'Workforce Sustainability',
+  'community': 'Social Impact', 'human rights': 'Social Impact', 'just transition': 'Social Impact',
+  'innovation': 'Sustainable Innovation', 'sustainable innovations': 'Sustainable Innovation', 'green technology': 'Sustainable Innovation',
+  'green investment': 'Green Investments', 'green finance': 'Green Investments', 'sustainable finance': 'Green Investments',
+  'esg': 'ESG Governance', 'governance': 'ESG Governance', 'esg and governance': 'ESG Governance',
 };
-// same source types as Policy, plus two for standards and industry-wide commitments
-const SUSTAINABILITY_SOURCES = [...POLICY_SOURCES, 'Standard or Framework', 'Industry Initiative'];
+// same source types as Policy, plus four for standards, industry commitments, company news and reports
+const SUSTAINABILITY_SOURCES = [...POLICY_SOURCES, 'Standard or Framework', 'Industry Initiative', 'Company Announcement', 'Research or Report'];
 
 /** Sustainability: checks category / source type / country. Returns the fixed classification, or not-relevant. */
 const applySustainabilityRules = (classification) => {
@@ -918,8 +923,8 @@ const applySustainabilityRules = (classification) => {
   const cat = String(fixed.category || '').trim();
   const mapped = SUSTAINABILITY_CATEGORIES.find((c) => sameItem(c, cat)) || SUSTAINABILITY_CATEGORY_MAP[plain(cat)];
   if (!mapped) {
-    console.log(`  [SustainabilityRules] category "${cat}" is not one of the 7 sustainability categories -> not relevant`);
-    return { ...fixed, is_relevant: false, reason: `Not one of the 7 sustainability categories (AI said category "${cat}")` };
+    console.log(`  [SustainabilityRules] category "${cat}" is not one of the 11 sustainability categories -> not relevant`);
+    return { ...fixed, is_relevant: false, reason: `Not one of the 11 sustainability categories (AI said category "${cat}")` };
   }
   if (mapped !== cat) console.log(`  [SustainabilityRules] category "${cat}" -> "${mapped}"`);
   fixed.category = mapped;
