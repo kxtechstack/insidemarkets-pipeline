@@ -313,12 +313,38 @@ function isMostlyNonLatin(text) {
 // ═════════════════════════════════════════════════════════════════════════
 // 5. Matching companies to the client's list (no AI — easy to test)
 // ═════════════════════════════════════════════════════════════════════════
+// 3 Dec (dbcheck #36 / #67): an alias can be ANOTHER company. Lancôme's
+// aliases hold "L'Oréal" (its parent group, so the Competitive Radar news
+// run also collects L'Oréal news); a user who types "L'Oréal" means
+// L'Oréal, not Lancôme. An alias is the competitor's OWN name only when
+// it is written in another script ("資生堂" = Shiseido), shares a word with
+// the competitor's name ("YSL" ~ "YSL Beauty"), holds it or is held by it
+// ("LOreal Paris" ~ "L'Oréal"), or is its initials ("EL" = Estée Lauder).
+// Anything else is another company's name: kept (otherNames), never used
+// to read the question.
+function isOwnName(alias, ownNames) {
+  if (isMostlyNonLatin(alias)) return true;
+  const a = meaningfulWords(alias);
+  if (!a.length) return false;
+  const aj = a.join('');
+  return ownNames.some((n) => {
+    const w = meaningfulWords(n);
+    if (!w.length) return false;
+    const nj = w.join('');
+    if (a.some((x) => w.some((y) => sameWord(x, y)))) return true;
+    if (aj.length >= 3 && nj.length >= 3 && (aj.includes(nj) || nj.includes(aj))) return true;
+    return w.length >= 2 && aj === w.map((x) => x[0]).join('');
+  });
+}
+
 function buildCompanyList(names) {
   const list = [];
   for (const c of names.competitors || []) {
-    const keys = [c.name, c.name_key, c.search_name, ...(Array.isArray(c.aliases) ? c.aliases : [])]
-      .filter(Boolean);
-    list.push({ type: 'competitor', id: c.id, name: c.name, keys });
+    const own = [c.name, c.name_key].filter(Boolean);
+    const extra = [c.search_name, ...(Array.isArray(c.aliases) ? c.aliases : [])].filter(Boolean);
+    const keys = [...own, ...extra.filter((x) => isOwnName(x, own))];
+    const otherNames = extra.filter((x) => !isOwnName(x, own));
+    list.push({ type: 'competitor', id: c.id, name: c.name, keys, ...(otherNames.length ? { otherNames } : {}) });
   }
   if (names.client && names.client.company_name) {
     list.push({ type: 'own_company', id: null, name: names.client.company_name, keys: [names.client.company_name] });
@@ -1452,6 +1478,8 @@ module.exports = {
   isInQuestion,
   matchCompany,
   buildCompanyList,
+  isOwnName,
+  findListedCompaniesInQuestion,
   checkForm,
   resolveTime,
   unreadDates,
