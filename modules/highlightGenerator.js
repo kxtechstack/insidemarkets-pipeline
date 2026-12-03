@@ -11,6 +11,7 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY
 const POLICY_MODULE_ID          = '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960';
 const MARKET_DYNAMICS_MODULE_ID = '55c5ee19-bfca-468b-81b3-b89ca4f303c8';
 const FORWARD_OUTLOOK_MODULE_ID = '2eb989fd-0ea0-4320-b73a-f7eb8b970473';
+const SUSTAINABILITY_MODULE_ID  = 'ab5dc719-9d19-4e17-af80-5f7179d4e827';   // NEW: Sustainability Intelligence
 
 const MODULE_CONFIG = {
   [POLICY_MODULE_ID]: {
@@ -32,6 +33,14 @@ const MODULE_CONFIG = {
     table: 'trend_signals',
     columns: 'id, signal_title, sector, organization, horizon_estimate, summary, created_at, source_published_date',
     tagField: 'sector',
+    dateField: 'source_published_date',
+  },
+  // NEW: Sustainability Intelligence (same columns as Policy, its own table)
+  [SUSTAINABILITY_MODULE_ID]: {
+    label: 'Sustainability Intelligence',
+    table: 'sustainability_signals',
+    columns: 'id, signal_title, category, impact_level, country, summary, created_at, source_published_date',
+    tagField: 'category',
     dateField: 'source_published_date',
   },
 };
@@ -297,7 +306,7 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
 // Intro + conclusion for the landing page.
 // Written ONLY from the module highlights above (never from raw signals).
 // ───────────────────────────────────────────────────────────────────────
-const MODULE_ORDER = [MARKET_DYNAMICS_MODULE_ID, POLICY_MODULE_ID, FORWARD_OUTLOOK_MODULE_ID];
+const MODULE_ORDER = [MARKET_DYNAMICS_MODULE_ID, POLICY_MODULE_ID, FORWARD_OUTLOOK_MODULE_ID, SUSTAINABILITY_MODULE_ID];   // CHANGED: + Sustainability
 const CONCLUSION_CLOSING = 'Use Ask Decision Intelligence below to explore any of these developments in more detail.';
 
 const splitSentences = (text) =>
