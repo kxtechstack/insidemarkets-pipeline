@@ -23,14 +23,14 @@
  * point a job at another client's data.
  */
 
-// ── The 4 client-data modules a job may read (Layer 1) ──────────────────
-const MODULES = ['policy', 'market', 'outlook', 'competitor'];
+// ── The client-data modules a job may read (Layer 1) ────────────────────
+const MODULES = ['policy', 'market', 'outlook', 'competitor', 'sustainability'];   // CHANGED: + Sustainability
 
 // ── Kinds of input a job may get ────────────────────────────────────────
 //   text           one short text           ("skincare launches")
 //   array_of_text  a list of short texts    (["price", "launches"])
 //   date           YYYY-MM-DD
-//   modules        some of: policy, market, outlook, competitor
+//   modules        some of: policy, market, outlook, competitor, sustainability
 //   number         a whole number
 //   ref            the result of an earlier task, written "T1.output"
 //   array_of_refs  several earlier results  (["T1.output", "T2.output"])
@@ -79,7 +79,7 @@ const CAPABILITIES = [
     data_access: ['client_data'],
     inputs: {
       query: { type: 'text', required: true, max_chars: 300, note: 'what to look for, in plain words' },
-      modules: { type: 'modules', required: false, note: 'default: all 4' },
+      modules: { type: 'modules', required: false, note: 'default: all' },
       date_from: { type: 'date', required: false },
       date_to: { type: 'date', required: false },
       companies: { type: 'array_of_text', required: false, max: 20, note: 'company names from Step 5' },

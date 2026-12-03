@@ -82,6 +82,7 @@ module.exports = {
     market: '55c5ee19-bfca-468b-81b3-b89ca4f303c8',      // Market Dynamics
     outlook: '2eb989fd-0ea0-4320-b73a-f7eb8b970473',     // Forward Outlook
     competitor: '5e953748-931d-4212-99e9-08c9a050cfef',  // Competitive Radar
+    sustainability: 'ab5dc719-9d19-4e17-af80-5f7179d4e827',  // NEW: Sustainability Intelligence
   },
   // The Qdrant collection that holds the text of all four modules.
   SEARCH_COLLECTION: process.env.POLICY_QDRANT_COLLECTION || 'policy_articles',

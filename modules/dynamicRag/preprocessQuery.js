@@ -934,7 +934,7 @@ function placesNamed(text) {
 // spelling fix stands, the typed word is looked up in the client's own
 // news (titles and summaries, whole words): found there, the user's
 // spelling is kept (noted). A failed look-up keeps the fix (as before).
-const DATA_WORD_TABLES = ['policy_signals', 'market_dynamics_signals', 'trend_signals', 'competitor_changes'];
+const DATA_WORD_TABLES = ['policy_signals', 'market_dynamics_signals', 'trend_signals', 'competitor_changes', 'sustainability_signals'];   // CHANGED: + Sustainability
 let wordLookup = null;
 /** Tests give a fake look-up here: (words, clientId) -> the words found. */
 function useWordLookup(fn) { wordLookup = fn; }

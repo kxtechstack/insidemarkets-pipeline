@@ -141,7 +141,7 @@ function topicsFound(cleaned) {
   // own (buildWorkflow modulesNamed, tab names only: "outlook", "policy",
   // "market dynamics", "competitive radar"); topic words like "rules" do
   // not count here.
-  const TAB_NAMES = { policy: 'Policy and Risk', competitor: 'Competitive Radar', market: 'Market Dynamics', outlook: 'Forward Outlook' };
+  const TAB_NAMES = { policy: 'Policy and Risk', competitor: 'Competitive Radar', market: 'Market Dynamics', outlook: 'Forward Outlook', sustainability: 'Sustainability Intelligence' };
   for (const m of require('./buildWorkflow').modulesNamed(cleaned.preprocessed_query, null, true)) {
     if (m !== 'competitor' || !found.includes('competitors of the client')) found.push(`the client's ${TAB_NAMES[m] || m} news`);
   }

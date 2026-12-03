@@ -5061,8 +5061,24 @@ function fakeStep9Store(opts = {}) {
   }
   let calls = 0;
   let taggedReads = 0;
-  const keyCol = { policy_signals: 'article_id', market_dynamics_signals: 'article_id', trend_signals: 'article_id', competitor_changes: 'id' };
-  const dateCol = { policy_signals: 'source_published_date', market_dynamics_signals: 'published_date', trend_signals: 'source_published_date', competitor_changes: 'event_date' };
+  // 3 Dec (Sneha: the DI chat must answer from the Sustainability tab too):
+  // Sustainability Intelligence signals, saved like Policy (its own table,
+  // country, impact level, no company column), with search pieces tagged
+  // with the Sustainability module id (as llmRelevanceProcessor saves them)
+  if (opts.sus) {
+    rows.sustainability_signals = [
+      { id: 's1', client_id: C1, article_id: 'su1', signal_title: 'UAE sets plastic packaging targets for beauty brands', summary: 'Beauty brands must cut virgin plastic packaging by 2028.', country: 'United Arab Emirates', source_published_date: '2025-03-12T08:00:00Z', impact_level: 'High', category: 'Circular Economy', source_article_url: 'https://news.example/su1' },
+      { id: 's2', client_id: C1, article_id: 'su2', signal_title: 'EU widens carbon reporting to cosmetics makers', summary: 'More cosmetics firms must report their emissions.', country: 'Global', source_published_date: '2025-03-20T08:00:00Z', impact_level: 'Medium', category: 'Climate & Emissions', source_article_url: 'https://news.example/su2' },
+      { id: 's3', client_id: C1, article_id: 'su3', signal_title: 'UAE plastic packaging targets (copy)', summary: 'Same news.', country: 'United Arab Emirates', source_published_date: '2025-03-13T08:00:00Z', impact_level: 'High', is_duplicate: true },
+      { id: 's9', client_id: C2, article_id: 'su9', signal_title: 'OTHER CLIENT sustainability news', summary: 'must never show', country: 'United Arab Emirates', source_published_date: '2025-03-25T08:00:00Z', impact_level: 'Critical' },
+    ];
+    pieces.push(piece('sustainability', 'su1', 0.8), piece('sustainability', 'su2', 0.66), piece('sustainability', 'su3', 0.79), piece('sustainability', 'su9', 0.97, C2));
+  }
+  // 3 Dec: the Sustainability tab (sustainability_signals, added 2 Dec) has no
+  // news in these fake data: an empty table, like a client with none
+  if (!rows.sustainability_signals) rows.sustainability_signals = [];
+  const keyCol = { policy_signals: 'article_id', market_dynamics_signals: 'article_id', trend_signals: 'article_id', competitor_changes: 'id', sustainability_signals: 'article_id' };
+  const dateCol = { policy_signals: 'source_published_date', market_dynamics_signals: 'published_date', trend_signals: 'source_published_date', competitor_changes: 'event_date', sustainability_signals: 'source_published_date' };
   return {
     clientId: C1,
     otherClient: C2,
@@ -5112,6 +5128,64 @@ function fakeStep9Store(opts = {}) {
 // ── 29 Nov: the client's own documents (custom sources) in the chat ──────
 // Off = exactly as before. On = after the news search, a few clearly related
 // pieces of the client's documents are added (fake data, no AI, no cost).
+// ════════════════════════════════════════════════════════════════════════
+// SUSTAINABILITY tab in the chat (3 Dec): the Sustainability Intelligence
+// module (sustainability_signals, added 2 Dec) is searched like the others
+// ════════════════════════════════════════════════════════════════════════
+async function testSustainabilityInChat() {
+  console.log('\nSUSTAINABILITY tab in the chat — Sustainability Intelligence signals in the answers (fake data, no AI)');
+  const runner = require('../modules/dynamicRag/runWorkflow');
+  const { sourceBook } = require('../modules/dynamicRag/generateAnswer');
+  const w = require('../modules/dynamicRag/buildWorkflow');
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const u = { client: { company_name: 'Lumière Beauty Group', industry: 'Cosmetics', competitors: ['Lancôme'] }, companies: [], question_text: 'plastic packaging rules' };
+  const go = async (tasks, opts = { sus: true }) => {
+    const st = fakeStep9Store(opts);
+    runner.useStore(st);
+    return runner.runWorkflow({ status: 'approved', batches: tasks.map((t) => [t.task_id]) }, { tasks }, { ...u }, { client_id: st.clientId }, { aiBudget: 10 });
+  };
+  const search = (inputs) => go([{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'plastic packaging rules', ...inputs }, depends_on: [] }]);
+  const ids = (out) => out.results.T1.output.items.map((it) => it.source_id);
+
+  await check('Tabs named (3 Dec): "ESG alerts" / "sustainability alerts" pick ONLY Sustainability (before: also Policy, "alerts" is a Policy word); "ESG developments" too; must not change: "policy alerts", "critical alerts", "competitor moves", "forward outlook signals about sustainability", a topic only', async () => {
+    const m = (q, t) => w.modulesNamed(q, null, t);
+    return (eq(m('latest ESG alerts'), ['sustainability']) && eq(m('high impact sustainability alerts'), ['sustainability']) && eq(m('sustainability alerts in the UAE'), ['sustainability'])
+      && eq(m('esg developments'), ['sustainability']) && eq(m('latest sustainability news'), ['sustainability']) && eq(m('latest ESG alerts and policy alerts'), ['policy', 'sustainability'])
+      && eq(m("Show me this week's policy alerts"), ['policy']) && eq(m('any critical alerts today?'), ['policy']) && eq(m('What are the newest competitor moves?'), ['competitor'])
+      && eq(m('forward outlook signals about sustainability'), ['outlook']) && eq(m('packaging sustainability trends'), []) && eq(m('what are the latest sustainability regulations', true), [])) || 'tabs';
+  });
+  await check('Search by meaning with no tab named: the Sustainability tab is searched too (with Policy, Market, Outlook, Competitive Radar); a copy marked duplicate and another client\'s signal never come', async () => {
+    const out = await search({});
+    const got = ids(out);
+    const sus = out.results.T1.output.items.filter((it) => it.module === 'sustainability');
+    return (got.includes('sustainability:s1') && got.includes('sustainability:s2') && !got.includes('sustainability:s3') && !got.includes('sustainability:s9') && got.some((x) => x.startsWith('policy:'))
+      && sus[0].title === 'UAE sets plastic packaging targets for beauty brands' && sus[0].impact === 'High' && eq(sus[0].countries, ['United Arab Emirates']) && sus[0].date === '2025-03-12' && sus[0].url === 'https://news.example/su1') || { got, sus };
+  });
+  await check('Sustainability signals keep every filter: a place asked (UAE) keeps the UAE signal, a Global one only when its text names the UAE; dates asked; a search of the 4 old tabs only never reads them (must not change)', async () => {
+    const uae = await search({ countries: ['United Arab Emirates'] });
+    const march = await search({ date_from: '2025-03-15', date_to: '2025-03-31' });
+    const old = await search({ modules: ['policy', 'market', 'outlook', 'competitor'] });
+    return (ids(uae).includes('sustainability:s1') && !ids(uae).includes('sustainability:s2') && ids(march).includes('sustainability:s2') && !ids(march).includes('sustainability:s1')
+      && !ids(old).some((x) => x.startsWith('sustainability:'))) || { uae: ids(uae), march: ids(march), old: ids(old) };
+  });
+  await check('Exact read "latest sustainability news" (Sustainability tab only): newest first, never the duplicate or another client', async () => {
+    const out = await go([{ task_id: 'T1', capability: 'structured_search', inputs: { modules: ['sustainability'] }, depends_on: [] }]);
+    return eq(ids(out), ['sustainability:s2', 'sustainability:s1']) || ids(out);
+  });
+  await check('The AI and the answer name the tab "Sustainability Intelligence" (with the place and impact level); the source opens the signal itself (no card); with no Sustainability data at all the search works as before', async () => {
+    const out = await search({});
+    const it = out.results.T1.output.items.find((x) => x.source_id === 'sustainability:s1');
+    const line = runner.itemLine('S1', it);
+    const book = sourceBook(out);
+    const src = book.list[book.nums(['sustainability:s1'])[0] - 1];
+    const none = await go([{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'plastic packaging rules' }, depends_on: [] }], {});
+    const noneDone = none.results.T1;
+    return (line === '[S1] 2025-03-12 | Sustainability Intelligence | United Arab Emirates | impact High | UAE sets plastic packaging targets for beauty brands. Beauty brands must cut virgin plastic packaging by 2028.'
+      && src.module_name === 'Sustainability Intelligence' && src.open_id === 's1' && src.card === null && src.module === 'sustainability'
+      && noneDone.status === 'done' && !ids(none).some((x) => x.startsWith('sustainability:'))) || { line, src, status: noneDone.status };
+  });
+}
+
 async function testCustomInChat() {
   console.log('\nCUSTOM SOURCES in the chat — the client\'s own documents added to a news search (fake data, no AI)');
   const runner = require('../modules/dynamicRag/runWorkflow');
@@ -7813,7 +7887,7 @@ async function main() {
     if (run(6)) await testStep6();
     if (run(7)) await testStep7();
     if (run(8)) await testStep8();
-    if (run(9) && !want9Real) { await testStep9(); await testStep9Ai(); await testV51(); await testCustomInChat(); }
+    if (run(9) && !want9Real) { await testStep9(); await testStep9Ai(); await testV51(); await testCustomInChat(); await testSustainabilityInChat(); }
     if (run(10) && !want9Real) await testStep10();
     if (want9Real) await testStep9Real();
     if (wantDbCheck) await testDbCheck();

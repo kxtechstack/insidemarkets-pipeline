@@ -132,6 +132,11 @@ const MODULE_WORDS = [
   ['competitor', /\b(competit\w*|rivals?|competitive radar)\b/i],
   ['market', /\b(market dynamics|market signals?|market moves?)\b/i],
   ['outlook', /\b(outlook|forward outlook)\b/i],
+  // NEW: the Sustainability tab. Only its NAME picks the tab ("sustainability
+  // signals", "ESG alerts"); "about sustainability" alone stays a topic and is
+  // searched in every module.
+  // 3 Dec: "ESG developments" too, like "sustainability developments"
+  ['sustainability', /\b(sustainability intelligence|sustainability (signals?|alerts?|updates?|news|tab|module|developments?)|esg (signals?|alerts?|updates?|news|developments?))\b/i],
 ];
 // 27 Nov (dbcheck on Hy4 Flash, "exosome skincare regulation": the 3 news
 // were in Forward Outlook, the search looked in Policy only): a TOPIC word
@@ -141,9 +146,16 @@ const MODULE_WORDS = [
 // in all 4 modules unless the user names the tab itself ("policy alerts",
 // "competitor moves", "forward outlook").
 const POLICY_TOPIC_WORDS = /\b(regulat\w*|compliance|laws?|rules?)\b/gi;
+// 3 Dec (Sneha, Sustainability tab added 2 Dec): "latest ESG alerts" and
+// "sustainability alerts in the UAE" also picked Policy, because "alerts" is
+// a Policy word. A word that is only PART of another tab's name ("alerts" in
+// "ESG alerts") names that tab alone; "policy alerts" or "ESG alerts and
+// policy alerts" still name Policy.
 function modulesNamed(question, understood, tabNamesOnly = false) {
   const q = tabNamesOnly ? String(question || '').replace(POLICY_TOPIC_WORDS, ' ') : String(question || '');
-  const named = MODULE_WORDS.filter(([, re]) => re.test(q)).map(([m]) => m);
+  const spans = MODULE_WORDS.map(([m, re]) => [m, [...q.matchAll(new RegExp(re.source, 'gi'))].map((x) => [x.index, x.index + x[0].length])]);
+  const insideOther = (m, [a, b]) => spans.some(([m2, list]) => m2 !== m && list.some(([c, d]) => c <= a && b <= d && d - c > b - a));
+  const named = spans.filter(([m, list]) => list.some((span) => !insideOther(m, span))).map(([m]) => m);
   if (understood && understood.all_competitors && !named.includes('competitor')) named.push('competitor');
   return MODULES.filter((m) => named.includes(m));
 }
@@ -1299,7 +1311,7 @@ function questionSubjects(understood) {
   // (only the module NAMES "market dynamics / market signals / outlook";
   // the policy and competitor words - regulation, rules, competitor - are
   // real subjects)
-  const noModules = (t) => MODULE_WORDS.filter(([m]) => m === 'market' || m === 'outlook')
+  const noModules = (t) => MODULE_WORDS.filter(([m]) => m === 'market' || m === 'outlook' || m === 'sustainability')
     .reduce((x, [, re]) => x.replace(new RegExp(re.source, 'gi'), ' '), String(t));
   // A framework's name is not a subject either: "Porter's 5 Forces" and
   // "PESTEL for cosmetics" were added to searches; the news never says them,

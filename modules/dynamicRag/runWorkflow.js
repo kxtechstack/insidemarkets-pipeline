@@ -56,6 +56,8 @@ const TABLES = {
   market: { table: 'market_dynamics_signals', dateCol: 'published_date', key: 'article_id', placeCol: 'country', companyCol: 'organization', titleCol: 'signal_title', textCols: ['summary', 'chat_text'] },
   outlook: { table: 'trend_signals', dateCol: 'source_published_date', key: 'article_id', companyCol: 'organization', titleCol: 'signal_title', textCols: ['summary', 'chat_text'] },
   competitor: { table: 'competitor_changes', dateCol: 'event_date', key: 'id', placeCol: 'country', companyCol: 'organization', titleCol: 'signal_title', textCols: ['summary', 'chat_text'] },
+  // NEW: Sustainability Intelligence - same shape as Policy (its own table, no company column)
+  sustainability: { table: 'sustainability_signals', dateCol: 'source_published_date', key: 'article_id', placeCol: 'country', titleCol: 'signal_title', textCols: ['summary', 'chat_text'] },
 };
 const moduleOfId = (id) => Object.keys(MODULE_IDS).find((k) => MODULE_IDS[k] === id) || null;
 
@@ -1694,7 +1696,7 @@ const failNoRetry = (msg) => { const e = new Error(msg); e.noRetry = true; retur
 
 const KINDS = ['fact', 'interpretation', 'hypothesis'];
 const weaker = (a, b) => (KINDS.indexOf(a) >= KINDS.indexOf(b) ? a : b);
-const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', custom: CUSTOM_MODULE_NAME };
+const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME };
 const count = (reasons, why, n = 1) => { reasons[why] = (reasons[why] || 0) + n; };
 
 // "T3.output" -> the done result of T3 (or null)
