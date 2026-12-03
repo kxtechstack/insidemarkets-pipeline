@@ -36,7 +36,7 @@
  *     signal dropped is counted with its reason
  */
 
-const { getCapability, RUN_LIMITS } = require('./capabilityRegistry');
+const { getCapability, RUN_LIMITS, isFrameworkQuestion } = require('./capabilityRegistry');
 const { standardPlace, placeCovers, placeFromAdjective, PLACES, REGION_MEMBERS } = require('../placeNames');
 const {
   MODULE_IDS, SEARCH_COLLECTION, MIN_SEARCH_SCORE, SEARCH_WIDEN, RUN_TIME_LIMIT_MS, ITEM_TEXT_CHARS,
@@ -44,6 +44,8 @@ const {
   JOB_PROMPT_IDS, AI_ITEM_CHARS, AI_MAX_FINDINGS_IN, CLUSTER_AI_MIN, ANSWER_AI_CALLS, AI_CALL_TIMEOUT_MS,
   REPORTED_LATER_DAYS, MIN_SUPPORTED, ANSWER_TEXT, POINT_SOURCES_CHECK_FROM,
   CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS,
+  SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI,
+  AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING,
 } = require('./chatConfig');
 const COMPARE_BY_CODE_POINT = ANSWER_TEXT.compare_by_code_point;
 
@@ -1113,8 +1115,33 @@ async function withCustomSources(out, inputs, ctx) {
   return { ...out, items, removed, documents: kept.length, note: [out.note, ...notes].filter(Boolean).join('; ') };
 }
 
+// ── SEC 10-K filings (Layer 2, part 2; design: claude/secSourceDesign.md) ──
+// 3 Dec (Sneha): added after the news and the documents, ONLY when .env says
+// DR_SEC_SOURCES=on and the search names a company in our SEC data. Off =
+// secInChat.js is never even loaded, the result is the same object as
+// before. A problem is a note only (secInChat.js never throws).
+let secOn = null;
+/** Tests: turn the SEC filings on / off; null = .env (DR_SEC_SOURCES). */
+function useSecSources(on) { secOn = on; }
+async function withSecSources(out, inputs, ctx) {
+  const on = secOn === null ? SEC_SOURCES_ON : secOn;
+  if (!on || !out || !Array.isArray(out.items) || !(inputs.companies || []).length) return out;
+  return require('./secInChat').addSecSources(out, inputs, ctx, searchTextOf(inputs.query));
+}
+
+// The SEC ranking of a question (or null): runs next to the jobs; its one
+// AI call (the companies of an industry) goes through the same AI door and
+// counts in the same AI calls of the question.
+function startSecRanking(understood, ctx) {
+  const on = secOn === null ? SEC_SOURCES_ON : secOn;
+  if (!on) return null;
+  const rankCtx = { ...ctx, job: { ai_calls: 0, ai_problems: [], removed_examples: [], replies: [] } };
+  const askAI = ({ industry, companyList }) => askAi('sec_pick_industry', { industry, company_list: companyList }, rankCtx, needsList('tickers'), 1500);
+  return require('./secInChat').rankingForQuestion({ understood, askAI });
+}
+
 async function retrieveData(inputs, ctx) {
-  return withCustomSources(await retrieveNews(inputs, ctx), inputs, ctx);
+  return withSecSources(await withCustomSources(await retrieveNews(inputs, ctx), inputs, ctx), inputs, ctx);
 }
 
 async function retrieveNews(inputs, ctx) {
@@ -1696,7 +1723,7 @@ const failNoRetry = (msg) => { const e = new Error(msg); e.noRetry = true; retur
 
 const KINDS = ['fact', 'interpretation', 'hypothesis'];
 const weaker = (a, b) => (KINDS.indexOf(a) >= KINDS.indexOf(b) ? a : b);
-const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME };
+const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME };
 const count = (reasons, why, n = 1) => { reasons[why] = (reasons[why] || 0) + n; };
 
 // "T3.output" -> the done result of T3 (or null)
@@ -1756,11 +1783,21 @@ function pickItems(lists, max) {
 // News items as before (the best of each search, at most max), and the
 // client's document pieces in their OWN places after them (at most docMax):
 // a document never takes a news item's place (29 Nov).
-function pickWithDocs(lists, max, docMax = CUSTOM_MAX_TO_AI) {
-  const news = pickItems(lists.map((l) => l.filter((it) => it.module !== 'custom')), max);
+// 3 Dec: SEC filings the same way, after the documents: the stored numbers
+// (short lines) in their own places, then at most secMax filing text
+// pieces. No SEC item (switch off) = exactly the result as before.
+const isSecNumber = (it) => it.module === 'sec' && it.sec && it.sec.kind === 'number';
+function pickWithDocs(lists, max, docMax = CUSTOM_MAX_TO_AI, secMax = SEC_MAX_TO_AI) {
+  const news = pickItems(lists.map((l) => l.filter((it) => it.module !== 'custom' && it.module !== 'sec')), max);
   const docs = pickItems(lists.map((l) => l.filter((it) => it.module === 'custom')), docMax);
-  return { items: news.items.concat(docs.items), left_out: news.left_out + docs.left_out };
+  const out = { items: news.items.concat(docs.items), left_out: news.left_out + docs.left_out };
+  if (!lists.some((l) => l.some((it) => it.module === 'sec'))) return out;
+  const secNumbers = pickItems(lists.map((l) => l.filter(isSecNumber)), SEC_MAX_NUMBERS_TO_AI);
+  const secText = pickItems(lists.map((l) => l.filter((it) => it.module === 'sec' && !isSecNumber(it))), secMax);
+  return { items: out.items.concat(secNumbers.items, secText.items), left_out: out.left_out + secNumbers.left_out + secText.left_out };
 }
+
+const secMaxFor = (understood) => (isFrameworkQuestion(understood) ? SEC_FRAMEWORK_MAX_TO_AI : SEC_MAX_TO_AI);
 
 // The inputs of a job -> news items + earlier findings (nothing missing
 // silently: refs that did not finish are listed).
@@ -1774,7 +1811,9 @@ function gather(refs, ctx) {
     if (Array.isArray(r.output.items)) lists.push(r.output.items);
     else findings.push(...findingsOf(r));
   }
-  const picked = pickWithDocs(lists, RUN_LIMITS.max_items_to_ai);
+  // 3 Dec: a framework question (SWOT / PESTLE / Five Forces) gives the AI
+  // more 10-K text pieces (no SEC item = exactly as before)
+  const picked = pickWithDocs(lists, RUN_LIMITS.max_items_to_ai, CUSTOM_MAX_TO_AI, secMaxFor(ctx && ctx.understood));
   return { items: picked.items, left_out: picked.left_out, findings: findings.slice(0, AI_MAX_FINDINGS_IN), findings_left_out: Math.max(0, findings.length - AI_MAX_FINDINGS_IN), missing };
 }
 
@@ -1782,16 +1821,20 @@ function gather(refs, ctx) {
 // document piece as "document name · section", without its page, so an
 // answer never says "page 10" (the page stays in it.title for the run log
 // and in it.document.pages for the tests).
+// 3 Dec: an SEC filing piece reads "Estée Lauder Companies · 10-K fiscal year
+// ended June 2025 · Risk Factors" (the section helps the AI, not the screen)
 const aiTitleOf = (it) => (it.module === 'custom' && it.document
   ? [it.document.name, it.document.section].filter(Boolean).join(' · ') || it.title
-  : it.title);
+  : it.module === 'sec' && it.sec && it.sec.kind === 'text' ? [it.title, it.sec.section_name].filter(Boolean).join(' · ')
+    : it.title);
+const textCharsOf = (it) => (it.module === 'custom' ? CUSTOM_ITEM_CHARS : it.module === 'sec' ? SEC_ITEM_CHARS : AI_ITEM_CHARS);
 function itemLine(code, it) {
   const where = it.countries && it.countries.length ? it.countries.join(', ')
-    : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? "client's own document" : 'Global');
+    : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? "client's own document" : it.module === 'sec' ? 'SEC filing (US-listed company)' : 'Global');
   return [`[${code}] ${it.date || 'no date'}`, MODULE_NAMES[it.module] || it.module, where,
     ...(it.companies && it.companies.length ? [it.companies.join(', ')] : []),
     ...(it.impact ? [`impact ${it.impact}`] : []),
-    `${cut(aiTitleOf(it), 200)}. ${cutAtWord(it.text, it.module === 'custom' ? CUSTOM_ITEM_CHARS : AI_ITEM_CHARS)}`].join(' | ');
+    `${cut(aiTitleOf(it), 200)}. ${cutAtWord(it.text, textCharsOf(it))}`].join(' | ');
 }
 // numbered items: code -> { sources (signal ids), kind }
 function numbered(items, findings, letter = 'S') {
@@ -1950,6 +1993,42 @@ function numbersOk(texts, sourceIds, ctx) {
   if (!check.length) return true;
   const hay = [baseVars(ctx).question, ...sourceIds.map((id) => { const it = ctx.sources.get(id); return it ? `${it.title} ${it.text} ${it.date}` : ''; })].join(' ').replace(/(\d),(\d)/g, '$1$2');
   return check.every((x) => new RegExp(`(?<![\\d.])${x.replace(/\./g, '\\.')}(?![\\d])`).test(hay));
+}
+
+// facts about the same thing with different numbers (the evidence check)
+function factConflicts(findings) {
+  const conflicts = [];
+  const byAbout = new Map();
+  for (const f of findings || []) {
+    if (!f.about) continue;
+    const nums = (f.text.match(/\d+(?:[.,]\d+)*/g) || []).join(',');
+    if (!nums) continue;
+    if (!byAbout.has(f.about)) byAbout.set(f.about, []);
+    byAbout.get(f.about).push({ nums, f });
+  }
+  // a conflict = two facts saying the SAME thing (the same words apart
+  // from the numbers) with different numbers, from different sources.
+  // 25 Nov: "Lancôme launched 4 new products: …" and "Lancôme launched 2
+  // new products: …" are two launches, not a conflict.
+  const words = (t) => new Set(plain(String(t).replace(/\d+(?:[.,]\d+)*/g, ' ')).split(' ').filter((w) => w.length >= 2));
+  const yearsOf = (t) => [...new Set(String(t).match(/\b(?:19|20)\d\d\b/g) || [])].sort().join();
+  const sameYears = (a, b) => yearsOf(a) === yearsOf(b);
+  const alike = (a, b) => { const A = words(a); const B = words(b); const both = [...A].filter((w) => B.has(w)).length; return both / Math.max(1, new Set([...A, ...B]).size) >= 0.6; };
+  for (const [about, list] of byAbout) {
+    for (let a = 0; a < list.length; a++) {
+      for (let b = a + 1; b < list.length; b++) {
+        const x = list[a];
+        const y = list[b];
+        // 3 Dec (seccheck #2): "net income in June 2024 was 409 million" and
+        // "in June 2023 was 1,010 million" are two years, not a conflict
+        if (x.nums !== y.nums && alike(x.f.text, y.f.text) && x.f.sources.join() !== y.f.sources.join() && sameYears(x.f.text, y.f.text)) {
+          conflicts.push({ about, facts: [x, y].map((z) => ({ text: z.f.text, sources: z.f.sources })) });
+        }
+      }
+    }
+  }
+
+  return conflicts;
 }
 
 // One point of a reply -> a clean point, or null (reason counted).
@@ -2191,7 +2270,10 @@ async function summarise(inputs, ctx) {
   const headings = [].concat(inputs.headings || []);
   if (nothingToWorkOn(g)) return finishAi({ findings: [], empty_headings: headings }, reasons, [NO_EVIDENCE], g);
   const n = numbered(g.items, g.findings);
-  const p = await askAi('summarise', { focus: inputs.focus || 'the question', headings: headings.length ? headings.join(', ') : 'none', evidence: n.text }, ctx, needsList('points'), 1200);
+  // 3 Dec: room for up to 4 points under each fixed heading (a SWOT / PESTLE /
+  // Five Forces reply was cut off after 1 or 2 headings at 1200)
+  const maxTokens = headings.length ? Math.max(AI_SUMMARISE_TOKENS, headings.length * AI_SUMMARISE_TOKENS_PER_HEADING) : AI_SUMMARISE_TOKENS;
+  const p = await askAi('summarise', { focus: inputs.focus || 'the question', headings: headings.length ? headings.join(', ') : 'none', evidence: n.text }, ctx, needsList('points'), maxTokens);
   // "Strengths" for the heading "SWOT: Strengths" is the same heading
   const headingOf = (h) => {
     const x = plain(h);
@@ -2213,8 +2295,12 @@ async function summarise(inputs, ctx) {
     findings.push(pt);
   }
   const empty = headings.filter((h) => !perHeading[h]);
-  if (empty.length) notes.push(`no news found for: ${empty.join(', ')}`);
-  return finishAi({ findings: headings.length ? findings : onlyAboutAsked(findings, ctx, reasons), empty_headings: empty }, reasons, notes, g);
+  // 3 Dec: a reply that was cut off (read item by item) says nothing about
+  // the headings after the cut: they are "not covered", never "no news found"
+  const cutOff = ctx.job.ai_problems.some((x) => /read item by item|repaired/.test(String(x)));
+  if (empty.length) notes.push(cutOff ? `not covered (the AI reply was cut off): ${empty.join(', ')}` : `no news found for: ${empty.join(', ')}`);
+  return finishAi({ findings: headings.length ? findings : onlyAboutAsked(findings, ctx, reasons), empty_headings: cutOff ? [] : empty,
+    ...(cutOff && empty.length ? { cut_headings: empty } : {}) }, reasons, notes, g);
 }
 
 // ── DI – 7. compare ──────────────────────────────────────────────────────
@@ -2538,35 +2624,10 @@ async function validateEvidence(inputs, ctx) {
       (real.length >= 2 ? supported : weak).push({ task_id: id, text: cut(pt.text, 200), sources: real });
     }
     for (const h of o.empty_headings || []) limitations.push(`no news found for ${h}`);
+    for (const h of o.cut_headings || []) limitations.push(`${h} was not covered (the AI reply was cut off)`);
     for (const sd of o.empty_sides || []) limitations.push(`no news found for ${sd} (comparison side)`);
     // facts about the same thing with different numbers
-    if (r.capability === 'extract_facts') {
-      const byAbout = new Map();
-      for (const f of o.findings || []) {
-        if (!f.about) continue;
-        const nums = (f.text.match(/\d+(?:[.,]\d+)*/g) || []).join(',');
-        if (!nums) continue;
-        if (!byAbout.has(f.about)) byAbout.set(f.about, []);
-        byAbout.get(f.about).push({ nums, f });
-      }
-      // a conflict = two facts saying the SAME thing (the same words apart
-      // from the numbers) with different numbers, from different sources.
-      // 25 Nov: "Lancôme launched 4 new products: …" and "Lancôme launched 2
-      // new products: …" are two launches, not a conflict.
-      const words = (t) => new Set(plain(String(t).replace(/\d+(?:[.,]\d+)*/g, ' ')).split(' ').filter((w) => w.length >= 2));
-      const alike = (a, b) => { const A = words(a); const B = words(b); const both = [...A].filter((w) => B.has(w)).length; return both / Math.max(1, new Set([...A, ...B]).size) >= 0.6; };
-      for (const [about, list] of byAbout) {
-        for (let a = 0; a < list.length; a++) {
-          for (let b = a + 1; b < list.length; b++) {
-            const x = list[a];
-            const y = list[b];
-            if (x.nums !== y.nums && alike(x.f.text, y.f.text) && x.f.sources.join() !== y.f.sources.join()) {
-              conflicts.push({ about, facts: [x, y].map((z) => ({ text: z.f.text, sources: z.f.sources })) });
-            }
-          }
-        }
-      }
-    }
+    if (r.capability === 'extract_facts') conflicts.push(...factConflicts(o.findings));
   }
   // searches of the whole run that found nothing
   for (const [id, r] of Object.entries(ctx.results)) {
@@ -2623,6 +2684,9 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     : Math.max(0, (workflow.ai_budget != null ? workflow.ai_budget : RUN_LIMITS.max_ai_calls_per_question) - ANSWER_AI_CALLS);
   const ctx = { clientId, understood, results, sources: new Map(), windows: new Map(), ai: { budget: left, used: 0 } };
   const timeLimit = options.timeLimitMs || RUN_TIME_LIMIT_MS;
+  // 3 Dec: an SEC company ranking ("top 10 airline companies") runs NEXT TO
+  // the jobs, only with DR_SEC_SOURCES=on (off: null, nothing is loaded)
+  const secRanking = startSecRanking(understood, ctx);
 
   async function runOne(id) {
     const t = tasks.get(id);
@@ -2695,6 +2759,16 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     if (!results[id]) { results[id] = { status: 'failed', capability: tasks.get(id).capability, error: 'not in any batch from Step 8', output: null, ms: 0, tries: 0 }; }
   }
 
+  // the SEC ranking (its own time limit; a problem is a note only): its
+  // number rows become sources the answer can cite
+  let secRankingOut = null;
+  if (secRanking) {
+    const got = await secRanking;
+    for (const it of got.items || []) ctx.sources.set(it.source_id, it);
+    if (got.ranking) secRankingOut = got.ranking;
+    notes.push(...(got.notes || []));
+  }
+
   const all = Object.values(results);
   const counts = {
     done: all.filter((r) => r.status === 'done').length,
@@ -2714,11 +2788,13 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     ai: { used: ctx.ai.used, budget: ctx.ai.budget, kept_for_answer: options.aiBudget != null ? 0 : ANSWER_AI_CALLS },
     // every signal a job may cite, by its source id (for the answer, Step 10)
     sources: Object.fromEntries(ctx.sources),
+    // 3 Dec: only when an SEC ranking was made (else the result is as before)
+    ...(secRankingOut ? { sec_ranking: secRankingOut } : {}),
   };
 }
 
 module.exports = {
-  runWorkflow, useStore, useAi, usePrompts, useCustomSources, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, secMaxFor, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

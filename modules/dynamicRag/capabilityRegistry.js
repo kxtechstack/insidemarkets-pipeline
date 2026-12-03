@@ -438,8 +438,18 @@ const FRAMEWORKS = [
   { name: 'Five Forces', words: ['porter', 'porters', 'forces'], match: /\b(five|5)\s+forces\b/i, headings: ['Competitive rivalry', 'Threat of new entrants', 'Threat of substitutes', 'Buyer power', 'Supplier power'] },
 ];
 
+// 3 Dec: a framework question = Step 5 goal "framework" OR the question
+// names one (the same words Step 7 uses for the fixed headings)
+function isFrameworkQuestion(understood) {
+  const u = understood || {};
+  if (u.primary_goal === 'framework') return true;
+  const q = String(u.question_text || u.question_typed || '');
+  return FRAMEWORKS.some((f) => f.match.test(q));
+}
+
 module.exports = {
   FRAMEWORKS,
+  isFrameworkQuestion,
   CAPABILITIES,
   GOAL_GUIDE,
   GOAL_KEY_JOB,

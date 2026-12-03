@@ -218,15 +218,7 @@
     {
       "kind": "list, impact, date",
       "q": "High impact competitor news this month",
-      "expect": [
-        [
-          "competitor:87685eb9-b435-472b-aee1-49f336957e11",
-          "competitor:7e3b1c7c-92f2-4bfe-ac41-bfd162c03bd0",
-          "competitor:f07fc423-706b-430d-882a-4917f4bb8ff7",
-          "competitor:efc7f21f-a842-4b87-ac1c-92c45d073eaf",
-          "competitor:45eab3a0-1380-485a-a324-318ef78db688"
-        ]
-      ]
+      "rules": { "thisMonth": true, "modules": ["competitor"], "impact": "High", "min": 1 }
     },
     {
       "kind": "unknown company",

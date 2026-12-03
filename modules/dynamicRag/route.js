@@ -143,7 +143,14 @@ async function handleChat(req, res) {
           other_sources: details.other_sources || [],
           // the answer without the Sources block, source numbers as #source-N links (26 Nov)
           body: details.body || null,
+          // 3 Dec: charts made by code from stored 10-K numbers (only when there are some)
+          ...(details.charts && details.charts.length ? { charts: details.charts } : {}),
         } : null,
+        // 3 Dec: the first chart picture also as the old DI chat sent it
+        // (chart = base64 PNG, chartMeta.chartType), only when there is one
+        ...(details && details.charts && details.charts[0] && details.charts[0].image
+          ? { chart: details.charts[0].image.replace(/^data:image\/png;base64,/, ''), chartMeta: { chartType: details.charts[0].kind, title: details.charts[0].title } }
+          : {}),
         ...(isTest ? { debug } : {}),
       });
     };

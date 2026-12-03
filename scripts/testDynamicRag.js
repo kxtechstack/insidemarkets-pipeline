@@ -1055,6 +1055,21 @@ async function testStep5() {
   await matches('3-letter short name "YSL" -> YSL Beauty', 'YSL', 'c4');
   await matches('3-letter typo "YSB" -> no match', 'YSB', null);
   await matches('3-letter piece "Est" -> no match', 'Est', null);
+  // 3 Dec (dbcheck #36 / #67): Lancôme's aliases hold "L'Oréal" (its parent group,
+  // for the Competitive Radar news run); a user typing "L'Oréal" means L'Oréal
+  await check('Company match (3 Dec, dbcheck #36 / #67): an alias that is ANOTHER company ("L\'Oréal" on Lancôme, as on TEST) is not read as that competitor: "L\'Oréal" / "loreal" -> no competitor (L\'Oréal stays itself); must not change: "Lancôme", "YSL" (alias sharing the name), "資生堂" (Shiseido in Japanese), "EL" (initials), "Estee Lauder Companies"', async () => {
+    const real = understand.buildCompanyList({ client: { company_name: 'Lumière Beauty Group', industry: 'Cosmetics' }, competitors: [
+      { id: 'e', name: 'Estée Lauder', name_key: 'esteelauder', search_name: 'Estée Lauder', aliases: ['EL', 'Estee Lauder Companies'] },
+      { id: 'l', name: 'Lancôme', name_key: 'lancome', search_name: 'Lancôme', aliases: ["L'Oréal"] },
+      { id: 's', name: 'Shiseido', name_key: 'shiseido', search_name: 'Shiseido', aliases: ['資生堂'] },
+      { id: 'y', name: 'YSL Beauty', name_key: 'yslbeauty', search_name: 'YSL Beauty', aliases: ['YSL'] },
+    ] });
+    const id = (x) => { const m = understand.matchCompany(x, real); return m ? m.id : null; };
+    const got = ["L'Oréal", 'loreal', 'Lancôme', 'lancome', 'YSL', '資生堂', 'EL', 'Estee Lauder Companies'].map(id);
+    const inQ = understand.findListedCompaniesInQuestion("L'Oréal refill campaign", real).map((e) => e.id);
+    const lan = real.find((e) => e.id === 'l');
+    return (JSON.stringify(got) === JSON.stringify([null, null, 'l', 'l', 'y', 's', 'e', 'e']) && inQ.length === 0 && JSON.stringify(lan.otherNames) === JSON.stringify(["L'Oréal"])) || { got, inQ, other: lan.otherNames };
+  });
 
   // ---- the code checks the AI's form ----
   const form = (extra) => ({
@@ -5186,6 +5201,369 @@ async function testSustainabilityInChat() {
   });
 }
 
+// ════════════════════════════════════════════════════════════════════════
+// SEC FILINGS in the chat (3 Dec): SEC 10-K text and numbers added after
+// the news and the documents (secInChat.js), only with DR_SEC_SOURCES=on
+// ════════════════════════════════════════════════════════════════════════
+async function testSecInChat() {
+  console.log('\nSEC FILINGS in the chat — 10-K text and numbers added after the news and the documents (fake data, no AI)');
+  const runner = require('../modules/dynamicRag/runWorkflow');
+  const sec = require('../modules/dynamicRag/secSources');
+  const { sourceBook } = require('../modules/dynamicRag/generateAnswer');
+  const MODS = ['policy', 'market', 'outlook', 'competitor'];
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const COMP = [
+    { id: 1, ticker: 'EL', cik: '1001250', company_name: 'Estée Lauder Companies (The)', sector: 'Consumer Staples', sic_description: 'Perfumes, Cosmetics & Other Toilet Preparations' },
+    { id: 5, ticker: 'DAL', cik: '27904', company_name: 'Delta Air Lines', sector: 'Industrials', sic_description: 'Air Transportation, Scheduled' },
+  ];
+  const FIL = [
+    { company_id: 1, fiscal_year: 2024, filing_date: '2024-08-19', source_url: 'https://www.sec.gov/Archives/edgar/data/1001250/a/el-20240630.htm' },
+    { company_id: 1, fiscal_year: 2025, filing_date: '2025-08-20', source_url: 'https://www.sec.gov/Archives/edgar/data/1001250/b/el-20250630.htm' },
+    { company_id: 5, fiscal_year: 2024, filing_date: '2025-02-11', source_url: 'https://www.sec.gov/Archives/edgar/data/27904/c/dal-20241231.htm' },
+    { company_id: 5, fiscal_year: 2025, filing_date: '2026-02-10', source_url: 'https://www.sec.gov/Archives/edgar/data/27904/d/dal-20251231.htm' },
+  ];
+  const fact = (ticker, year, metric, value) => ({ ticker, fiscal_year: year, metric_name: metric, metric_value: value, unit: 'USD', filing_id: 1 });
+  const FACTS = [fact('EL', 2024, 'Revenue', 15608000000), fact('EL', 2025, 'Revenue', 14326000000), fact('EL', 2025, 'NetIncome', -1133000000),
+    fact('DAL', 2024, 'Revenue', 61643000000), fact('DAL', 2025, 'Revenue', 63364000000)];
+  const P = (id, ticker, year, item, score, text) => ({ id, ticker, fiscal_year: year, item_code: item, score, text });
+  const PTS = [
+    P('e1', 'EL', 2025, 'Item 1A', 0.62, 'Our business could be harmed by new tariffs and by weak travel retail sales in Asia, which may reduce our net sales.'),
+    P('e2', 'EL', 2025, 'Item 8', 0.66, 'Net sales 15,608 14,326 (1,133) 409 19,892 21,677 2,875 2,408 1,010 Total'),
+    P('e3', 'EL', 2024, 'Item 1A', 0.60, 'In fiscal 2024 our risks included the slower recovery of travel retail in China.'),
+    P('d1', 'DAL', 2024, 'Item 1A', 0.61, 'Fuel prices are a large and changing part of our costs.'),
+    // far in meaning from any question (0.20): only a framework question uses it
+    P('e4', 'EL', 2025, 'Item 7', 0.20, 'Demand for prestige beauty follows household spending, which moves with jobs, prices and interest rates.'),
+  ];
+  let secReads = 0;
+  let textSearches = 0;
+  const fakeSec = (opts = {}) => {
+    const row = (p) => ({ qdrant_point_id: p.id, ticker: p.ticker, fiscal_year: p.fiscal_year, item_code: p.item_code, chunk_text: p.text });
+    const vec = (s) => [s, Math.sqrt(1 - s * s), 0];
+    return {
+      readCompanies: async () => { secReads += 1; if (opts.fail) throw new Error('SEC tables are not there'); return COMP; },
+      readFacts: async ({ tickers, metrics, years }) => FACTS.filter((f) => tickers.includes(f.ticker) && (!metrics || metrics.includes(f.metric_name)) && (!years || years.includes(f.fiscal_year))),
+      readFilings: async ({ companyIds, years }) => FIL.filter((f) => companyIds.includes(f.company_id) && (!years || years.includes(f.fiscal_year))),
+      searchPoints: async ({ filter, limit }) => {
+        textSearches += 1;
+        const m = Object.fromEntries(filter.must.map((x) => [x.key, x.match.value]));
+        return PTS.filter((p) => p.ticker === m.ticker && p.fiscal_year === m.fiscal_year).sort((a, b) => b.score - a.score).slice(0, limit)
+          .map((p) => ({ id: p.id, score: p.score, payload: { ticker: p.ticker, fiscal_year: p.fiscal_year, item_code: p.item_code } }));
+      },
+      readChunks: async (ids) => PTS.filter((p) => ids.includes(p.id)).map(row),
+      readChunksByWords: async ({ ticker, year, stems }) => PTS.filter((p) => p.ticker === ticker && p.fiscal_year === Number(year) && stems.some((s) => p.text.toLowerCase().includes(s))).map(row),
+      countPieces: async () => 40,
+      readVectors: async (ids) => PTS.filter((p) => ids.includes(p.id)).map((p) => ({ id: p.id, vector: vec(p.score) })),
+      embed: async () => [1, 0, 0],
+    };
+  };
+  const base = { client: { company_name: 'Lumière Beauty Group', industry: 'Cosmetics', competitors: ['Lancôme', 'Estée Lauder'] }, companies: [], primary_goal: 'risks', secondary_goals: [], metrics: [], time: null };
+  const go = async ({ on, inputs = {}, u = {}, secOpts = {}, tasks = null }) => {
+    const st = fakeStep9Store();
+    runner.useStore(st);
+    sec.useSecStore(fakeSec(secOpts));
+    secReads = 0;
+    textSearches = 0;
+    runner.useSecSources(on);
+    const und = { ...base, question_text: 'What are the main risks for Estée Lauder?', ...u };
+    const jobs = tasks || [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'Estée Lauder risks', modules: MODS, ...inputs }, depends_on: [] }];
+    const out = await runner.runWorkflow({ status: 'approved', batches: jobs.map((t) => [t.task_id]) }, { tasks: jobs }, und, { client_id: st.clientId }, { aiBudget: 10 });
+    runner.useSecSources(null);
+    sec.useSecStore(null);
+    return out;
+  };
+  const secOf = (out, id = 'T1') => out.results[id].output.items.filter((it) => it.module === 'sec');
+  const ids = (out, id = 'T1') => out.results[id].output.items.filter((it) => it.module !== 'sec').map((it) => it.source_id).join();
+  const EL = { companies: ['Estée Lauder'] };
+
+  await check('SEC OFF (must not change): the SEC data is never read and the search gives exactly the same items as before, also when Estée Lauder is named', async () => {
+    const off = await go({ on: false, inputs: EL });
+    const reads = secReads;
+    return (reads === 0 && secOf(off).length === 0 && off.results.T1.status === 'done' && !/SEC/.test(off.results.T1.output.note || '') && off.results.T1.output.items.length > 0) || { reads, n: secOf(off).length, note: off.results.T1.output.note };
+  });
+  await check('SEC ON (must not change): a search naming no company never reads SEC data; the client itself (Lumière) or a company not in SEC (Lancôme) adds nothing', async () => {
+    const none = await go({ on: true });
+    const r1 = secReads;
+    const ours = await go({ on: true, inputs: { companies: ['Lumière Beauty Group', 'Lancôme'] } });
+    return (r1 === 0 && secOf(none).length === 0 && secOf(ours).length === 0 && ids(ours) === ids(await go({ on: false, inputs: { companies: ['Lumière Beauty Group', 'Lancôme'] } }))) || { r1, n: secOf(ours).length };
+  });
+  await check('SEC ON: "What are the main risks for Estée Lauder?" (no year) -> the latest 10-K (fiscal 2025): its risk text is added AFTER the news (module sec, tagged "Estée Lauder", dated at the END of its fiscal year, sec.gov link); the money table is left out; the news items are unchanged', async () => {
+    const on = await go({ on: true, inputs: EL });
+    const off = await go({ on: false, inputs: EL });
+    const s = secOf(on);
+    const all = on.results.T1.output.items;
+    const firstSec = all.findIndex((it) => it.module === 'sec');
+    return (s.length === 1 && s[0].source_id === 'sec:e1' && s[0].title === 'Estée Lauder Companies · 10-K fiscal year ended June 2025' && s[0].date === '2025-06-30'
+      && eq(s[0].companies, ['Estée Lauder']) && /el-20250630\.htm$/.test(s[0].url) && s[0].sec.section_name === 'Risk Factors' && s[0].sec.filing_date === '2025-08-20'
+      && firstSec === all.length - 1 && ids(on) === ids(off) && /SEC: 1 text pieces of the 10-K of Estée Lauder Companies \(fiscal year ended June 2025\), left out: 1 money tables/.test(on.results.T1.output.note)) || { s, note: on.results.T1.output.note };
+  });
+  await check('SEC ON: "What was Estée Lauder revenue in 2024?" (Step 5 time 2024) -> the stored number of fiscal 2024 only, written by code exactly ("15,608 million USD (15.6 billion USD)"), and text of the 2024 filing only (never 2025)', async () => {
+    const out = await go({ on: true, inputs: EL, u: { question_text: 'What was Estée Lauder revenue in 2024?', primary_goal: 'fact_lookup', metrics: ['revenue'], time: { from: '2024-01-01', to: '2024-12-31' } } });
+    const s = secOf(out);
+    const n = s.filter((it) => it.sec.kind === 'number');
+    return (n.length === 1 && n[0].text === 'Estée Lauder Companies revenue, fiscal year ended June 2024: 15,608 million USD (15.6 billion USD) (SEC 10-K filed 2024-08-19).' && n[0].date === '2024-06-30'
+      && s.every((it) => it.sec.fiscal_year === 2024)) || s.map((it) => [it.source_id, it.text]);
+  });
+  await check('doccheck #21 (3 Dec): "How did Apple iOS changes affect Estée Lauder\'s advertising revenue?" (a trend plan) -> NO stored numbers (a PART of revenue; ours are whole-company totals), noted; the 10-K text is still searched; "Estée Lauder revenue trend" still gets every year (must not change)', async () => {
+    const part = await go({ on: true, inputs: EL, u: { question_text: "How did Apple iOS changes affect Estée Lauder's advertising revenue?", primary_goal: 'trends', metrics: ['advertising revenue'] } });
+    const whole = await go({ on: true, inputs: EL, u: { question_text: 'Estée Lauder revenue trend', primary_goal: 'trends', metrics: ['revenue'] } });
+    const pn = secOf(part).filter((it) => it.sec.kind === 'number');
+    const wn = secOf(whole).filter((it) => it.sec.kind === 'number');
+    const note = String(part.results.T1.output.note || '');
+    return (pn.length === 0 && /"advertising revenue" is a part of the company/.test(note) && wn.length >= 2) || { pn: pn.length, wn: wn.length, note };
+  });
+  await check('seccheck #19 (3 Dec): "Compare Estée Lauder, Ulta Beauty and Procter & Gamble revenue": the search for Estée Lauder gets its stored revenue ("Gamble" is a word of ANOTHER company of the question, not a part like "advertising"), no "part" note; must not change: "advertising revenue" is still a part (test above)', async () => {
+    const out = await go({ on: true, inputs: EL, u: { question_text: 'Compare Estée Lauder, Ulta Beauty and Procter & Gamble revenue', primary_goal: 'comparison',
+      companies: [{ name: 'Estée Lauder', matched: null }, { name: 'Ulta Beauty', matched: null }, { name: 'Procter & Gamble', matched: null }] } });
+    const nums = secOf(out).filter((it) => it.sec.kind === 'number').map((it) => it.sec.metric);
+    const note = String(out.results.T1.output.note || '');
+    return (nums.includes('Revenue') && !/is a part of the company/.test(note)) || { nums, note };
+  });
+  await check('Charts (3 Dec): two different numbers asked with no year ("Estée Lauder revenue vs net income") -> the stored numbers of EVERY year held for both (so they can be set against each other); one number with no year ("Estée Lauder revenue") -> the latest year only (must not change)', async () => {
+    const two = await go({ on: true, inputs: EL, u: { question_text: 'Estée Lauder revenue vs net income', primary_goal: 'comparison' } });
+    const one = await go({ on: true, inputs: EL, u: { question_text: 'What is Estée Lauder revenue?', primary_goal: 'fact_lookup' } });
+    const n2 = secOf(two).filter((it) => it.sec.kind === 'number').map((it) => `${it.sec.metric}:${it.sec.fiscal_year}`).sort();
+    const n1 = secOf(one).filter((it) => it.sec.kind === 'number').map((it) => `${it.sec.metric}:${it.sec.fiscal_year}`);
+    return (eq(n2, ['NetIncome:2025', 'Revenue:2024', 'Revenue:2025']) && eq(n1, ['Revenue:2025'])) || { n2, n1 };
+  });
+  await check('SEC ON: a company whose year ends in DECEMBER ("Delta revenue 2024") -> fiscal 2024 (ended 31 Dec 2024, filed Feb 2025), never fiscal 2025', async () => {
+    const out = await go({ on: true, inputs: { companies: ['Delta'] }, u: { question_text: 'What was Delta revenue in 2024?', primary_goal: 'fact_lookup', metrics: ['revenue'], time: { from: '2024-01-01', to: '2024-12-31' } } });
+    const n = secOf(out).filter((it) => it.sec.kind === 'number');
+    return (n.length === 1 && n[0].sec.fiscal_year === 2024 && n[0].date === '2024-12-31' && /61,643 million USD \(61\.6 billion USD\)/.test(n[0].text)) || n;
+  });
+  await check('SEC ON: a news question with dates no 10-K covers ("What did Estée Lauder launch in November 2026?") -> nothing added (the news answer as before), noted with the latest fiscal year we hold', async () => {
+    const u = { question_text: 'What did Estée Lauder launch in November 2026?', primary_goal: 'list', time: { from: '2026-11-01', to: '2026-11-30' } };
+    const on = await go({ on: true, inputs: { ...EL, date_from: '2026-11-01', date_to: '2026-11-30' }, u });
+    const off = await go({ on: false, inputs: { ...EL, date_from: '2026-11-01', date_to: '2026-11-30' }, u });
+    return (secOf(on).length === 0 && ids(on) === ids(off) && /no 10-K of Estée Lauder Companies for the period asked \(the latest in our data is the fiscal year ended June 2025\)/.test(on.results.T1.output.note)) || on.results.T1.output.note;
+  });
+  await check('SEC ON: a trend question with no year ("Estée Lauder revenue trend") -> the number of EVERY year held, newest first; a net loss is said as a loss', async () => {
+    const out = await go({ on: true, inputs: EL, u: { question_text: 'What is the Estée Lauder revenue and net income trend?', primary_goal: 'trends', metrics: ['revenue', 'net income'] } });
+    const n = secOf(out).filter((it) => it.sec.kind === 'number').map((it) => `${it.sec.fiscal_year}:${it.sec.metric}`);
+    const loss = secOf(out).find((it) => it.sec.metric === 'NetIncome');
+    return (eq(n, ['2025:Revenue', '2025:NetIncome', '2024:Revenue']) && /\(a net loss\)/.test(loss.text)) || n;
+  });
+  await check('SEC ON: two searches of ONE question naming Estée Lauder read its filing ONCE (shared), and both get the pieces', async () => {
+    const jobs = [
+      { task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'Estée Lauder risks', modules: MODS, ...EL }, depends_on: [] },
+      { task_id: 'T2', capability: 'retrieve_data', inputs: { query: 'Estée Lauder risks', modules: ['policy'], ...EL }, depends_on: [] },
+    ];
+    const out = await go({ on: true, tasks: jobs });
+    return (textSearches === 2 && secOf(out, 'T1').length === 1 && secOf(out, 'T2').length === 1) || { textSearches };
+  });
+  await check('SEC ON: the SEC data cannot be read (PROD has no SEC tables) -> the search is still "done" with the same news, and a note says so (never a crash)', async () => {
+    const on = await go({ on: true, inputs: EL, secOpts: { fail: true } });
+    const off = await go({ on: false, inputs: EL });
+    return (on.results.T1.status === 'done' && secOf(on).length === 0 && ids(on) === ids(off) && /the SEC filings could not be read \(SEC tables are not there\)/.test(on.results.T1.output.note)) || on.results.T1;
+  });
+  await check('AI places: the news keep their 25 places and the documents their 8; SEC numbers get their own places, then at most 4 SEC text pieces; with no SEC item the pick is EXACTLY as before', async () => {
+    const n = (k, module = 'policy', extra = {}) => ({ source_id: `${module}:${k}`, module, ...extra });
+    const news = Array.from({ length: 30 }, (_, k) => n(k));
+    const docs = Array.from({ length: 2 }, (_, k) => n(k, 'custom'));
+    const secText = Array.from({ length: 6 }, (_, k) => n(`t${k}`, 'sec', { sec: { kind: 'text' } }));
+    const secNum = Array.from({ length: 3 }, (_, k) => n(`n${k}`, 'sec', { sec: { kind: 'number' } }));
+    const withSec = runner.pickWithDocs([[...news, ...docs, ...secText, ...secNum]], 25);
+    const without = runner.pickWithDocs([[...news, ...docs]], 25);
+    const m = (r, mod, kind) => r.items.filter((it) => it.module === mod && (!kind || it.sec.kind === kind)).length;
+    return (m(withSec, 'policy') === 25 && m(withSec, 'custom') === 2 && m(withSec, 'sec', 'number') === 3 && m(withSec, 'sec', 'text') === 4 && withSec.left_out === 5 + 2
+      && eq(without.items.map((it) => it.source_id), [...news.slice(0, 25), ...docs].map((it) => it.source_id)) && without.left_out === 5) || { withSec: withSec.items.length, without: without.items.length };
+  });
+  await check('seccheck #22 / #23 (3 Dec): a framework question (SWOT / PESTLE / Five Forces) gives the AI up to 10 SEC text pieces (its headings need the 10-K facts); every other goal keeps 4 (must not change)', async () => {
+    const n = (k) => ({ source_id: `sec:t${k}`, module: 'sec', sec: { kind: 'text' } });
+    const secText = Array.from({ length: 12 }, (_, k) => n(k));
+    const fw = runner.pickWithDocs([secText], 25, 8, runner.secMaxFor({ primary_goal: 'framework' }));
+    const other = runner.pickWithDocs([secText], 25, 8, runner.secMaxFor({ primary_goal: 'risks' }));
+    const named = runner.secMaxFor({ primary_goal: 'summary', question_text: 'PESTLE analysis of Delta Air Lines' });
+    return (fw.items.length === 10 && other.items.length === 4 && runner.secMaxFor(null) === 4 && named === 10) || { fw: fw.items.length, other: other.items.length, named };
+  });
+  await check('seccheck #22 / #23 (3 Dec, round 2): a question NAMING a framework ("PESTLE analysis of Estée Lauder", Step 5 goal "summary") reads the business / risks / MD&A pieces by closeness with no meaning floor: a piece at 0.20 (Item 7) is used; must not change: "What are the main risks for Estée Lauder?" never uses it', async () => {
+    const fw = await go({ on: true, inputs: EL, u: { question_text: 'PESTLE analysis of Estée Lauder', primary_goal: 'summary' } });
+    const risks = await go({ on: true, inputs: EL });
+    const has = (out) => secOf(out).some((it) => /household spending/.test(it.text || ''));
+    return (has(fw) && !has(risks)) || { fw: secOf(fw).map((it) => it.title), risks: secOf(risks).map((it) => it.title) };
+  });
+  await check('The AI reads an SEC piece as "SEC 10-K | SEC filing (US-listed company) | Estée Lauder | <company> · 10-K <fiscal year> · <section>. <text>" (whole, like documents); news lines are unchanged', async () => {
+    const out = await go({ on: true, inputs: EL });
+    const line = runner.itemLine('S1', secOf(out)[0]);
+    const newsLine = runner.itemLine('S2', { source_id: 'n1', module: 'market', title: 'Brand X opens 40 stores', text: 'Brand X opened 40 stores.', date: '2026-10-01', countries: ['India'], companies: [] });
+    return (line.startsWith('[S1] 2025-06-30 | SEC 10-K | SEC filing (US-listed company) | Estée Lauder | Estée Lauder Companies · 10-K fiscal year ended June 2025 · Risk Factors. Our business could be harmed by new tariffs')
+      && newsLine === '[S2] 2026-10-01 | Market Dynamics | India | Brand X opens 40 stores. Brand X opened 40 stores.') || { line, newsLine };
+  });
+  await check('The answer\'s source list: the text pieces and numbers of ONE filing are ONE source (badge "SEC 10-K", the filing as title, its sec.gov link, sec details); news sources get no sec field (as before)', async () => {
+    const out = await go({ on: true, inputs: EL, u: { question_text: 'What are Estée Lauder risks and revenue?', metrics: ['revenue'] } });
+    const book = sourceBook(out);
+    const s = secOf(out);
+    const nums = book.nums(s.map((it) => it.source_id));
+    const src = book.list[nums[0] - 1];
+    const firstNews = out.results.T1.output.items.find((it) => it.module !== 'sec');
+    const news = firstNews && book.list[book.nums([firstNews.source_id])[0] - 1];
+    return (s.length === 2 && nums.length === 1 && src.module_name === 'SEC 10-K' && src.title === 'Estée Lauder Companies · 10-K fiscal year ended June 2025' && /el-20250630\.htm$/.test(src.url)
+      && src.sec.ticker === 'EL' && src.sec.fiscal_year === 2025 && news && !('sec' in news)) || { nums, src, s: s.map((x) => x.source_id) };
+  });
+}
+
+async function testSecRankingInChat() {
+  console.log('\nSEC RANKINGS in the chat — "top 10 airline companies by revenue" (3 Dec, step 3; fake data, fake AI)');
+  const runner = require('../modules/dynamicRag/runWorkflow');
+  const sec = require('../modules/dynamicRag/secSources');
+  const answerer = require('../modules/dynamicRag/generateAnswer');
+  const MODS = ['policy', 'market', 'outlook', 'competitor'];
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const COMP = [
+    { id: 1, ticker: 'EL', cik: '1001250', company_name: 'Estée Lauder Companies (The)', sector: 'Consumer Staples', sic_description: 'Perfumes, Cosmetics & Other Toilet Preparations' },
+    { id: 5, ticker: 'DAL', cik: '27904', company_name: 'Delta Air Lines', sector: 'Industrials', sic_description: 'Air Transportation, Scheduled' },
+    { id: 6, ticker: 'UAL', cik: '100517', company_name: 'United Airlines Holdings', sector: 'Industrials', sic_description: 'Air Transportation, Scheduled' },
+  ];
+  const FIL = [{ company_id: 5, fiscal_year: 2025, filing_date: '2026-02-10', source_url: 'https://www.sec.gov/Archives/edgar/data/27904/d/dal-20251231.htm' }];
+  const fact = (ticker, year, metric, value) => ({ ticker, fiscal_year: year, metric_name: metric, metric_value: value, unit: 'USD', filing_id: 1 });
+  const FACTS = [fact('DAL', 2025, 'Revenue', 63364000000), fact('UAL', 2025, 'Revenue', 59070000000), fact('EL', 2025, 'Revenue', 14326000000)];
+  let secReads = 0;
+  const fakeSec = (opts = {}) => ({
+    readCompanies: async () => { secReads += 1; if (opts.fail) throw new Error('SEC tables are not there'); return COMP; },
+    readFacts: async ({ tickers, metrics, years }) => FACTS.filter((f) => tickers.includes(f.ticker) && (!metrics || metrics.includes(f.metric_name)) && (!years || years.includes(f.fiscal_year))),
+    readFilings: async ({ companyIds, years }) => FIL.filter((f) => companyIds.includes(f.company_id) && (!years || years.includes(f.fiscal_year))),
+    searchPoints: async () => [], readChunks: async () => [], readChunksByWords: async () => [], countPieces: async () => 0, readVectors: async () => [], embed: async () => [1, 0, 0],
+  });
+  let aiAsked = [];
+  let aiReply = null;
+  const base = { client: { company_name: 'Lumière Beauty Group', industry: 'Cosmetics', competitors: ['Lancôme'] }, companies: [], industries: [], products: [], places: [], primary_goal: 'list', secondary_goals: [], metrics: [], time: null };
+  const go = async ({ on, q, secOpts = {}, reply = { tickers: ['DAL', 'UAL', 'AAL'], reasoning: 'airlines' } }) => {
+    const st = fakeStep9Store();
+    runner.useStore(st);
+    sec.useSecStore(fakeSec(secOpts));
+    secReads = 0;
+    aiAsked = [];
+    aiReply = reply;
+    runner.usePrompts((id) => `PROMPT ${id}\nINDUSTRY {{industry}}\nLIST {{company_list}}`);
+    runner.useAi(async (messages) => {
+      aiAsked.push(messages[0].content);
+      if (aiReply instanceof Error) throw aiReply;
+      return JSON.stringify(aiReply);
+    });
+    runner.useSecSources(on);
+    const und = { ...base, question_text: q };
+    const jobs = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: q, modules: MODS }, depends_on: [] }];
+    const wf = { tasks: jobs };
+    const out = await runner.runWorkflow({ status: 'approved', batches: [['T1']] }, wf, und, { client_id: st.clientId }, { aiBudget: 10 });
+    runner.useSecSources(null);
+    sec.useSecStore(null);
+    runner.useAi(null);
+    runner.usePrompts(null);
+    return { out, wf, und };
+  };
+  const newsIds = (out) => out.results.T1.output.items.map((it) => it.source_id).join();
+  const Q = 'What are the top 10 airline companies by revenue?';
+
+  await check('SEC OFF (must not change): a ranking question gets NO ranking, the SEC data is never read, no AI call is made for it, the result has no sec_ranking', async () => {
+    const { out } = await go({ on: false, q: Q });
+    return (!('sec_ranking' in out) && secReads === 0 && aiAsked.length === 0 && out.results.T1.status === 'done') || { keys: Object.keys(out), secReads, ai: aiAsked.length };
+  });
+  await check('SEC ON (must not change): a question that is not a ranking ("What are the top risks for us?") -> no sec_ranking, no AI call, the same news as with SEC off', async () => {
+    const q = 'What are the top risks for us?';
+    const on = await go({ on: true, q });
+    const calls = aiAsked.length;
+    const off = await go({ on: false, q });
+    return (!('sec_ranking' in on.out) && calls === 0 && newsIds(on.out) === newsIds(off.out) && on.out.ai.used === off.out.ai.used) || { calls, used: [on.out.ai.used, off.out.ai.used] };
+  });
+  await check('SEC ON: "top 10 airline companies by revenue" -> sec_ranking (Delta, United; AAL not in our data, noted), each row a source (its 10-K), its 1 AI call counted in the question\'s AI calls; the news are the same as with SEC off', async () => {
+    const on = await go({ on: true, q: Q });
+    const calls = aiAsked.length;
+    const prompt = aiAsked[0] || '';
+    const off = await go({ on: false, q: Q });
+    const r = on.out.sec_ranking;
+    return (r && calls === 1 && /^PROMPT dynamic_rag_sec_pick_industry_v1/.test(prompt) && /INDUSTRY airline/.test(prompt) && /DAL \| Delta Air Lines \| Air Transportation, Scheduled/.test(prompt)
+      && eq(r.rows.map((x) => x.ticker), ['DAL', 'UAL']) && on.out.sources['sec:DAL:2025:Revenue'] && on.out.sources['sec:UAL:2025:Revenue']
+      && on.out.ai.used === off.out.ai.used + 1 && newsIds(on.out) === newsIds(off.out) && on.out.notes.some((n) => /AAL/.test(n))) || { r, calls, notes: on.out.notes };
+  });
+  await check('SEC ON: the SEC tables cannot be read (PROD has none yet) -> no ranking, a note, the news answer exactly as before (never a crash)', async () => {
+    const on = await go({ on: true, q: 'top 10 cosmetic companies', secOpts: { fail: true } });
+    const off = await go({ on: false, q: 'top 10 cosmetic companies' });
+    return (!('sec_ranking' in on.out) && on.out.results.T1.status === 'done' && newsIds(on.out) === newsIds(off.out) && on.out.notes.some((n) => /SEC ranking could not be made \(SEC tables are not there\)/.test(n))) || on.out.notes;
+  });
+  await check('SEC ON: the AI pick fails for a bare word ("top 10 airlines" ) -> no ranking (never guessed), noted; the news unchanged', async () => {
+    const on = await go({ on: true, q: 'Which are the top 10 airlines?', reply: new Error('AI down') });
+    const off = await go({ on: false, q: 'Which are the top 10 airlines?' });
+    return (!('sec_ranking' in on.out) && newsIds(on.out) === newsIds(off.out) && on.out.notes.some((n) => /SEC ranking: not made/.test(n))) || on.out.notes;
+  });
+  await check('The answer: the ranking table comes FIRST ("Top 2 airline companies by revenue (SEC 10-K, fiscal year 2025)", columns Company / SEC industry / Revenue / Fiscal year, rank 1 = Delta with its 10-K cited), its notes under it; the code sentence names the top companies with their numbers; the run is not changed', async () => {
+    const { out, wf, und } = await go({ on: true, q: 'top 10 airline companies by revenue in the US' });
+    const before = JSON.stringify(out);
+    const a = await answerer.generateAnswer(out, wf, und, { request_id: 'r', original_query: Q }, { aiCalls: 0, save: false });
+    const t = a.sections[0];
+    return (a.status === 'answered' && t.kind === 'table' && t.title === 'Top 2 airline companies by revenue (SEC 10-K, fiscal year 2025)' && eq(t.sides, ['Company', 'SEC industry', 'Revenue', 'Fiscal year'])
+      && t.rows[0].point === '1' && t.rows[0].cells[0].text === 'Delta Air Lines' && t.rows[0].cells[2].sources.length === 1 && t.rows[0].cells[3].text === 'fiscal year ended December 2025'
+      && /^By revenue in fiscal year 2025, the largest airline companies in our SEC data are Delta Air Lines \(63,364 million USD \(63\.4 billion USD\)\) \[\d+\] and United Airlines Holdings/.test(a.summary)
+      && /- Revenue is each company's whole revenue/.test(a.answer_text) && /- Only US-listed companies/.test(a.answer_text)
+      && a.sources.some((x) => x.module_name === 'SEC 10-K') && JSON.stringify(out) === before) || { summary: a.summary, t, text: a.answer_text.slice(0, 900) };
+  });
+  await check('The answer: no news found but a ranking was made -> still answered (good evidence: the 10-K numbers), code\'s sentence, no AI call', async () => {
+    const { out, wf, und } = await go({ on: true, q: 'top 10 airline companies by revenue' });
+    const empty = { ...out, results: { T1: { ...out.results.T1, output: { ...out.results.T1.output, items: [] } } }, sources: Object.fromEntries(Object.entries(out.sources).filter(([k]) => k.startsWith('sec:'))) };
+    const a = await answerer.generateAnswer(empty, wf, und, { request_id: 'r', original_query: Q }, { save: false });
+    return (a.status === 'answered' && a.ai_calls === 0 && a.confidence.level === 'good' && /10-K filings/.test(a.confidence.label) && a.sections[0].kind === 'table' && /^By revenue/.test(a.summary)) || { status: a.status, calls: a.ai_calls, c: a.confidence, s: a.summary };
+  });
+  await check('Charts (3 Dec): a ranking of only 2 companies (2 numbers) -> NO chart (text only: a chart needs 3 or more numbers); the table is still there', async () => {
+    const { out, wf, und } = await go({ on: true, q: 'top 10 airline companies by revenue' });
+    const a = await answerer.generateAnswer(out, wf, und, { request_id: 'r', original_query: Q }, { aiCalls: 0, save: false });
+    return (!('charts' in a) && a.sections[0].kind === 'table') || a.charts;
+  });
+  await check('Charts (3 Dec, Sneha\'s rules): made by code from stored numbers only; 3+ numbers -> a chart: one company over 5 years -> LINE (oldest first, the loss below zero); 3 companies one year -> BAR; "share" asked -> PIE (BAR when a value is below zero); revenue AND net income of the same years -> SCATTER (one point per year); 1 or 2 numbers -> NO chart', async () => {
+    const num = (id, ticker, company, fy, metric, value) => ({ source_id: id, module: 'sec', title: `${company} · 10-K FY${fy}`, text: 'n', date: `${fy}-06-30`, url: `https://sec.gov/${ticker}-${fy}.htm`,
+      sec: { kind: 'number', ticker, company, fiscal_year: fy, metric, value } });
+    const mk = (items) => ({ sources: Object.fromEntries(items.map((x) => [x.source_id, x])) });
+    const ch = (run, q) => answerer.chartsOf(run, answerer.sourceBook(run), null, q);
+    const EL = 'Estée Lauder Companies';
+    const trend = ch(mk([2021, 2022, 2023, 2024, 2025].map((y, i) => num(`n${y}`, 'EL', EL, y, 'NetIncome', [2875e6, 2408e6, 1010e6, 409e6, -1133e6][i]))), 'Estée Lauder net income trend');
+    const three = mk([num('a', 'EL', EL, 2025, 'Revenue', 14326e6), num('b', 'ULTA', 'Ulta Beauty', 2025, 'Revenue', 11296e6), num('c', 'PG', 'Procter & Gamble', 2025, 'Revenue', 84284e6)]);
+    const bar = ch(three, 'Compare Ulta, P&G and Estée Lauder revenue');
+    const pie = ch(three, 'What share of revenue does each of them have?');
+    const negPie = ch(mk([num('d', 'EL', EL, 2025, 'NetIncome', -1133e6), num('e', 'ULTA', 'Ulta Beauty', 2025, 'NetIncome', 1200e6), num('f', 'PG', 'Procter & Gamble', 2025, 'NetIncome', 15000e6)]), 'share of net income');
+    const scatter = ch(mk([2023, 2024, 2025].flatMap((y) => [num(`r${y}`, 'EL', EL, y, 'Revenue', { 2023: 15910e6, 2024: 15608e6, 2025: 14326e6 }[y]), num(`i${y}`, 'EL', EL, y, 'NetIncome', { 2023: 1010e6, 2024: 409e6, 2025: -1133e6 }[y])])), 'Estée Lauder revenue vs net income');
+    const two = ch(mk([num('g', 'EL', EL, 2025, 'Revenue', 14326e6), num('h', 'ULTA', 'Ulta Beauty', 2025, 'Revenue', 11296e6)]), 'Compare Ulta and Estée Lauder revenue');
+    const one = ch(mk([num('k', 'EL', EL, 2024, 'Revenue', 15608e6)]), 'Estée Lauder revenue 2024');
+    return (trend.length === 1 && trend[0].kind === 'line' && eq(trend[0].labels, ['FY2021', 'FY2022', 'FY2023', 'FY2024', 'FY2025']) && eq(trend[0].series[0].values, [2875, 2408, 1010, 409, -1133]) && trend[0].sources.length === 5
+      && bar.length === 1 && bar[0].kind === 'bar' && eq(bar[0].series[0].values, [14326, 11296, 84284]) && /Ulta Beauty FY2025/.test(bar[0].note)
+      && pie.length === 1 && pie[0].kind === 'pie' && /not a market share/.test(pie[0].note) && negPie.length === 1 && negPie[0].kind === 'bar'
+      && scatter.length === 1 && scatter[0].kind === 'scatter' && scatter[0].points.length === 3
+      && scatter[0].points.some((p) => p.label === 'FY2025' && p.x === 14326 && p.y === -1133) && scatter[0].points.some((p) => p.label === 'FY2023' && p.x === 15910 && p.y === 1010)
+      && two.length === 0 && one.length === 0) || { trend, bar, pie, negPie, scatter, two, one };
+  });
+  await check('Charts (3 Dec): the chart is drawn as a PNG picture (base64) in the answer, with its 10-K sources as Key Signals; a drawing that fails keeps the numbers and says so (never breaks the answer)', async () => {
+    const num = (id, ticker, company, fy, metric, value) => ({ source_id: id, module: 'sec', title: `${company} 10-K FY${fy}`, text: `${company} ${metric} FY${fy}`, date: `${fy}-06-30`, url: `https://sec.gov/${ticker}-${fy}.htm`,
+      sec: { kind: 'number', ticker, company, fiscal_year: fy, metric, value } });
+    const rows = [['DAL', 'Delta Air Lines', 63364e6], ['UAL', 'United Airlines Holdings', 59070e6], ['LUV', 'Southwest Airlines', 28063e6]];
+    const items = rows.map(([t, c, v], i) => { const it = num(`sec:${t}:2025:Revenue`, t, c, 2025, 'Revenue', v); it.sec.rank = i + 1; return it; });
+    const run = { results: {}, sources: Object.fromEntries(items.map((x) => [x.source_id, x])), ai: { budget: 10, used: 0 },
+      sec_ranking: { title: 'Top 3 airline companies by revenue (SEC 10-K, fiscal year 2025)', metric: 'Revenue', order: 'desc', year: 2025, group: 'industry', industry: 'airline', group_label: 'airline companies',
+        columns: ['Company', 'SEC industry', 'Revenue', 'Fiscal year'], notes: [], rows: items.map((x, i) => ({ rank: i + 1, company: x.sec.company, ticker: x.sec.ticker, industry: 'Air Transportation, Scheduled', money: 'm', fiscal: 'fy', source_id: x.source_id })) } };
+    const a = await answerer.generateAnswer(run, { tasks: [] }, { question_text: 'top 3 airline companies by revenue' }, {}, { aiCalls: 0, save: false });
+    const c = (a.charts || [])[0] || {};
+    const keyNs = a.sources.map((x) => x.n);
+    const ci = require('../modules/dynamicRag/chartImage');
+    const bad = await ci.drawCharts([{ kind: 'bar', title: 'x', labels: null, series: null }]);
+    return (c.kind === 'bar' && eq(c.series[0].values, [63364, 59070, 28063]) && /^data:image\/png;base64,iVBOR/.test(c.image || '') && c.sources.length === 3 && c.sources.every((n) => keyNs.includes(n)) && bad.length === 1 && /could not be drawn/.test(bad[0])) || { kind: c.kind, img: String(c.image).slice(0, 40), src: c.sources, keyNs, bad, problems: a.check && a.check.chart_problems };
+  });
+  await check('Charts (3 Dec, seccheck #16-19 round 2): the picture is drawn in its OWN small Node process (the server holds "sharp" from the old chat; on Windows the canvas tool cannot load next to it): the drawing tools are never loaded into this process; a drawing that takes too long is stopped and said (no picture, never a throw)', async () => {
+    const ci = require('../modules/dynamicRag/chartImage');
+    const c = { kind: 'line', title: 'Net income', labels: ['FY2023', 'FY2024', 'FY2025'], series: [{ name: 'Net income', values: [1010, 409, -1133] }] };
+    const okProblems = await ci.drawCharts([c]);
+    const inHere = Object.keys(require.cache).some((k) => /chartjs-node-canvas|[\\/]canvas[\\/]/.test(k));
+    const slow = { kind: 'line', title: 'Net income', labels: ['FY2023', 'FY2024', 'FY2025'], series: [{ name: 'Net income', values: [1010, 409, -1133] }] };
+    const slowProblems = await ci.drawCharts([slow], { timeoutMs: 1 });
+    return (okProblems.length === 0 && /^data:image\/png;base64,iVBOR/.test(c.image || '') && !inHere
+      && !slow.image && slowProblems.length === 1 && /took longer/.test(slowProblems[0]) && /took longer/.test(slow.image_error || '')) || { okProblems, inHere, slowProblems, img: String(c.image).slice(0, 30) };
+  });
+  await check('Charts (must not change): an answer with no stored 10-K number has NO charts key at all (news, documents, Sustainability answers exactly as before)', async () => {
+    const { out, wf, und } = await go({ on: false, q: 'What are the top risks for us?' });
+    const a = await answerer.generateAnswer(out, wf, und, { request_id: 'r', original_query: 'x' }, { aiCalls: 0, save: false });
+    return !('charts' in a) || Object.keys(a);
+  });
+  await check('The answer (must not change): a run with no sec_ranking gives exactly the same answer as before this change (no table, no SEC text)', async () => {
+    const { out, wf, und } = await go({ on: false, q: 'What are the top risks for us?' });
+    const a = await answerer.generateAnswer(out, wf, und, { request_id: 'r', original_query: 'x' }, { aiCalls: 0, save: false });
+    return (!a.sections.some((x) => x.sec_ranking) && !/SEC 10-K/.test(a.answer_text) && !/10-K filings/.test(a.confidence.label)) || a.sections.map((x) => x.title);
+  });
+}
+
 async function testCustomInChat() {
   console.log('\nCUSTOM SOURCES in the chat — the client\'s own documents added to a news search (fake data, no AI)');
   const runner = require('../modules/dynamicRag/runWorkflow');
@@ -5429,9 +5807,11 @@ async function testStep9Ai() {
   let replies = {};
   let aiCalls = 0;
   const temps = [];
+  const maxToks = [];
   runner.useAi(async (messages, opts) => {
     aiCalls += 1;
     temps.push(opts && opts.temperature);
+    maxToks.push(opts && opts.max_tokens);
     const text = messages[0].content;
     const id = (text.match(/^PROMPT (\S+)/) || [])[1];
     const list = replies[id];
@@ -5522,6 +5902,26 @@ async function testStep9Ai() {
     const o = out.results.T2.output;
     return (o.findings.filter((f) => f.heading === 'SWOT: Strengths').length === 1 && o.findings.filter((f) => f.heading === 'SWOT: Threats').length === 4 &&
       J(o.empty_headings) === J(['SWOT: Weaknesses', 'SWOT: Opportunities']) && o.removed.reasons['under a heading that was not asked'] === 1 && o.removed.reasons['more than 4 points under one heading'] === 1) || o;
+  });
+  await check('seccheck q21-23 steps (3 Dec): a summary under fixed headings gets reply room for 4 points per heading (SWOT 4 headings: 1600, PESTLE 6: 2400; a plain summary keeps 1200); a reply CUT OFF after the first heading says the other headings are "not covered", never "no news found"', async () => {
+    const H6 = ['Political', 'Economic', 'Social', 'Technological', 'Legal', 'Environmental'];
+    const cutReply = (t) => `{"points": [{"heading": "Political", "text": "UAE bans parabens", "sources": ["${code(t, 'UAE bans parabens')}"]}, {"heading": "Economic", "text": "Half writ`;
+    replies = { [P('summarise')]: [cutReply] };
+    maxToks.length = 0;
+    const out = await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'PESTLE', headings: H6 }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
+    const o = out.results.T2.output;
+    const lim = JSON.stringify(out.results.T3.output.limitations || []);
+    replies = { [P('summarise')]: () => J({ points: [] }) };
+    const sixTok = maxToks[0];
+    maxToks.length = 0;
+    await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'SWOT', headings: ['Strengths', 'Weaknesses', 'Opportunities', 'Threats'] }, ['T1'])]);
+    const fourTok = maxToks[0];
+    replies = { [P('summarise')]: () => J({ points: [] }) };
+    maxToks.length = 0;
+    await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'the question' }, ['T1'])]);
+    const plainTok = maxToks[0];
+    return (sixTok === 2400 && fourTok === 1600 && plainTok === 1200 && o.findings.length === 1 && J(o.empty_headings) === '[]'
+      && J(o.cut_headings) === J(H6.slice(1)) && /Economic was not covered/.test(lim) && !/no news found for Economic/.test(lim)) || { sixTok, fourTok, plainTok, o: { f: o.findings.length, e: o.empty_headings, c: o.cut_headings }, lim };
   });
   await check('Compare: each side only its own news (A1 / B1); a cell using the other side\'s news is emptied; a row with no news for any side is removed; a side with no news is listed and its cells stay empty', async () => {
     replies = { [P('compare')]: (t) => J({ rows: [
@@ -5813,6 +6213,14 @@ async function testStep9Ai() {
     ] }) };
     const out = await go([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['launches'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
     return out.results.T3.output.conflicts.length === 0 || out.results.T3.output.conflicts;
+  });
+  await check('seccheck #2 (3 Dec): two facts about DIFFERENT years ("Net income in June 2024 was 409 million USD" / "June 2023 was 1,010 million USD", two 10-Ks) are not a conflict; the same year with other numbers still is, and one source never conflicts with itself (must not change)', async () => {
+    const { factConflicts } = require('../modules/dynamicRag/runWorkflow');
+    const f = (text, src) => ({ about: 'net income', text, sources: [src] });
+    const years = factConflicts([f('Net income in fiscal year ended June 2024 was 409 million USD', 'sec:EL:2024'), f('Net income in fiscal year ended June 2023 was 1,010 million USD', 'sec:EL:2023')]);
+    const same = factConflicts([f('Net income in fiscal year ended June 2024 was 409 million USD', 'news:1'), f('Net income in fiscal year ended June 2024 was 500 million USD', 'news:2')]);
+    const self = factConflicts([f('Net income in June 2023 was 1,010 million USD', 'sec:EL:2023'), f('Net income in June 2023 was 1 billion USD', 'sec:EL:2023')]);
+    return (years.length === 0 && same.length === 1 && self.length === 0) || { years, same, self };
   });
   // 25 Nov, Step 10 report
   await check('A reply with no whole item (went round in circles until cut off) is asked again first, a little less fixed (temperature 0.3); the second reply is used', async () => {
@@ -7112,7 +7520,9 @@ const STEP9_REAL_QUESTIONS = [
 async function testDbCheck(file = 'dbCheckQuestions.json') {
   console.log(file === 'dbCheckQuestions.json'
     ? '\nDB CHECK — questions whose answer is in the client data (full chat, real AI; takes about 20–30 minutes)'
-    : `\nDOC CHECK — questions whose answer is in the client's own documents (${file}; full chat, real AI; DR_CUSTOM_SOURCES=on)`);
+    : file === 'secCheckQuestions.json'
+      ? `\nSEC CHECK — SEC 10-K questions (${file}; full chat, real AI; the SERVER must run with DR_SEC_SOURCES=on, laptop only)`
+      : `\nDOC CHECK — questions whose answer is in the client's own documents (${file}; full chat, real AI; DR_CUSTOM_SOURCES=on)`);
   const fs = require('fs');
   const path = require('path');
   const bank = JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'));
@@ -7138,10 +7548,30 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
     const status = det.status || j.status || `http ${r.status}`;
     const problems = [];
     const want = t.status || 'answered';
-    if (status !== want) problems.push(`status ${status} (expected ${want})`);
+    if (want !== 'any' && status !== want) problems.push(`status ${status} (expected ${want})`);
     (t.expect || []).forEach((group, g) => {
       if (!group.some((id) => got.has(id))) problems.push(`group ${g + 1}: none of the expected news is in the answer (${group.length} expected)`);
     });
+    // 3 Dec (DB 22): a question about "this month" cannot expect fixed news
+    // ids (in December it must show December news). "rules" checks what EVERY
+    // news shown must be: from the current month, of the tabs given, of the
+    // impact given (read from the news lines of the answer); at least min
+    if (t.rules) {
+      const ru = t.rules;
+      const now = new Date();
+      const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const answerText = String(j.answer || '');
+      if (shown.length < (ru.min || 1)) problems.push(`rules: only ${shown.length} news shown (at least ${ru.min || 1} expected)`);
+      for (const x of shown) {
+        if (ru.modules && !ru.modules.includes(x.module)) problems.push(`rules: "${String(x.title).slice(0, 60)}" is ${x.module_name || x.module}, not ${ru.modules.join(' / ')}`);
+        if (ru.thisMonth && !String(x.date || '').startsWith(month)) problems.push(`rules: "${String(x.title).slice(0, 60)}" is dated ${x.date || 'no date'}, not this month (${month})`);
+      }
+      if (ru.impact) {
+        const levels = [...answerText.matchAll(/, \d{4}-\d{2}-\d{2}, (\w+) impact/g)].map((m) => m[1]);
+        const other = levels.filter((lv) => lv.toLowerCase() !== String(ru.impact).toLowerCase());
+        if (other.length) problems.push(`rules: ${other.length} news not ${ru.impact} impact (${[...new Set(other)].join(', ')})`);
+      }
+    }
     // the same news is often saved more than once (several articles): a
     // group of title words = any source whose title holds all those words
     (t.expectTitles || []).forEach((words, g) => {
@@ -7158,6 +7588,25 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
       }
     });
     const text = String(j.answer || '');
+    // 3 Dec (seccheck): SEC 10-K sources (by ticker) and the ranking table
+    const secShown = shown.filter((x) => x.module === 'sec');
+    const secTickers = new Set(secShown.map((x) => x.sec && x.sec.ticker).filter(Boolean));
+    const secList = [...secTickers].join(', ') || 'none';
+    for (const tk of t.expectSec || []) if (!secTickers.has(tk)) problems.push(`no SEC 10-K of ${tk} in the answer (SEC shown: ${secList})`);
+    if (t.noSec && secShown.length) problems.push(`SEC sources shown but none expected (${secList})`);
+    const hasRanking = /\(SEC 10-K, fiscal year \d{4}\)/.test(text);
+    if (t.ranking === true && !hasRanking) problems.push('no SEC ranking table in the answer');
+    if (t.ranking === false && hasRanking) problems.push('an SEC ranking table was shown but this is not a ranking question');
+    for (const tk of t.rankingIncludes || []) if (!secTickers.has(tk)) problems.push(`the ranking does not hold ${tk} (SEC shown: ${secList})`);
+    for (const tk of t.rankingExcludes || []) if (secTickers.has(tk)) problems.push(`the ranking holds ${tk} (it is not that kind of company)`);
+    // 3 Dec: charts (made by code from stored 10-K numbers): "chart": "line" | "bar" | "pie" | "scatter" = that chart first, with its picture; false = no chart
+    const charts = det.charts || [];
+    if (t.chart === false && charts.length) problems.push(`a ${charts[0].kind} chart was shown but none expected`);
+    if (typeof t.chart === 'string') {
+      if (!charts.length) problems.push(`no chart (a ${t.chart} chart expected)`);
+      else if (charts[0].kind !== t.chart) problems.push(`a ${charts[0].kind} chart (a ${t.chart} chart expected)`);
+      else if (!/^data:image\/png;base64,/.test(charts[0].image || '')) problems.push(`the chart has no picture${charts[0].image_error ? ` (${charts[0].image_error})` : ' (no reason given: was the server started BEFORE the new files? restart it)'}`);
+    }
     for (const w of t.say || []) if (!text.toLowerCase().includes(String(w).toLowerCase())) problems.push(`the answer does not say "${w}"`);
     // 29 Nov: words of another country on the same slide must not be said
     for (const w of t.notSay || []) if (text.toLowerCase().includes(String(w).toLowerCase())) problems.push(`the answer says "${w}" (it belongs to something else)`);
@@ -7180,6 +7629,9 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
         if (!['retrieve_data', 'structured_search'].includes(res.capability)) {
           const why = res.output && res.output.removed ? Object.entries(res.output.removed.reasons || {}).map(([a, b]) => `${a} ${b}`).join(', ') : '';
           out(`   ${id} ${res.capability} -> ${res.status}${res.output && res.output.findings ? `, ${res.output.findings.length} points` : ''}${why ? ` · removed: ${why}` : ''}`);
+          // 3 Dec: how long each AI reply was, and any problem with it (a cut-off reply shows here)
+          if (res.ai_replies && res.ai_replies.length) out(`      AI reply: ${res.ai_replies.map((r) => `${r.letters} letters`).join(', ')}`);
+          for (const pr of (res.ai_problems || []).slice(0, 3)) out(`      AI problem: ${String(pr).slice(0, 200)}`);
           continue;
         }
         const i = (tasks.find((x) => x.task_id === id) || { inputs: {} }).inputs;
@@ -7203,13 +7655,15 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
       for (const p of ((ga.check && ga.check.problems) || []).slice(0, 6)) out(`      check: ${String(p).slice(0, 220)}`);
       if (ga.check && ga.check.ai_text) out(`      the AI wrote: ${String(ga.check.ai_text).slice(0, 400)}`);
     }
-    out(String(text).split('\n').slice(0, 14).map((l) => `   | ${l}`).join('\n'));
+    if (secShown.length) out(`   SEC shown: ${secList}`);
+    for (const c of det.charts || []) out(`   chart: ${c.kind} "${c.title}" ${c.points ? `${c.points.length} points` : `${c.labels.length} labels`}${c.image ? `, picture ${Math.round(c.image.length / 1024)} KB` : ', NO picture'}`);
+    out(String(text).split('\n').slice(0, file === 'secCheckQuestions.json' ? 32 : 14).map((l) => `   | ${l}`).join('\n'));
   }
   out('\nBY KIND OF QUESTION:');
   for (const [kind, c] of Object.entries(byKind)) out(`   ${c.fail ? 'FAIL' : 'ok  '} ${kind}: ${c.pass} passed, ${c.fail} failed`);
   const dir = path.join(__dirname, 'logs');
   fs.mkdirSync(dir, { recursive: true });
-  const name = file === 'dbCheckQuestions.json' ? 'dbcheck' : 'doccheck';
+  const name = file === 'dbCheckQuestions.json' ? 'dbcheck' : file === 'secCheckQuestions.json' ? 'seccheck' : 'doccheck';
   const report = path.join(dir, `${name}_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`);
   fs.writeFileSync(report, `${lines.join('\n')}\n`, 'utf8');
   console.log(`\nReport saved: ${report}`);
@@ -7861,13 +8315,14 @@ async function main() {
   // ("real" alone runs only the real-data Step 9 check, not every step)
   const wantDbCheck = args.includes('dbcheck');
   const wantDocCheck = args.includes('doccheck');
+  const wantSecCheck = args.includes('seccheck');
   const wantBank = args.includes('bank');
   const wantBankMake = wantBank && args.includes('make');
   const wantBankRun = wantBank && args.includes('run');
-  const runAll = wanted.length === 0 && !wantBig && !wantBig5 && !wantBig6 && !wantBig7 && !wantShow && !wantRegistry && !wantAccess && !wantLlm && !args.includes('real') && !wantDbCheck && !wantDocCheck && !wantBank;
+  const runAll = wanted.length === 0 && !wantBig && !wantBig5 && !wantBig6 && !wantBig7 && !wantShow && !wantRegistry && !wantAccess && !wantLlm && !args.includes('real') && !wantDbCheck && !wantDocCheck && !wantSecCheck && !wantBank;
   const run = (n) => runAll || wanted.includes(n);
   const want9Real = args.includes('real');
-  const needsServer = [1, 2, 3, 5, 6, 7].some(run) || wantShow || want9Real || wantDbCheck || wantDocCheck || wantBankRun;
+  const needsServer = [1, 2, 3, 5, 6, 7].some(run) || wantShow || want9Real || wantDbCheck || wantDocCheck || wantSecCheck || wantBankRun;
 
   if (needsServer) {
     try {
@@ -7887,11 +8342,12 @@ async function main() {
     if (run(6)) await testStep6();
     if (run(7)) await testStep7();
     if (run(8)) await testStep8();
-    if (run(9) && !want9Real) { await testStep9(); await testStep9Ai(); await testV51(); await testCustomInChat(); await testSustainabilityInChat(); }
+    if (run(9) && !want9Real) { await testStep9(); await testStep9Ai(); await testV51(); await testCustomInChat(); await testSustainabilityInChat(); await testSecInChat(); await testSecRankingInChat(); }
     if (run(10) && !want9Real) await testStep10();
     if (want9Real) await testStep9Real();
     if (wantDbCheck) await testDbCheck();
     if (wantDocCheck) await testDbCheck('docCheckQuestions.json');
+    if (wantSecCheck) await testDbCheck('secCheckQuestions.json');
     if (wantBankMake) await makeQuestionBank();
     if (wantBankRun) await runQuestionBank();
     if (wantBank && !wantBankMake && !wantBankRun) console.log('Use  bank make  (write the questions) or  bank run  (ask them).');

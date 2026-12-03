@@ -41,10 +41,10 @@
  * }
  */
 
-const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME } = require('./chatConfig');
+const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, SEC_TEXT } = require('./chatConfig');
 const workflowTools = require('./runWorkflow');
 
-const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME };
+const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME };
 const SECTION_TITLES = {
   extract_facts: 'Facts', summarise: 'Summary', compare: 'Comparison', cluster: 'Main groups of news',
   identify_patterns: 'Trends', identify_gaps: 'Gaps and unmet needs', discover_opportunities: 'Opportunities (ideas to test)',
@@ -127,6 +127,10 @@ function sourceBook(run) {
         // 29 Nov: a piece of the client's own document (module "custom"):
         // which document and page, for the screen (null for news)
         document: it.document ? { ...it.document, pages: pagesOf(it.document) } : null,
+        // 3 Dec: an SEC 10-K source (the pieces and numbers of one filing are
+        // one source: they share its sec.gov link); only on SEC sources, so
+        // every other source is exactly as before
+        ...(it.module === 'sec' && it.sec ? { sec: { ticker: it.sec.ticker, company: it.sec.company, fiscal_year: it.sec.fiscal_year, period_end: it.sec.period_end, filing_date: it.sec.filing_date } } : {}),
       });
     }
     return byId.get(id);
@@ -164,6 +168,130 @@ function resultRefs(run, workflow) {
 const LIST_TEXT_CHARS = 300;
 const listText = (it) => (it.text ? workflowTools.cutAtWord(String(it.text), LIST_TEXT_CHARS) : null);
 
+// 3 Dec: an SEC company ranking ("top 10 airline companies by revenue"),
+// made by code in Step 9 (run.sec_ranking): one table, first, the numbers
+// exactly as stored, each row citing its 10-K; the notes say how the group
+// was made and what is missing. No ranking -> null (nothing changes).
+function secRankingSection(run, book) {
+  const r = run && run.sec_ranking;
+  if (!r || !Array.isArray(r.rows) || !r.rows.length) return null;
+  const rows = r.rows.map((x) => ({
+    point: String(x.rank),
+    cells: [
+      { text: x.company, sources: [] },
+      { text: x.industry || '-', sources: [] },
+      { text: x.money, sources: book.nums([x.source_id]) },
+      { text: x.fiscal, sources: [] },
+    ],
+  }));
+  return { title: r.title, kind: 'table', sides: r.columns.slice(), rows, differences: [], empty_sides: [], notes: (r.notes || []).slice(), sec_ranking: true };
+}
+// code's short answer for a ranking: the first three, with their numbers
+function secRankingSentence(section, run) {
+  const r = run.sec_ranking;
+  const first = r.order === 'asc' ? 'smallest' : 'largest';
+  const group = r.group === 'competitors' ? 'of your competitors' : r.group_label || `${r.industry} companies`;
+  const top = section.rows.slice(0, 3).map((row) => `${row.cells[0].text} (${row.cells[2].text}) ${cites(row.cells[2].sources)}`);
+  const list = top.length > 1 ? `${top.slice(0, -1).join(', ')} and ${top[top.length - 1]}` : top[0];
+  return SEC_TEXT.ranking_summary.replace('{metric}', { Revenue: 'revenue', NetIncome: 'net income', TotalAssets: 'total assets' }[r.metric] || 'revenue')
+    .replace('{year}', r.year).replace('{first}', `${first} ${group}`).replace('{list}', list);
+}
+
+// 3 Dec (Sneha: charts in answers): the chat decides on its own whether a
+// chart helps; the user never has to ask for one. Charts are made by CODE
+// from the stored 10-K numbers only (never the AI, never a number from a
+// news text), so a chart is always exact, and each cites its 10-Ks.
+//   - one number, or two                       -> no chart (text only)
+//   - 3 or more numbers:
+//       one company over the years             -> line
+//       companies compared (a ranking too)     -> bar
+//       "share" / "split" / "breakdown" asked  -> pie (bar when a value is below zero)
+//       two different numbers of the same companies / years
+//         (revenue and net income)             -> scatter (one point each)
+// No stored SEC number = no chart (every other answer exactly as before).
+// Shape: { id, kind, title, unit, labels, series: [{ name, values }],
+// points: [{ label, x, y }], x_label, y_label, sources: [n], note }
+// (values in million USD); the picture is drawn by chartImage.js.
+const CHART_MAX = 3;
+const CHART_MIN_NUMBERS = 3;
+const METRIC_WORD = { Revenue: 'Revenue', NetIncome: 'Net income', TotalAssets: 'Total assets' };
+const SHARE_ASKED = /\b(share|shares|composition|split|breakdown|portion|proportion|percentage)\b/i;
+const toMillions = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) / 1e6));
+const countNumbers = (c) => (c.points ? c.points.length : c.series.reduce((k, x) => k + x.values.filter((v) => v != null).length, 0));
+// companies compared: a pie when a share is asked and every value is above zero
+const barOrPie = (shareAsked, values) => (shareAsked && values.every((v) => v != null && v > 0) ? 'pie' : 'bar');
+const shareNote = 'Each slice is its share of the total of the companies shown (whole-company numbers), not a market share.';
+
+function chartsOf(run, book, ranking, question) {
+  const charts = [];
+  const all = (run && run.sources) || {};
+  const shareAsked = SHARE_ASKED.test(String(question || ''));
+  const r = run && run.sec_ranking;
+  if (ranking && r && r.rows) {
+    const values = r.rows.map((x) => toMillions(all[x.source_id] && all[x.source_id].sec && all[x.source_id].sec.value));
+    if (values.every((v) => v != null)) {
+      const kind = barOrPie(shareAsked, values);
+      charts.push({
+        id: 'sec-ranking', kind, title: r.title, unit: 'million USD',
+        labels: r.rows.map((x) => x.company), series: [{ name: METRIC_WORD[r.metric] || r.metric, values }],
+        sources: book.nums(r.rows.map((x) => x.source_id)),
+        note: kind === 'pie' ? shareNote : 'Whole-company numbers as filed in each 10-K; fiscal years end in different months.',
+      });
+    }
+  }
+  // the named companies' stored numbers (not the ranking rows)
+  const nums = Object.values(all).filter((it) => it && it.module === 'sec' && it.sec && it.sec.kind === 'number' && it.sec.rank == null && it.sec.value != null);
+  const metrics = [...new Set(nums.map((it) => it.sec.metric))];
+  // two different numbers of the same companies / years -> one scatter
+  if (metrics.length >= 2) {
+    const [m1, m2] = metrics;
+    const pairs = [];
+    for (const it of nums.filter((x) => x.sec.metric === m1)) {
+      const other = nums.find((x) => x.sec.metric === m2 && x.sec.company === it.sec.company && x.sec.fiscal_year === it.sec.fiscal_year);
+      if (other) pairs.push({ a: it, b: other });
+    }
+    if (pairs.length >= CHART_MIN_NUMBERS) {
+      const oneCompany = new Set(pairs.map((p) => p.a.sec.company)).size === 1;
+      charts.push({
+        id: `sec-${m1}-${m2}-scatter`, kind: 'scatter', unit: 'million USD',
+        title: `${METRIC_WORD[m1] || m1} vs ${(METRIC_WORD[m2] || m2).toLowerCase()}${oneCompany ? `: ${pairs[0].a.sec.company}` : ''} (SEC 10-K)`,
+        x_label: METRIC_WORD[m1] || m1, y_label: METRIC_WORD[m2] || m2,
+        labels: [], series: [],
+        points: pairs.map((p) => ({ label: oneCompany ? `FY${p.a.sec.fiscal_year}` : `${p.a.sec.company} FY${p.a.sec.fiscal_year}`, x: toMillions(p.a.sec.value), y: toMillions(p.b.sec.value) })),
+        sources: book.nums(pairs.flatMap((p) => [p.a.source_id, p.b.source_id])),
+        note: 'One point for each company and fiscal year, as filed in the 10-K.',
+      });
+    }
+  }
+  if (!charts.some((c) => c.kind === 'scatter')) {
+    for (const metric of metrics) {
+      const items = nums.filter((it) => it.sec.metric === metric);
+      const word = METRIC_WORD[metric] || metric;
+      const companies = [...new Set(items.map((it) => it.sec.company))];
+      const years = [...new Set(items.map((it) => it.sec.fiscal_year))].sort((x, y) => x - y);
+      const valueOf = (c, y) => { const it = items.find((x) => x.sec.company === c && x.sec.fiscal_year === y); return it ? toMillions(it.sec.value) : null; };
+      const sources = book.nums(items.map((it) => it.source_id));
+      if (companies.length === 1 && years.length >= 2) {
+        charts.push({ id: `sec-${metric}-trend`, kind: 'line', title: `${companies[0]}: ${word.toLowerCase()} by fiscal year (SEC 10-K)`, unit: 'million USD',
+          labels: years.map((y) => `FY${y}`), series: [{ name: companies[0], values: years.map((y) => valueOf(companies[0], y)) }], sources,
+          note: 'As filed in each 10-K; a loss shows below zero.' });
+      } else if (companies.length >= 2 && items.every((it) => items.filter((x) => x.sec.company === it.sec.company).length === 1)) {
+        const values = companies.map((c) => toMillions(items.find((x) => x.sec.company === c).sec.value));
+        const kind = barOrPie(shareAsked, values);
+        charts.push({ id: `sec-${metric}-compare`, kind, title: `${word}: ${companies.join(' vs ')} (SEC 10-K)`, unit: 'million USD',
+          labels: companies, series: [{ name: word, values }], sources,
+          note: kind === 'pie' ? shareNote : `Fiscal years: ${companies.map((c) => `${c} FY${items.find((x) => x.sec.company === c).sec.fiscal_year}`).join(', ')} (they end in different months).` });
+      } else if (companies.length >= 2 && years.length >= 2) {
+        charts.push({ id: `sec-${metric}-trend`, kind: 'line', title: `${word} by fiscal year: ${companies.join(' vs ')} (SEC 10-K)`, unit: 'million USD',
+          labels: years.map((y) => `FY${y}`), series: companies.map((c) => ({ name: c, values: years.map((y) => valueOf(c, y)) })), sources,
+          note: 'As filed in each 10-K; fiscal years end in different months.' });
+      }
+    }
+  }
+  // one or two numbers: text only, no chart
+  return charts.filter((c) => countNumbers(c) >= CHART_MIN_NUMBERS).slice(0, CHART_MAX);
+}
+
 function buildSections(run, workflow, book) {
   const sections = [];
   const refs = resultRefs(run, workflow);
@@ -192,7 +320,9 @@ function buildSections(run, workflow, book) {
         text: f.text, kind: f.kind, heading: f.heading || null, level: f.level || null,
         why: f.why || f.why_it_matters || null, sources: book.nums(f.sources),
       })).filter((p) => p.sources.length);
-      if (points.length || (o.empty_headings || []).length) sections.push({ title, kind: 'points', points, empty_headings: o.empty_headings || [] });
+      if (points.length || (o.empty_headings || []).length || (o.cut_headings || []).length) {
+        sections.push({ title, kind: 'points', points, empty_headings: o.empty_headings || [], ...((o.cut_headings || []).length ? { cut_headings: o.cut_headings } : {}) });
+      }
       continue;
     }
     if (Array.isArray(o.patterns)) {
@@ -239,9 +369,10 @@ function buildSections(run, workflow, book) {
     for (const x of sections) {
       if (x.kind !== 'points') { one.push(x); continue; }
       const first = byTitle.get(x.title);
-      if (!first) { const c = { ...x, points: [...x.points], empty_headings: [...(x.empty_headings || [])] }; byTitle.set(x.title, c); one.push(c); continue; }
+      if (!first) { const c = { ...x, points: [...x.points], empty_headings: [...(x.empty_headings || [])], ...(x.cut_headings ? { cut_headings: [...x.cut_headings] } : {}) }; byTitle.set(x.title, c); one.push(c); continue; }
       first.points.push(...x.points);
       first.empty_headings = [...new Set([...first.empty_headings, ...(x.empty_headings || [])])];
+      if (x.cut_headings) first.cut_headings = [...new Set([...(first.cut_headings || []), ...x.cut_headings])];
     }
     // v79 (Sneha, Indonesia entry, B): two opportunity steps wrote "Build a
     // halal-ready Indonesia product line before entry, with formulas ..." and
@@ -271,6 +402,7 @@ function buildSections(run, workflow, book) {
       }
       x.points = kept;
       x.empty_headings = x.empty_headings.filter((h) => !kept.some((p) => p.heading === h));
+      if (x.cut_headings) x.cut_headings = x.cut_headings.filter((h) => !kept.some((p) => p.heading === h));
     }
     // v79 (Sneha, sustainability, E): our own side was not compared, the
     // table kept one column ("Competitors": 3 titles picked by date, not by
@@ -719,11 +851,14 @@ function renderAnswer(summary, sections, confidence, limits, sources, withSource
         for (const p of ps) L.push(`- ${p.level ? `[${p.level}] ` : ''}${p.text}${p.why ? ` — ${p.why}` : ''}${p.trend ? ` (${p.trend})` : ''}${kindTag(p.kind)} ${cites(p.sources)}`);
       }
       for (const h of s.empty_headings || []) L.push(`**${h}**`, `- ${ANSWER_TEXT.no_news_for_heading}`);
+      for (const h of s.cut_headings || []) L.push(`**${h}**`, `- ${ANSWER_TEXT.heading_cut_off}`);
     }
     if (s.kind === 'table') {
       L.push(`| | ${s.sides.join(' | ')} |`, `|---|${s.sides.map(() => '---').join('|')}|`);
       for (const row of s.rows) L.push(`| ${row.point} | ${row.cells.map((c) => (c.text ? `${c.text.replace(/\|/g, '/')} ${cites(c.sources)}` : ANSWER_TEXT.no_news_cell)).join(' | ')} |`);
       for (const d of s.differences) L.push(`- ${d.text}${kindTag(d.kind)} ${cites(d.sources)}`);
+      // 3 Dec: the notes of an SEC ranking (how the group was made, limits)
+      for (const n of s.notes || []) L.push(`- ${n}`);
     }
     L.push('');
   }
@@ -774,13 +909,20 @@ function splitUsedList(sections, summary) {
 }
 async function generateAnswer(run, workflow, understood, request, options = {}) {
   const book = sourceBook(run);
+  // 3 Dec: an SEC ranking (only when Step 9 made one) is numbered first and shown first
+  const ranking = secRankingSection(run, book);
+  // 3 Dec: charts from the stored 10-K numbers (none without them)
+  const charts = chartsOf(run, book, ranking, understood && (understood.question_text || understood.question_typed));
   let sections = buildSections(run, workflow, book);
+  if (ranking) sections.unshift(ranking);
   const hasContent = (x) => (x.points || x.rows || x.items || []).length > 0;
   const named = !sections.some(hasContent) ? namedLists(run, workflow, book) : [];
   if (named.length) sections = named;
   const evidence = evidenceOf(run, workflow);
   // the named news is real but no point was checked: "some evidence"
-  const confidence = named.length ? { level: 'some', label: ANSWER_TEXT.confidence.some } : confidenceOf(evidence, sections);
+  let confidence = named.length ? { level: 'some', label: ANSWER_TEXT.confidence.some } : confidenceOf(evidence, sections);
+  // a ranking rests on the companies' own filings, not on news
+  if (ranking && confidence.level !== 'good') confidence = { level: 'good', label: SEC_TEXT.ranking_confidence };
   // 27 Nov (Sneha, fix 4): "No news found for "Lumière business risks
   // Indonesia"" was shown in 4 answers: the data is news about the market,
   // a search for the client's own name finds nothing, and the user read it
@@ -802,6 +944,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   let aiCalls = 0;
   const foundNews = Object.keys((run && run.sources) || {}).length > 0;
   let summary = codeSummary(sections, nothing, foundNews, named.length > 0);
+  if (ranking && !nothing) summary = secRankingSentence(ranking, run);
   const gap = nothing ? datesGap(run, workflow) : null;
   if (gap) summary = ANSWER_TEXT.nothing_in_dates.replace('{from}', dayText(gap.from)).replace('{to}', dayText(gap.to)).replace('{newest}', dayText(gap.newest));
   let summaryBy = 'code';
@@ -810,7 +953,9 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // and the points are not a plain list
   const callsLeft = options.aiCalls != null ? options.aiCalls
     : run.ai ? Math.min(2, Math.max(0, run.ai.budget - run.ai.used) + (run.ai.kept_for_answer || 0)) : 1;
-  if (!nothing && !onlyLists && callsLeft > 0) {
+  // 3 Dec: a ranking with nothing else to say: code's sentence, no AI call
+  const rankingOnly = Boolean(ranking) && !sections.some((x) => x !== ranking && hasContent(x));
+  if (!nothing && !onlyLists && !rankingOnly && callsLeft > 0) {
     const template = await workflowTools.readPromptText(ANSWER_PROMPT_ID);
     if (!template) {
       check.problems.push(`the prompt ${ANSWER_PROMPT_ID} is missing or switched off in the prompts table`);
@@ -822,7 +967,10 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         question, today: new Date().toISOString().slice(0, 10),
         points: points.map((p) => `[${p.code}] (${p.kind}) ${cut(p.text, 400)} ${cites(p.sources)}`).join('\n'),
         confidence: { good: 'good evidence', some: 'some evidence', not_enough: 'not enough evidence' }[confidence.level],
-        limits: aiLimits(limits, run, workflow, c.company_name).join('. ') || 'nothing',
+        // 3 Dec (seccheck #15): the ranking's own notes ("Not in our SEC data:
+        // Shiseido ...") go to the AI too, so it does not rank companies the
+        // table could not rank from figures of other kinds (a quarter in yen)
+        limits: [...aiLimits(limits, run, workflow, c.company_name), ...(ranking ? ranking.notes.map((n) => `SEC ranking table: ${String(n).replace(/\.$/, '')}`) : [])].join('. ') || 'nothing',
       };
       const messages = [{ role: 'user', content: workflowTools.fillVars(template, vars) }];
       for (let k = 0; k < callsLeft && k < 2; k++) {
@@ -862,6 +1010,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // offer" was guessed a list question and kept all 20).
   const listOnScreen = summaryBy !== 'ai';
   const screenNums = new Set([...summary.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
+  for (const c of charts) c.sources.forEach((n) => screenNums.add(n));
   for (const s of sections) {
     if (s.kind === 'list' && !listOnScreen) continue;
     for (const x of [...(s.points || []), ...(s.items || []), ...(s.differences || []), ...(s.rows || []).flatMap((r) => r.cells)]) (x.sources || []).forEach((n) => screenNums.add(n));
@@ -891,6 +1040,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     for (const x of [...(sec.points || []), ...(sec.items || []), ...(sec.differences || [])]) x.sources = reNums(x.sources);
     for (const row of sec.rows || []) for (const c of row.cells) c.sources = reNums(c.sources);
   }
+  for (const c of charts) c.sources = reNums(c.sources);
   for (const x of order) x.n = re(x.n);
   sources.sort((a, b) => a.n - b.n);
   keySources.sort((a, b) => a.n - b.n);
@@ -915,11 +1065,25 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // link the screen opens as that signal ("[2]" -> "[[2]](#source-2)")
   const body = (nothing ? answerText : renderAnswer(screenSummary, screenSections, confidence, limits, keySources, false))
     .replace(/\[(\d+)\](?!\()/g, (m, n) => (keySources.some((x) => x.n === Number(n)) ? `[[${n}]](#source-${n})` : m));
+  // 3 Dec: each chart drawn as a PNG picture (base64) for the reply; the
+  // drawing tools are loaded only when there is a chart (never otherwise)
+  if (!nothing && charts.length) {
+    try {
+      const drawn = await require('./chartImage').drawCharts(charts);
+      if (drawn.length) { check.chart_problems = drawn; console.warn(`[DynamicRAG] ${drawn.join(' | ')}`); }
+    } catch (err) {
+      check.chart_problems = [`the charts could not be drawn (${String(err.message).slice(0, 120)}); their numbers are still in the answer`];
+      for (const c of charts) c.image_error = String(err.message).slice(0, 200);
+      console.warn(`[DynamicRAG] ${check.chart_problems[0]}`);
+    }
+  }
   const out = {
     status, answer_text: answerText, body, summary, summary_by: summaryBy,
     sections: nothing ? [] : sections, confidence, limits, sources: nothing ? [] : keySources,
     other_sources: nothing ? [] : otherSources,
     ai_calls: aiCalls, check,
+    // 3 Dec: only when a chart was made (else the answer is exactly as before)
+    ...(!nothing && charts.length ? { charts } : {}),
   };
   if (options.save !== false && request && request.conversation_id) out.saved = await saveAnswer(request, status, answerText, out);
   return out;
@@ -942,4 +1106,4 @@ async function saveAnswer(request, status, content, payload) {
   }
 }
 
-module.exports = { generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary };
+module.exports = { generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf };

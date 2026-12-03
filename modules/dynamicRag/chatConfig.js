@@ -108,6 +108,8 @@ module.exports = {
   // Step 9 part 2 — the AI jobs. Their prompts (public.prompts, DI – 5 … 12):
   JOB_PROMPT_IDS: {
     extract_facts: 'dynamic_rag_job_extract_facts_v1',
+    // 3 Dec: SEC rankings, the companies of an industry (only with DR_SEC_SOURCES=on)
+    sec_pick_industry: 'dynamic_rag_sec_pick_industry_v1',
     summarise: 'dynamic_rag_job_summarise_v1',
     compare: 'dynamic_rag_job_compare_v1',
     cluster: 'dynamic_rag_job_group_v1',
@@ -147,6 +149,8 @@ module.exports = {
     named_list_intro: 'I could not write a checked summary, so here are the {n} news items from your data that name it, with their sources.',
     named_list_intro_one: 'I could not write a checked summary, so here is the 1 news item from your data that names it, with its source.',
     no_news_for_heading: 'No news found for this.',
+    // 3 Dec: the AI reply stopped before this heading (never said as "no news")
+    heading_cut_off: 'Not covered: the reply stopped before this heading.',
     no_news_cell: 'no news found',
     evidence_title: 'How good the evidence is',
     limits_title: 'Not found or not done',
@@ -226,4 +230,91 @@ module.exports = {
   // ITEM_TEXT_CHARS / AI_ITEM_CHARS 600, as before). doccheck 29 Nov #19:
   // "We expect 2022 capital expenditures ..." was after letter 600.
   CUSTOM_ITEM_CHARS: 2500,
+
+  // ── SEC 10-K filings in the chat (Layer 2, design: claude/secSourceDesign.md) ──
+  // Off unless .env says DR_SEC_SOURCES=on. Off = the chat works exactly as
+  // before (SEC data is never read).
+  SEC_SOURCES_ON: String(process.env.DR_SEC_SOURCES || '').toLowerCase() === 'on',
+  // What the screen and the AI call these sources
+  SEC_MODULE_NAME: 'SEC 10-K',
+  // A filing piece is kept only when it is this close in meaning to the
+  // question (the same search model as the news and the documents)
+  SEC_MIN_MEANING: Number(process.env.DR_SEC_MIN_MEANING) || 0.45,
+  // Pieces read per search (each company: the whole filing + the usual
+  // sections, taken in turn)
+  SEC_SEARCH_LIMIT: 12,
+  // At most this many filing pieces reach the AI, in their OWN places after
+  // the news and the documents (news never loses a place)
+  SEC_MAX_TO_AI: 4,
+  // 3 Dec (Sneha: SWOT / PESTLE / Five Forces read the company's real 10-K
+  // text): a framework question gets more filing pieces (its headings need
+  // facts from the business, risks and MD&A sections) ...
+  SEC_FRAMEWORK_MAX_TO_AI: 10,
+  // 3 Dec (seccheck q21-23 steps: SWOT / PESTLE / Five Forces filled only 1
+  // or 2 headings, "No news found" under the rest although the news was
+  // there): the summary under fixed headings may be up to 4 points per
+  // heading, so its reply gets room for them (the 1200 of a plain summary
+  // held about 4 to 7 points and was cut off)
+  AI_SUMMARISE_TOKENS: 1200,
+  AI_SUMMARISE_TOKENS_PER_HEADING: 400,
+  // ... and the pieces of those sections (Items 1, 1A, 7) are kept by their
+  // ORDER of closeness, with no meaning floor (seccheck #22 / #23: "PESTLE
+  // analysis of Delta Air Lines" found 0 pieces at 0.45 and at 0.25: a
+  // framework word is far in meaning from any filing text; these sections
+  // ARE the company's own business, risks and MD&A, so the closest of them
+  // are used, at most SEC_PIECES_PER_COMPANY per search)
+  SEC_FRAMEWORK_MIN_MEANING: 0,
+  // A filing piece is read whole up to this many letters (like documents)
+  SEC_ITEM_CHARS: 2500,
+  // Industry groups from SEC's own industry code (companies.sic_description):
+  // when no SEC industry name holds the word asked, the names this close in
+  // meaning (and within the margin of the best) are used, at most this many,
+  // each shown as its own group (set from the real scores, 29 Nov)
+  SEC_INDUSTRY_MIN: 0.55,
+  SEC_INDUSTRY_MARGIN: 0.12,
+  SEC_INDUSTRY_MAX_NAMES: 4,
+  // Rankings: "top N" (when no number is asked) and the most rows shown
+  SEC_RANK_DEFAULT: 10,
+  SEC_RANK_MAX: 20,
+  // The company list is read again after this long
+  SEC_COMPANIES_REFRESH_MS: 60 * 60 * 1000,
+  // Every SEC read has this time limit; a slow or failing read is a note
+  // only, the answer goes on with news and documents
+  SEC_TIMEOUT_MS: 8000,
+  // Filing text, set from the real checks of 29 Nov (secWordsCheck.txt):
+  // a piece found by the WORD search (it holds a word of the question) is
+  // kept from this meaning on (the 4 real tariff pieces scored 0.30-0.42)
+  SEC_WORD_MIN_MEANING: 0.30,
+  // a word held by more than this share of one filing's pieces says nothing
+  // ("sales") and is not counted
+  SEC_WORD_COMMON_SHARE: 0.4,
+  // the most used English words ("what", "have", "company") are never
+  // looked for (their place in data/englishWords.txt)
+  SEC_WORD_COMMON_RANK: 200,
+  // a piece with this many numbers per word or more is a money table:
+  // left out (text pieces 0.00-0.18, tables 0.41-0.74); in the pieces
+  // kept, a row of this many numbers in a row is taken out of the text
+  SEC_TABLE_RATIO: 0.30,
+  SEC_TABLE_RUN: 3,
+  // "top N airline companies": the companies the AI picked for an industry
+  // are kept this long, so the same question gets the same list
+  SEC_PICK_CACHE_MS: 60 * 60 * 1000,
+  // the most companies the AI may pick for one industry
+  SEC_PICK_MAX: 30,
+  // A search naming companies: at most this many SEC companies are read,
+  // and at most this many text pieces of each are added (the AI then gets
+  // at most SEC_MAX_TO_AI text pieces in all)
+  SEC_MAX_COMPANIES: 3,
+  SEC_PIECES_PER_COMPANY: 6,
+  // the stored numbers (one short line each) get their own places too
+  SEC_MAX_NUMBERS_TO_AI: 15,
+  // A ranking ("top 10 airline companies") runs NEXT TO the searches (never
+  // inside a search job, whose time limit is 20 s): it may take this long,
+  // its AI call included; slower = a note only, the answer goes on
+  SEC_RANK_TIMEOUT_MS: 30000,
+  // What the answer says for a ranking (code, not AI)
+  SEC_TEXT: {
+    ranking_confidence: 'Good evidence: the numbers come from the companies own SEC 10-K filings.',
+    ranking_summary: 'By {metric} in fiscal year {year}, the {first} in our SEC data are {list}.',
+  },
 };

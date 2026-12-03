@@ -1,0 +1,39 @@
+{
+ "about": "SEC 10-K questions (chart: \"line\" | \"bar\" | \"pie\" | \"scatter\" = that chart must come first with its picture, false = no chart) for the DI chat (3 Dec 2026, laptop only). Run: start the server with DR_SEC_SOURCES=on in that terminal only (never in .env), then in a NEW terminal: node scripts/testDynamicRag.js seccheck. expectSec: tickers whose 10-K must be a source of the answer. noSec: no SEC source may be shown. ranking: true = the SEC ranking table must be shown, false = it must NOT be shown. rankingIncludes / rankingExcludes: tickers that must / must not be in the ranking. say / notSay: words the answer must / must not hold. status any = answered or nothing found are both fine.",
+ "questions": [
+  { "kind": "named company, number", "q": "What was Estée Lauder revenue in 2024?", "expectSec": ["EL"], "say": ["15,608"] },
+  { "kind": "named company, number", "q": "What is the Estée Lauder net income trend?", "expectSec": ["EL"], "say": ["1,133"] },
+  { "kind": "named company, number", "q": "Compare Ulta Beauty and Estée Lauder revenue", "expectSec": ["EL", "ULTA"] },
+  { "kind": "named company, text", "q": "What are the main risks for Estée Lauder?", "expectSec": ["EL"], "ranking": false },
+  { "kind": "named company, text", "q": "How do tariffs affect Estée Lauder?", "expectSec": ["EL"], "ranking": false },
+  { "kind": "named company, text", "q": "Who does Estée Lauder see as its competitors?", "expectSec": ["EL"], "ranking": false },
+  { "kind": "named company, not in the filing", "q": "Where is Estée Lauder headquartered?", "status": "any", "ranking": false },
+
+  { "kind": "ranking, industry", "q": "What are the top 10 airline companies by revenue?", "ranking": true, "rankingIncludes": ["DAL", "UAL"], "rankingExcludes": ["BA", "FDX"] },
+  { "kind": "ranking, industry", "q": "Top 5 cosmetic companies", "ranking": true, "rankingIncludes": ["EL"], "rankingExcludes": ["BA", "DAL", "ECL"] },
+  { "kind": "ranking, industry", "q": "Which are the top 5 beauty companies?", "ranking": true, "rankingIncludes": ["EL"], "rankingExcludes": ["BA", "DAL"] },
+  { "kind": "ranking, industry", "q": "Top oil and gas companies by revenue", "ranking": true, "rankingIncludes": ["XOM", "CVX"] },
+  { "kind": "ranking, industry", "q": "What are the most profitable banks?", "ranking": true, "rankingIncludes": ["BAC"], "rankingExcludes": ["T"], "say": ["net income"] },
+  { "kind": "ranking, industry", "q": "Which are the smallest airlines by revenue?", "ranking": true, "rankingExcludes": ["BA", "FDX"] },
+  { "kind": "ranking, whole market", "q": "What are the top 10 companies by revenue in 2025?", "ranking": true, "rankingExcludes": ["EL", "KVUE", "CHD"], "say": ["US-listed companies"] },
+  { "kind": "ranking, competitors", "q": "Rank our competitors by revenue", "ranking": true, "rankingIncludes": ["EL"] },
+
+  { "kind": "chart", "q": "What is the Estée Lauder net income trend?", "expectSec": ["EL"], "chart": "line" },
+  { "kind": "chart", "q": "Estée Lauder revenue vs net income", "expectSec": ["EL"], "chart": "scatter" },
+  { "kind": "chart", "q": "What share of revenue do the top 5 cosmetic companies have?", "ranking": true, "chart": "pie" },
+  { "kind": "chart", "q": "Compare Estée Lauder, Ulta Beauty and Procter & Gamble revenue", "expectSec": ["EL", "ULTA", "PG"], "chart": "bar" },
+  { "kind": "chart", "q": "What was Estée Lauder revenue in 2024?", "expectSec": ["EL"], "chart": false },
+
+  { "kind": "framework", "q": "SWOT analysis of Estée Lauder", "expectSec": ["EL"], "chart": false, "say": ["Strengths", "Weaknesses", "Opportunities", "Threats"] },
+  { "kind": "framework", "q": "PESTLE analysis of the cosmetics industry in the UAE", "noSec": true, "chart": false, "say": ["Political", "Economic", "Social", "Technological", "Legal", "Environmental"] },
+  { "kind": "framework", "q": "Porter's five forces for the beauty industry", "noSec": true, "chart": false, "say": ["rivalry", "new entrants", "substitutes"] },
+
+  { "kind": "must not change", "q": "What are the top risks for us in Europe?", "ranking": false, "noSec": true },
+  { "kind": "must not change", "q": "What are the top 5 beauty trends?", "ranking": false, "noSec": true },
+  { "kind": "must not change", "q": "What are the latest sustainability alerts?", "ranking": false, "noSec": true },
+  { "kind": "must not change", "q": "Top 5 cosmetic companies in the UAE", "status": "any", "ranking": false },
+  { "kind": "must not change", "q": "What was Coty revenue in 2024?", "status": "any", "noSec": true },
+  { "kind": "must not change", "q": "How much does Lumiere expect serum sales to grow in 2027?", "ranking": false, "noSec": true },
+  { "kind": "must not change", "q": "What did Estée Lauder launch in November 2026?", "status": "any", "ranking": false, "noSec": true }
+ ]
+}
