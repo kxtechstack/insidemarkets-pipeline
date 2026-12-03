@@ -356,6 +356,11 @@ const ask = (text, extra = {}) => sec.searchFilingText({ text, names: EL_NAMES, 
     ];
     return eq(got, ['all|-|Revenue|desc|10', 'all|-|Revenue|desc|3|2024', 'competitors|-|Revenue|desc|10', 'industry|beauty|Revenue|desc|10', 'industry|Cosmetics|Revenue|desc|10']) || got;
   });
+  await check('ranking asked (seccheck #58 / #60 / #63, 3 Dec): the group BEFORE the ranking word: "Which retailers are the most profitable?" -> retailers by net income; "Which car makers have the most revenue?" -> car makers; "Which of our competitors is the most profitable?" -> our competitors; must not change: "Which brands have the most launches?" and "Which competitor is the most active?" are not rankings (no stored number, no size word)', async () => {
+    const got = [await spec('Which retailers are the most profitable?'), await spec('Which car makers have the most revenue?'), await spec('Which of our competitors is the most profitable?'),
+      await spec('Which brands have the most launches?'), await spec('Which competitor is the most active?')];
+    return eq(got, ['industry|retailers|NetIncome|desc|10', 'industry|car|Revenue|desc|10', 'competitors|-|NetIncome|desc|10', null, null]) || got;
+  });
   await check('NOT a ranking (must not change): "top risks", "top 5 beauty trends", "biggest launches", "biggest opportunities in the UAE", "latest news on Estée Lauder", "most active competitor", "top news this week" (no SEC name holds "news" here), and a non-US place ("top 5 cosmetic companies in the UAE": SEC holds US-listed companies only)', async () => {
     const qs = [['What are the top risks for us in Europe?'], ['top 5 beauty trends'], ['biggest launches this month'], ['What are the biggest opportunities in the UAE?', { places: ['United Arab Emirates'] }],
       ['latest news on Estée Lauder'], ['Which competitor is the most active?'], ['top news this week'], ['top 5 cosmetic companies in the UAE', { places: ['United Arab Emirates'] }], ['What did our top competitors launch?']];
@@ -411,6 +416,22 @@ const ask = (text, extra = {}) => sec.searchFilingText({ text, names: EL_NAMES, 
     const beauty = [C('EL', 'Estée Lauder', 'Perfumes, Cosmetics', 'Consumer Staples'), C('KVUE', 'Kenvue', 'Perfumes, Cosmetics', 'Consumer Staples'), C('ULTA', 'Ulta Beauty', 'Retail-Retail Stores, NEC', 'Consumer Discretionary')];
     const odd = chat.oddPicks(banks, 'banks').map((c) => c.ticker);
     return (eq(odd, ['T']) && chat.oddPicks(beauty, 'beauty').length === 0 && chat.oddPicks(banks.slice(1, 3), 'banks').length === 0) || odd;
+  });
+  await check('seccheck #81 (4 Dec): the AI writes what each checked company mainly sells: a company it marks as NOT its main business is dropped even when it slipped into "tickers" (noted); "beauty products and cosmetics" keeps Ulta Beauty among cosmetics makers although its sector is another; must not change: AT&T among banks is still left out, a reply with only "tickers" works as before', async () => {
+    sec.useSecStore(fakeStore());
+    const reply = { checked: [{ ticker: 'EL', main_products: 'makeup, skin care and fragrance', main_business: true }, { ticker: 'KVUE', main_products: 'medicines and health care products', main_business: false },
+      { ticker: 'ULTA', main_products: 'store chain selling beauty products and cosmetics', main_business: true }, { ticker: 'PG', main_products: 'detergents, diapers, razors', main_business: false }],
+    tickers: ['EL', 'KVUE', 'ULTA', 'PG'], reasoning: 'x' };
+    const r = await sec.pickIndustryCompanies({ industry: 'cosmetics test', askAI: async () => reply });
+    const C = (ticker, company_name, sic_description, sector) => ({ ticker, company_name, sic_description, sector });
+    const three = [C('EL', 'Estée Lauder', 'Perfumes, Cosmetics', 'Consumer Staples'), C('CL', 'Colgate-Palmolive', 'Perfumes, Cosmetics', 'Consumer Staples'), C('ULTA', 'Ulta Beauty', 'Retail-Retail Stores, NEC', 'Consumer Discretionary')];
+    const banks = [C('JPM', 'JPMorgan Chase', 'National Commercial Banks', 'Financials'), C('BAC', 'Bank of America', 'National Commercial Banks', 'Financials'), C('T', 'AT&T', 'Telephone Communications (No Radiotelephone)', 'Communication Services'), C('C', 'Citigroup', 'National Commercial Banks', 'Financials')];
+    const withWords = chat.oddPicks(three, 'cosmetic', r.products).map((c) => c.ticker);
+    const without = chat.oddPicks(three, 'cosmetic').map((c) => c.ticker);
+    const att = chat.oddPicks(banks, 'banks', new Map([['T', 'phone and internet services']])).map((c) => c.ticker);
+    const plainReply = sec.readPickDetails({ tickers: ['DAL'] });
+    return (eq(r.companies.map((c) => c.ticker), ['EL', 'ULTA']) && eq(r.notMain, ['KVUE', 'PG']) && eq(withWords, []) && eq(without, ['ULTA']) && eq(att, ['T']) && plainReply.size === 0)
+      || { got: r.companies.map((c) => c.ticker), notMain: r.notMain, withWords, without, att };
   });
   await check('seccheck #13 / #15 (3 Dec): "10 were asked" only when a number was typed: "smallest jumbo airlines" (no number, 2 found) -> no such note, never "10 were asked"', async () => {
     const r = await chat.rankingFor({ understood: U('Which are the smallest jumbo airlines?'), askAI: async () => ({ tickers: ['DAL', 'UAL'] }) });

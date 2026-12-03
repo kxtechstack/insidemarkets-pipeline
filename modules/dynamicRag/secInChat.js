@@ -302,6 +302,9 @@ const RANK_WORD = /\b(top|largest|biggest|leading|highest|lowest|smallest|riches
 // (3 Dec: and the verbs after a group: "what share of revenue do the top 5
 // cosmetic companies HAVE" is about "cosmetic companies")
 const GROUP_END = /\b(by|in|for|on|with|of|according|based|from|during|as|per|this|last|over|that|which|who|whose|where|when|than|to|at|across|have|has|had|are|is|was|were|do|does|did|make|makes|made|earn|earns|earned|hold|holds|get|gets|got|generate|generates|generated)\b|[?.,;:!()]/i;
+// "Which <group> are / have the most ..." (the group comes before the ranking word)
+const WHICH_GROUP = /^\s*(?:which|what)\s+(.+?)\s+(?:is|are|was|were|has|have|had|make|makes|made|earn|earns|earned|generate|generates|generated|get|gets|got|hold|holds)\s+(?:the\s+)?(most|least|highest|lowest|biggest|largest|smallest|richest)\b/i;
+const WHICH_FILLER = new Set(['of', 'one', 'among', 'out']);
 // general words for companies: the group is the word(s) before it
 const COMPANY_WORDS = new Set(['companies', 'company', 'firms', 'firm', 'brands', 'brand', 'players', 'player', 'businesses', 'business', 'corporations', 'corporation', 'stocks', 'groups', 'makers', 'manufacturers', 'producers']);
 // the whole market (no industry) is ranked only for these words
@@ -323,14 +326,24 @@ async function rankingAsked(understood) {
   const u = understood || {};
   const q = String(u.question_text || u.question_typed || '').trim();
   const m = q.match(RANK_WORD);
-  if (!m) return null;
+  if (!m && !WHICH_GROUP.test(q)) return null;
   // a place outside the US: our SEC data holds US-listed companies only
   const places = (u.places || []).map((p) => (typeof p === 'string' ? p : p && p.name)).filter(Boolean);
   if (places.length && !places.some((p) => US_PLACES.test(String(p).trim()))) return null;
-  let after = q.slice(m.index + m[0].length);
+  let after = m ? q.slice(m.index + m[0].length) : '';
   const end = after.search(GROUP_END);
   if (end >= 0) after = after.slice(0, end);
-  const words = plainWords(after).filter((w) => !/^\d+$/.test(w) && !NOT_GROUP.has(w));
+  let words = plainWords(after).filter((w) => !/^\d+$/.test(w) && !NOT_GROUP.has(w));
+  // 3 Dec (seccheck #58 / #60 / #63): the group BEFORE the ranking word:
+  // "Which retailers are the most profitable?", "Which car makers have the
+  // most revenue?", "Which of our competitors is the most profitable?".
+  // Only when a stored number is named or the word is about size
+  // ("Which brands have the most launches?" stays a news question).
+  if (!words.length) {
+    const w = q.match(WHICH_GROUP);
+    if (!w || !(sec.metricsOf(q).length || /\b(biggest|largest|smallest)\b/i.test(w[2]))) return null;
+    words = plainWords(w[1]).filter((x) => !/^\d+$/.test(x) && !NOT_GROUP.has(x) && !WHICH_FILLER.has(x));
+  }
   if (!words.length) return null;
   const head = words[words.length - 1];
   const rest = words.slice(0, -1);
@@ -358,7 +371,9 @@ async function rankingAsked(understood) {
   // "airlines", "banks": the word must be one our SEC company / industry names use
   const companies = await sec.loadCompanies();
   const names = new Set(companies.flatMap((c) => plainWords(`${c.company_name} ${c.sic_description || ''} ${c.sector || ''}`)).map(nounBase));
-  if (!names.has(nounBase(head))) return null;
+  // 3 Dec (seccheck #58): "retailers" is the people of "retail" (SEC: "Retail-Variety Stores")
+  const doer = nounBase(head).replace(/er$/, '');
+  if (!names.has(nounBase(head)) && !(doer.length >= 4 && doer !== nounBase(head) && names.has(doer))) return null;
   // bare: no "companies" word, so only the AI may say it is a kind of company
   return { ...base, kind: 'industry', industry: words.join(' '), words: words.join(' '), bare: true };
 }
@@ -366,10 +381,13 @@ async function rankingAsked(understood) {
 // picks that do not belong to the group (code check of the AI pick): a
 // sector no other pick has AND no word of the industry in the company's
 // name, SEC industry or sector. Groups under 3 are not checked.
-function oddPicks(companies, industry) {
+// 4 Dec (seccheck #81): what the AI wrote that the company mainly sells
+// counts too ("beauty products and cosmetics" keeps Ulta Beauty among
+// cosmetics makers, although its sector is another one)
+function oddPicks(companies, industry, products = new Map()) {
   if (companies.length < 3) return [];
   const want = plainWords(industry).filter((w) => w.length >= 3).map(nounBase);
-  const holds = (c) => plainWords(`${c.company_name} ${c.sic_description || ''} ${c.sector || ''}`).map(nounBase).some((w) => want.includes(w));
+  const holds = (c) => plainWords(`${c.company_name} ${c.sic_description || ''} ${c.sector || ''} ${products.get(c.ticker) || ''}`).map(nounBase).some((w) => want.includes(w));
   const sectorCount = new Map();
   for (const c of companies) sectorCount.set(c.sector || '', (sectorCount.get(c.sector || '') || 0) + 1);
   return companies.filter((c) => (sectorCount.get(c.sector || '') || 0) === 1 && !holds(c));
@@ -415,7 +433,8 @@ async function rankingFor({ understood, askAI }) {
     // checks each pick against the others: a company whose sector no other
     // pick has, and whose name, SEC industry and sector hold no word of the
     // industry asked, does not belong to the group (left out, noted)
-    const odd = oddPicks(companies, spec.industry);
+    const odd = oddPicks(companies, spec.industry, pick.products || new Map());
+    if ((pick.notMain || []).length) runNotes.push(`SEC ranking: the AI marked ${pick.notMain.join(', ')} as not mainly ${spec.industry}, left out`);
     if (odd.length) {
       companies = companies.filter((c) => !odd.includes(c));
       notes.push(`Left out as not ${spec.industry} (its SEC industry and sector do not fit the other companies): ${odd.map((c) => `${sec.displayName(c)} (${c.sic_description || c.sector || 'no industry'})`).join(', ')}.`);

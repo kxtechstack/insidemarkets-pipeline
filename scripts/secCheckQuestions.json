@@ -677,6 +677,246 @@
       "q": "What are the biggest risks for us in India?",
       "noSec": true,
       "ranking": false
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top 5 cosmetic companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "EL",
+        "ULTA"
+      ],
+      "rankingExcludes": [
+        "CL",
+        "KVUE",
+        "PG",
+        "CHD",
+        "ECL",
+        "KMB"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Which are the biggest beauty companies?",
+      "ranking": true,
+      "rankingIncludes": [
+        "EL",
+        "ULTA"
+      ],
+      "rankingExcludes": [
+        "CL",
+        "KVUE",
+        "PG",
+        "CHD",
+        "ECL"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top airline companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "DAL",
+        "UAL",
+        "LUV"
+      ],
+      "rankingExcludes": [
+        "BA",
+        "FDX",
+        "BKNG",
+        "EXPE",
+        "TXT",
+        "RTX"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top 5 banks by total assets",
+      "ranking": true,
+      "rankingIncludes": [
+        "JPM",
+        "BAC",
+        "C",
+        "WFC"
+      ],
+      "rankingExcludes": [
+        "V",
+        "MA",
+        "PYPL",
+        "BLK",
+        "T"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top 10 pharmaceutical companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "PFE",
+        "MRK",
+        "LLY",
+        "ABBV",
+        "BMY"
+      ],
+      "rankingExcludes": [
+        "CVS",
+        "MCK",
+        "UNH",
+        "COR",
+        "CAH"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top semiconductor companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "NVDA",
+        "INTC",
+        "AMD",
+        "AVGO"
+      ],
+      "rankingExcludes": [
+        "AAPL",
+        "DELL",
+        "MSFT"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top car makers by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "F",
+        "GM",
+        "TSLA"
+      ],
+      "rankingExcludes": [
+        "APTV",
+        "GPC",
+        "AZO",
+        "ORLY",
+        "CVNA",
+        "CPRT"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top oil and gas companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "XOM",
+        "CVX",
+        "COP"
+      ],
+      "rankingExcludes": [
+        "NEE",
+        "DUK",
+        "SO"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top retailers by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "WMT",
+        "COST"
+      ],
+      "rankingExcludes": [
+        "MCD",
+        "SBUX",
+        "CMG",
+        "YUM"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top software companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "MSFT",
+        "ORCL",
+        "CRM",
+        "ADBE"
+      ],
+      "rankingExcludes": [
+        "AAPL",
+        "NVDA",
+        "INTC"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top beverage companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "KO",
+        "PEP"
+      ],
+      "rankingExcludes": [
+        "MCD",
+        "SBUX",
+        "WMT"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top hotel companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "HLT",
+        "MAR"
+      ],
+      "rankingExcludes": [
+        "BKNG",
+        "EXPE",
+        "ABNB"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top food companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "MDLZ",
+        "GIS",
+        "KHC"
+      ],
+      "rankingExcludes": [
+        "WMT",
+        "KR",
+        "COST",
+        "TGT",
+        "DG"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top apparel companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "NKE",
+        "RL"
+      ],
+      "rankingExcludes": [
+        "AMZN",
+        "WMT",
+        "COST"
+      ]
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "Top tobacco companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "MO",
+        "PM"
+      ],
+      "rankingExcludes": [
+        "KO",
+        "PEP"
+      ]
     }
   ]
 }

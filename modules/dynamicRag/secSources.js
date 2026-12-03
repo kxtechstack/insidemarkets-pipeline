@@ -526,6 +526,29 @@ async function companyListText() {
 }
 // The AI's reply -> tickers ({"tickers": ["DAL", "UAL"]}, read even when
 // the reply is not clean JSON). null = not readable.
+/**
+ * 4 Dec (seccheck #81 / #82: Colgate, Kenvue and Church & Dwight picked as
+ * cosmetics companies): the AI first writes, for each company it checked,
+ * what the company mainly sells and whether the industry is its main
+ * business ("checked"). Read here: ticker -> { products, main }.
+ * A reply without "checked" gives an empty map (the ticker list alone, as before).
+ */
+function readPickDetails(reply) {
+  let o = reply && typeof reply === 'object' ? reply : null;
+  if (!o) {
+    const json = String(reply || '').match(/\{[\s\S]*\}/);
+    if (json) { try { o = JSON.parse(json[0]); } catch (e) { o = null; } }
+  }
+  const out = new Map();
+  for (const x of (o && Array.isArray(o.checked) ? o.checked : [])) {
+    const t = x && String(x.ticker || '').toUpperCase().trim();
+    if (!t) continue;
+    const flag = x.main_business;
+    out.set(t, { products: String(x.main_products || '').slice(0, 200), main: flag === true || flag === 'true' ? true : flag === false || flag === 'false' ? false : null });
+  }
+  return out;
+}
+
 function readPickReply(reply) {
   // the chat's AI door gives the reply already read ({ tickers: [...] })
   if (reply && typeof reply === 'object') {
@@ -559,19 +582,25 @@ async function pickIndustryCompanies({ industry, askAI }) {
   const byTicker = new Map(companies.map((c) => [c.ticker, c]));
   const cached = pickCache.get(key);
   if (cached && Date.now() - cached.at < SEC_PICK_CACHE_MS) {
-    return { companies: cached.tickers.map((t) => byTicker.get(t)).filter(Boolean), how: 'ai_cached', notInData: cached.notInData, aiCalls: 0 };
+    return { companies: cached.tickers.map((t) => byTicker.get(t)).filter(Boolean), how: 'ai_cached', notInData: cached.notInData, aiCalls: 0, products: cached.products || new Map(), notMain: cached.notMain || [] };
   }
   let aiCalls = 0;
   let why = 'no AI call was left';
   if (typeof askAI === 'function') {
     try {
       aiCalls = 1;
-      const tickers = readPickReply(await askAI({ industry, companyList: await companyListText() }));
+      const reply = await askAI({ industry, companyList: await companyListText() });
+      const tickers = readPickReply(reply);
       if (tickers) {
-        const known = tickers.filter((t) => byTicker.has(t)).slice(0, SEC_PICK_MAX);
+        // a company the AI itself marked as NOT its main business is never
+        // kept, also when it slipped into the ticker list
+        const details = readPickDetails(reply);
+        const notMain = tickers.filter((t) => details.has(t) && details.get(t).main === false);
+        const known = tickers.filter((t) => byTicker.has(t) && !notMain.includes(t)).slice(0, SEC_PICK_MAX);
         const notInData = tickers.filter((t) => !byTicker.has(t));
-        pickCache.set(key, { tickers: known, notInData, at: Date.now() });
-        return { companies: known.map((t) => byTicker.get(t)), how: known.length ? 'ai' : 'none', notInData, aiCalls };
+        const products = new Map([...details.entries()].filter(([t]) => known.includes(t)).map(([t, d]) => [t, d.products]));
+        pickCache.set(key, { tickers: known, notInData, at: Date.now(), products, notMain });
+        return { companies: known.map((t) => byTicker.get(t)), how: known.length ? 'ai' : 'none', notInData, aiCalls, products, notMain };
       }
       why = 'the AI reply could not be read';
     } catch (e) { why = `the AI call failed (${e.message})`; }
@@ -581,7 +610,7 @@ async function pickIndustryCompanies({ industry, askAI }) {
   const seen = new Set();
   const fromCodes = g.groups.flatMap((x) => x.companies).filter((c) => !seen.has(c.ticker) && seen.add(c.ticker));
   return {
-    companies: fromCodes, how: fromCodes.length ? 'sec_code' : 'none', notInData: [], aiCalls,
+    companies: fromCodes, how: fromCodes.length ? 'sec_code' : 'none', notInData: [], aiCalls, products: new Map(), notMain: [],
     note: `${why}, so the companies are those SEC files under ${g.groups.length ? g.groups.map((x) => x.how).join(' and ') : 'no matching industry'}`,
   };
 }
@@ -695,6 +724,7 @@ module.exports = {
   pickIndustryCompanies,
   companyListText,
   readPickReply,
+  readPickDetails,
   industryGroups,
   holdsIndustry,
   rankCompanies,

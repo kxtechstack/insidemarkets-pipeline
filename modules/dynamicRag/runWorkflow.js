@@ -44,7 +44,7 @@ const {
   JOB_PROMPT_IDS, AI_ITEM_CHARS, AI_MAX_FINDINGS_IN, CLUSTER_AI_MIN, ANSWER_AI_CALLS, AI_CALL_TIMEOUT_MS,
   REPORTED_LATER_DAYS, MIN_SUPPORTED, ANSWER_TEXT, POINT_SOURCES_CHECK_FROM,
   CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS,
-  SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI,
+  SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI, SEC_PICK_TOKENS,
   AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING,
 } = require('./chatConfig');
 const COMPARE_BY_CODE_POINT = ANSWER_TEXT.compare_by_code_point;
@@ -1147,7 +1147,7 @@ function startSecRanking(understood, ctx) {
   const on = secOn === null ? SEC_SOURCES_ON : secOn;
   if (!on) return null;
   const rankCtx = { ...ctx, job: { ai_calls: 0, ai_problems: [], removed_examples: [], replies: [] } };
-  const askAI = ({ industry, companyList }) => askAi('sec_pick_industry', { industry, company_list: companyList }, rankCtx, needsList('tickers'), 1500);
+  const askAI = ({ industry, companyList }) => askAi('sec_pick_industry', { industry, company_list: companyList }, rankCtx, needsList('tickers'), SEC_PICK_TOKENS);
   return require('./secInChat').rankingForQuestion({ understood, askAI });
 }
 

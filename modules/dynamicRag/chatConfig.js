@@ -321,6 +321,9 @@ module.exports = {
   SEC_PICK_CACHE_MS: 60 * 60 * 1000,
   // the most companies the AI may pick for one industry
   SEC_PICK_MAX: 30,
+  // 4 Dec: the pick reply also writes what each company it checked mainly
+  // sells ("checked"), so it needs more room than the ticker list alone
+  SEC_PICK_TOKENS: 3000,
   // A search naming companies: at most this many SEC companies are read,
   // and at most this many text pieces of each are added (the AI then gets
   // at most SEC_MAX_TO_AI text pieces in all)
