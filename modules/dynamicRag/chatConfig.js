@@ -151,6 +151,12 @@ module.exports = {
     // 3 Dec: the AI step wrote nothing, but news very close to the question was found
     close_list_intro: 'I could not write a checked summary, so here are the {n} news items from your data that are closest to the question, with their sources.',
     close_list_intro_one: 'I could not write a checked summary, so here is the 1 news item from your data that is closest to the question, with its source.',
+    // 3 Dec: what the SEC 10-K data could not give (seccheck #40-45)
+    sec_no_year: 'Our SEC data has no 10-K of {name} for the period asked (the latest we hold is the {latest})',
+    sec_ambiguous: '"{name}" fits more than one US-listed company ({candidates}), so no SEC 10-K was used for it',
+    sec_part_of_year: 'Our SEC numbers are for whole fiscal years, so no number is given for {part}',
+    sec_part: 'Our SEC numbers are whole-company totals, so no number is given for "{part}"',
+    sec_no_number: 'Our SEC data has no stored {what} of {name} for the year asked',
     no_news_for_heading: 'No news found for this.',
     // 3 Dec: the AI reply stopped before this heading (never said as "no news")
     heading_cut_off: 'Not covered: the reply stopped before this heading.',

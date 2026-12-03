@@ -1,39 +1,682 @@
 {
- "about": "SEC 10-K questions (chart: \"line\" | \"bar\" | \"pie\" | \"scatter\" = that chart must come first with its picture, false = no chart) for the DI chat (3 Dec 2026, laptop only). Run: start the server with DR_SEC_SOURCES=on in that terminal only (never in .env), then in a NEW terminal: node scripts/testDynamicRag.js seccheck. expectSec: tickers whose 10-K must be a source of the answer. noSec: no SEC source may be shown. ranking: true = the SEC ranking table must be shown, false = it must NOT be shown. rankingIncludes / rankingExcludes: tickers that must / must not be in the ranking. say / notSay: words the answer must / must not hold. status any = answered or nothing found are both fine.",
- "questions": [
-  { "kind": "named company, number", "q": "What was Estée Lauder revenue in 2024?", "expectSec": ["EL"], "say": ["15,608"] },
-  { "kind": "named company, number", "q": "What is the Estée Lauder net income trend?", "expectSec": ["EL"], "say": ["1,133"] },
-  { "kind": "named company, number", "q": "Compare Ulta Beauty and Estée Lauder revenue", "expectSec": ["EL", "ULTA"] },
-  { "kind": "named company, text", "q": "What are the main risks for Estée Lauder?", "expectSec": ["EL"], "ranking": false },
-  { "kind": "named company, text", "q": "How do tariffs affect Estée Lauder?", "expectSec": ["EL"], "ranking": false },
-  { "kind": "named company, text", "q": "Who does Estée Lauder see as its competitors?", "expectSec": ["EL"], "ranking": false },
-  { "kind": "named company, not in the filing", "q": "Where is Estée Lauder headquartered?", "status": "any", "ranking": false },
-
-  { "kind": "ranking, industry", "q": "What are the top 10 airline companies by revenue?", "ranking": true, "rankingIncludes": ["DAL", "UAL"], "rankingExcludes": ["BA", "FDX"] },
-  { "kind": "ranking, industry", "q": "Top 5 cosmetic companies", "ranking": true, "rankingIncludes": ["EL"], "rankingExcludes": ["BA", "DAL", "ECL"] },
-  { "kind": "ranking, industry", "q": "Which are the top 5 beauty companies?", "ranking": true, "rankingIncludes": ["EL"], "rankingExcludes": ["BA", "DAL"] },
-  { "kind": "ranking, industry", "q": "Top oil and gas companies by revenue", "ranking": true, "rankingIncludes": ["XOM", "CVX"] },
-  { "kind": "ranking, industry", "q": "What are the most profitable banks?", "ranking": true, "rankingIncludes": ["BAC"], "rankingExcludes": ["T"], "say": ["net income"] },
-  { "kind": "ranking, industry", "q": "Which are the smallest airlines by revenue?", "ranking": true, "rankingExcludes": ["BA", "FDX"] },
-  { "kind": "ranking, whole market", "q": "What are the top 10 companies by revenue in 2025?", "ranking": true, "rankingExcludes": ["EL", "KVUE", "CHD"], "say": ["US-listed companies"] },
-  { "kind": "ranking, competitors", "q": "Rank our competitors by revenue", "ranking": true, "rankingIncludes": ["EL"] },
-
-  { "kind": "chart", "q": "What is the Estée Lauder net income trend?", "expectSec": ["EL"], "chart": "line" },
-  { "kind": "chart", "q": "Estée Lauder revenue vs net income", "expectSec": ["EL"], "chart": "scatter" },
-  { "kind": "chart", "q": "What share of revenue do the top 5 cosmetic companies have?", "ranking": true, "chart": "pie" },
-  { "kind": "chart", "q": "Compare Estée Lauder, Ulta Beauty and Procter & Gamble revenue", "expectSec": ["EL", "ULTA", "PG"], "chart": "bar" },
-  { "kind": "chart", "q": "What was Estée Lauder revenue in 2024?", "expectSec": ["EL"], "chart": false },
-
-  { "kind": "framework", "q": "SWOT analysis of Estée Lauder", "expectSec": ["EL"], "chart": false, "say": ["Strengths", "Weaknesses", "Opportunities", "Threats"] },
-  { "kind": "framework", "q": "PESTLE analysis of the cosmetics industry in the UAE", "noSec": true, "chart": false, "say": ["Political", "Economic", "Social", "Technological", "Legal", "Environmental"] },
-  { "kind": "framework", "q": "Porter's five forces for the beauty industry", "noSec": true, "chart": false, "say": ["rivalry", "new entrants", "substitutes"] },
-
-  { "kind": "must not change", "q": "What are the top risks for us in Europe?", "ranking": false, "noSec": true },
-  { "kind": "must not change", "q": "What are the top 5 beauty trends?", "ranking": false, "noSec": true },
-  { "kind": "must not change", "q": "What are the latest sustainability alerts?", "ranking": false, "noSec": true },
-  { "kind": "must not change", "q": "Top 5 cosmetic companies in the UAE", "status": "any", "ranking": false },
-  { "kind": "must not change", "q": "What was Coty revenue in 2024?", "status": "any", "noSec": true },
-  { "kind": "must not change", "q": "How much does Lumiere expect serum sales to grow in 2027?", "ranking": false, "noSec": true },
-  { "kind": "must not change", "q": "What did Estée Lauder launch in November 2026?", "status": "any", "ranking": false, "noSec": true }
- ]
+  "about": "SEC 10-K questions (chart: \"line\" | \"bar\" | \"pie\" | \"scatter\" = that chart must come first with its picture, false = no chart) for the DI chat (3 Dec 2026, laptop only). Run: start the server with DR_SEC_SOURCES=on in that terminal only (never in .env), then in a NEW terminal: node scripts/testDynamicRag.js seccheck. expectSec: tickers whose 10-K must be a source of the answer. noSec: no SEC source may be shown. ranking: true = the SEC ranking table must be shown, false = it must NOT be shown. rankingIncludes / rankingExcludes: tickers that must / must not be in the ranking. say / notSay: words the answer must / must not hold. status any = answered or nothing found are both fine.",
+  "questions": [
+    {
+      "kind": "named company, number",
+      "q": "What was Estée Lauder revenue in 2024?",
+      "expectSec": [
+        "EL"
+      ],
+      "say": [
+        "15,608"
+      ]
+    },
+    {
+      "kind": "named company, number",
+      "q": "What is the Estée Lauder net income trend?",
+      "expectSec": [
+        "EL"
+      ],
+      "say": [
+        "1,133"
+      ]
+    },
+    {
+      "kind": "named company, number",
+      "q": "Compare Ulta Beauty and Estée Lauder revenue",
+      "expectSec": [
+        "EL",
+        "ULTA"
+      ]
+    },
+    {
+      "kind": "named company, text",
+      "q": "What are the main risks for Estée Lauder?",
+      "expectSec": [
+        "EL"
+      ],
+      "ranking": false
+    },
+    {
+      "kind": "named company, text",
+      "q": "How do tariffs affect Estée Lauder?",
+      "expectSec": [
+        "EL"
+      ],
+      "ranking": false
+    },
+    {
+      "kind": "named company, text",
+      "q": "Who does Estée Lauder see as its competitors?",
+      "expectSec": [
+        "EL"
+      ],
+      "ranking": false
+    },
+    {
+      "kind": "named company, not in the filing",
+      "q": "Where is Estée Lauder headquartered?",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "ranking, industry",
+      "q": "What are the top 10 airline companies by revenue?",
+      "ranking": true,
+      "rankingIncludes": [
+        "DAL",
+        "UAL"
+      ],
+      "rankingExcludes": [
+        "BA",
+        "FDX"
+      ]
+    },
+    {
+      "kind": "ranking, industry",
+      "q": "Top 5 cosmetic companies",
+      "ranking": true,
+      "rankingIncludes": [
+        "EL"
+      ],
+      "rankingExcludes": [
+        "BA",
+        "DAL",
+        "ECL"
+      ]
+    },
+    {
+      "kind": "ranking, industry",
+      "q": "Which are the top 5 beauty companies?",
+      "ranking": true,
+      "rankingIncludes": [
+        "EL"
+      ],
+      "rankingExcludes": [
+        "BA",
+        "DAL"
+      ]
+    },
+    {
+      "kind": "ranking, industry",
+      "q": "Top oil and gas companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "XOM",
+        "CVX"
+      ]
+    },
+    {
+      "kind": "ranking, industry",
+      "q": "What are the most profitable banks?",
+      "ranking": true,
+      "rankingIncludes": [
+        "BAC"
+      ],
+      "rankingExcludes": [
+        "T"
+      ],
+      "say": [
+        "net income"
+      ]
+    },
+    {
+      "kind": "ranking, industry",
+      "q": "Which are the smallest airlines by revenue?",
+      "ranking": true,
+      "rankingExcludes": [
+        "BA",
+        "FDX"
+      ]
+    },
+    {
+      "kind": "ranking, whole market",
+      "q": "What are the top 10 companies by revenue in 2025?",
+      "ranking": true,
+      "rankingExcludes": [
+        "EL",
+        "KVUE",
+        "CHD"
+      ],
+      "say": [
+        "US-listed companies"
+      ]
+    },
+    {
+      "kind": "ranking, competitors",
+      "q": "Rank our competitors by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "EL"
+      ]
+    },
+    {
+      "kind": "chart",
+      "q": "What is the Estée Lauder net income trend?",
+      "expectSec": [
+        "EL"
+      ],
+      "chart": "line"
+    },
+    {
+      "kind": "chart",
+      "q": "Estée Lauder revenue vs net income",
+      "expectSec": [
+        "EL"
+      ],
+      "chart": "scatter"
+    },
+    {
+      "kind": "chart",
+      "q": "What share of revenue do the top 5 cosmetic companies have?",
+      "ranking": true,
+      "chart": "pie"
+    },
+    {
+      "kind": "chart",
+      "q": "Compare Estée Lauder, Ulta Beauty and Procter & Gamble revenue",
+      "expectSec": [
+        "EL",
+        "ULTA",
+        "PG"
+      ],
+      "chart": "bar"
+    },
+    {
+      "kind": "chart",
+      "q": "What was Estée Lauder revenue in 2024?",
+      "expectSec": [
+        "EL"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "framework",
+      "q": "SWOT analysis of Estée Lauder",
+      "expectSec": [
+        "EL"
+      ],
+      "chart": false,
+      "say": [
+        "Strengths",
+        "Weaknesses",
+        "Opportunities",
+        "Threats"
+      ]
+    },
+    {
+      "kind": "framework",
+      "q": "PESTLE analysis of the cosmetics industry in the UAE",
+      "noSec": true,
+      "chart": false,
+      "say": [
+        "Political",
+        "Economic",
+        "Social",
+        "Technological",
+        "Legal",
+        "Environmental"
+      ]
+    },
+    {
+      "kind": "framework",
+      "q": "Porter's five forces for the beauty industry",
+      "noSec": true,
+      "chart": false,
+      "say": [
+        "rivalry",
+        "new entrants",
+        "substitutes"
+      ]
+    },
+    {
+      "kind": "must not change",
+      "q": "What are the top risks for us in Europe?",
+      "ranking": false,
+      "noSec": true
+    },
+    {
+      "kind": "must not change",
+      "q": "What are the top 5 beauty trends?",
+      "ranking": false,
+      "noSec": true
+    },
+    {
+      "kind": "must not change",
+      "q": "What are the latest sustainability alerts?",
+      "ranking": false,
+      "noSec": true
+    },
+    {
+      "kind": "must not change",
+      "q": "Top 5 cosmetic companies in the UAE",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "must not change",
+      "q": "What was Coty revenue in 2024?",
+      "status": "any",
+      "noSec": true
+    },
+    {
+      "kind": "must not change",
+      "q": "How much does Lumiere expect serum sales to grow in 2027?",
+      "ranking": false,
+      "noSec": true
+    },
+    {
+      "kind": "must not change",
+      "q": "What did Estée Lauder launch in November 2026?",
+      "status": "any",
+      "ranking": false,
+      "noSec": true
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "What was Apple's revenue in 2023?",
+      "expectSec": [
+        "AAPL"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "How much net income did Microsoft make in 2025?",
+      "expectSec": [
+        "MSFT"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "What are Nvidia's total assets?",
+      "expectSec": [
+        "NVDA"
+      ],
+      "say": [
+        "total assets"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "Was Boeing profitable in 2024?",
+      "expectSec": [
+        "BA"
+      ],
+      "say": [
+        "loss"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "Delta Air Lines revenue 2024",
+      "expectSec": [
+        "DAL"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "AAPL net income 2024",
+      "expectSec": [
+        "AAPL"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "what was estee lauder net income in 2023",
+      "expectSec": [
+        "EL"
+      ],
+      "say": [
+        "1,010"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "Proctor and Gamble revenue in 2025",
+      "expectSec": [
+        "PG"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "A. one company, one number",
+      "q": "How much did Coca-Cola earn in 2024?",
+      "expectSec": [
+        "KO"
+      ],
+      "chart": false
+    },
+    {
+      "kind": "B. not held (honest)",
+      "q": "What was Apple revenue in 2015?",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "B. not held (honest)",
+      "q": "What will Nvidia revenue be in 2027?",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "B. not held (honest)",
+      "q": "What was Apple's revenue in Q3 2024?",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "B. not held (honest)",
+      "q": "How much revenue did Estée Lauder make in China?",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "B. not held (honest)",
+      "q": "What is L'Oréal revenue in 2024?",
+      "status": "any",
+      "noSec": true
+    },
+    {
+      "kind": "B. not held (honest)",
+      "q": "What is General revenue in 2024?",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "C. trend",
+      "q": "Nvidia revenue growth over the last 5 years",
+      "expectSec": [
+        "NVDA"
+      ],
+      "chart": "line"
+    },
+    {
+      "kind": "C. trend",
+      "q": "How has Boeing's net income changed?",
+      "expectSec": [
+        "BA"
+      ],
+      "chart": "line"
+    },
+    {
+      "kind": "C. trend",
+      "q": "Microsoft total assets trend",
+      "expectSec": [
+        "MSFT"
+      ],
+      "chart": "line"
+    },
+    {
+      "kind": "C. trend",
+      "q": "Apple revenue vs net income",
+      "expectSec": [
+        "AAPL"
+      ],
+      "chart": "scatter"
+    },
+    {
+      "kind": "D. compare companies",
+      "q": "Compare Apple and Microsoft revenue",
+      "expectSec": [
+        "AAPL",
+        "MSFT"
+      ]
+    },
+    {
+      "kind": "D. compare companies",
+      "q": "Compare the revenue of Delta, United and Southwest",
+      "expectSec": [
+        "DAL",
+        "UAL",
+        "LUV"
+      ],
+      "chart": "bar"
+    },
+    {
+      "kind": "D. compare companies",
+      "q": "Coca-Cola vs PepsiCo net income in 2024",
+      "expectSec": [
+        "KO",
+        "PEP"
+      ]
+    },
+    {
+      "kind": "D. compare companies",
+      "q": "Which is bigger by revenue, Walmart or Costco?",
+      "expectSec": [
+        "WMT",
+        "COST"
+      ]
+    },
+    {
+      "kind": "D. compare companies",
+      "q": "Compare Estée Lauder and L'Oréal revenue",
+      "expectSec": [
+        "EL"
+      ]
+    },
+    {
+      "kind": "D. compare companies",
+      "q": "Compare our revenue with Estée Lauder",
+      "expectSec": [
+        "EL"
+      ]
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Top 5 tech companies by total assets",
+      "ranking": true,
+      "say": [
+        "total assets"
+      ]
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Top 10 pharmaceutical companies by revenue in 2023",
+      "ranking": true,
+      "rankingIncludes": [
+        "PFE",
+        "MRK"
+      ],
+      "say": [
+        "2023"
+      ]
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Which retailers are the most profitable?",
+      "ranking": true,
+      "say": [
+        "net income"
+      ]
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Biggest semiconductor companies by revenue",
+      "ranking": true,
+      "rankingIncludes": [
+        "NVDA",
+        "INTC"
+      ],
+      "rankingExcludes": [
+        "AAPL"
+      ]
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Which car makers have the most revenue?",
+      "ranking": true,
+      "rankingIncludes": [
+        "GM",
+        "F"
+      ]
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Least profitable airlines",
+      "ranking": true,
+      "rankingExcludes": [
+        "BA"
+      ]
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Top 3 companies by net income",
+      "ranking": true
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Which of our competitors is the most profitable?",
+      "ranking": true,
+      "rankingIncludes": [
+        "EL"
+      ]
+    },
+    {
+      "kind": "E. ranking",
+      "q": "What share of revenue do the top 5 airlines have?",
+      "ranking": true,
+      "chart": "pie"
+    },
+    {
+      "kind": "E. ranking",
+      "q": "Top 5 banks by total assets",
+      "ranking": true,
+      "rankingIncludes": [
+        "JPM",
+        "BAC"
+      ]
+    },
+    {
+      "kind": "F. 10-K text",
+      "q": "What does Nvidia say about export controls?",
+      "expectSec": [
+        "NVDA"
+      ],
+      "ranking": false
+    },
+    {
+      "kind": "F. 10-K text",
+      "q": "What are Apple's main business segments?",
+      "expectSec": [
+        "AAPL"
+      ],
+      "ranking": false
+    },
+    {
+      "kind": "F. 10-K text",
+      "q": "How does Delta describe fuel price risk?",
+      "expectSec": [
+        "DAL"
+      ],
+      "ranking": false
+    },
+    {
+      "kind": "F. 10-K text",
+      "q": "What does Procter & Gamble say about inflation?",
+      "expectSec": [
+        "PG"
+      ],
+      "ranking": false
+    },
+    {
+      "kind": "F. 10-K text",
+      "q": "How many stores does Ulta Beauty have?",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "F. 10-K text",
+      "q": "Who is the CEO of Apple?",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "G. framework",
+      "q": "SWOT analysis of Nvidia",
+      "expectSec": [
+        "NVDA"
+      ],
+      "chart": false,
+      "say": [
+        "Strengths",
+        "Weaknesses",
+        "Opportunities",
+        "Threats"
+      ]
+    },
+    {
+      "kind": "G. framework",
+      "q": "Give me a SWOT of Ulta Beauty",
+      "expectSec": [
+        "ULTA"
+      ],
+      "chart": false,
+      "say": [
+        "Strengths",
+        "Weaknesses",
+        "Opportunities",
+        "Threats"
+      ]
+    },
+    {
+      "kind": "G. framework",
+      "q": "PESTLE analysis of the airline industry",
+      "noSec": true,
+      "chart": false,
+      "say": [
+        "Political",
+        "Economic",
+        "Social",
+        "Technological",
+        "Legal",
+        "Environmental"
+      ]
+    },
+    {
+      "kind": "H. SEC + news",
+      "q": "How is Estée Lauder doing? Use its latest results and news",
+      "expectSec": [
+        "EL"
+      ]
+    },
+    {
+      "kind": "H. SEC + news",
+      "q": "What risks does Ulta Beauty face and what is in the news about it?",
+      "expectSec": [
+        "ULTA"
+      ]
+    },
+    {
+      "kind": "I. must not change",
+      "q": "What are Lancôme's latest launches?",
+      "noSec": true,
+      "ranking": false
+    },
+    {
+      "kind": "I. must not change",
+      "q": "Top 5 skincare trends in Korea",
+      "noSec": true,
+      "ranking": false
+    },
+    {
+      "kind": "I. must not change",
+      "q": "Top airline news this week",
+      "status": "any",
+      "ranking": false
+    },
+    {
+      "kind": "I. must not change",
+      "q": "What are the biggest risks for us in India?",
+      "noSec": true,
+      "ranking": false
+    }
+  ]
 }

@@ -185,27 +185,72 @@ function fit(asked, company) {
  * Step 5's company names -> SEC companies.
  * @returns {{ found: [{asked, company, tickers, how}], ambiguous: [{asked, candidates}], notFound: string[] }}
  */
-async function findCompanies(names) {
+// The best SEC companies for one typed name (several = a tie)
+function bestFits(asked, companies) {
+  let best = 0;
+  let hits = [];
+  for (const c of companies) {
+    const f = fit(asked, c);
+    if (f > best) { best = f; hits = [c]; } else if (f && f === best) hits.push(c);
+  }
+  // two tickers of ONE company (the same SEC number, e.g. Alphabet GOOGL /
+  // GOOG) are not a guess: one company, every ticker kept
+  const ciks = new Set(hits.map((c) => String(c.cik || c.ticker)));
+  if (hits.length > 1 && ciks.size === 1) hits = [...hits].sort((a, b) => a.ticker.localeCompare(b.ticker));
+  return { best, hits, ciks };
+}
+/**
+ * @param names    the names to find
+ * @param options  { alongside }: the other company names of the same question.
+ *   3 Dec (seccheck #51, "Compare the revenue of Delta, United and
+ *   Southwest"): "United" fits United Parcel Service, United Rentals and
+ *   United Airlines. When exactly ONE of them is in the SEC industry of a
+ *   company named next to it (Delta, Southwest: air transportation), that
+ *   one is meant. Otherwise it stays "fits more than one" (never guessed).
+ */
+async function findCompanies(names, { alongside = [] } = {}) {
   const companies = await loadCompanies();
   const out = { found: [], ambiguous: [], notFound: [] };
-  for (const asked of names || []) {
-    let best = 0;
-    let hits = [];
-    for (const c of companies) {
-      const f = fit(asked, c);
-      if (f > best) { best = f; hits = [c]; } else if (f && f === best) hits.push(c);
+  let sics = null;
+  const sicsAlongside = () => {
+    if (sics) return sics;
+    sics = new Set();
+    for (const n of alongside || []) {
+      const x = bestFits(n, companies);
+      if (x.best && x.ciks.size === 1 && x.hits[0].sic) sics.add(String(x.hits[0].sic));
     }
-    // two tickers of ONE company (the same SEC number, e.g. Alphabet GOOGL /
-    // GOOG) are not a guess: one company, every ticker kept
-    const ciks = new Set(hits.map((c) => String(c.cik || c.ticker)));
-    if (hits.length > 1 && ciks.size === 1) hits = [...hits].sort((a, b) => a.ticker.localeCompare(b.ticker));
+    return sics;
+  };
+  for (const asked of names || []) {
+    let { best, hits, ciks } = bestFits(asked, companies);
+    let how = best === 3 ? 'name' : 'start of name';
+    if (best && ciks.size > 1 && (alongside || []).length) {
+      const same = hits.filter((c) => c.sic && sicsAlongside().has(String(c.sic)));
+      const sameCiks = new Set(same.map((c) => String(c.cik || c.ticker)));
+      if (sameCiks.size === 1) { hits = same; ciks = sameCiks; how = 'the SEC industry of the other companies asked'; }
+    }
     if (!best) out.notFound.push(asked);
     else if (ciks.size > 1) out.ambiguous.push({ asked, candidates: hits.map(displayName) });
     else if (!out.found.some((x) => x.company.ticker === hits[0].ticker)) {
-      out.found.push({ asked, company: hits[0], tickers: hits.map((c) => c.ticker), how: best === 3 ? 'name' : 'start of name' });
+      out.found.push({ asked, company: hits[0], tickers: hits.map((c) => c.ticker), how });
     }
   }
   return out;
+}
+
+/**
+ * 3 Dec (seccheck #36, "AAPL net income 2024"): a ticker typed in capitals
+ * is an SEC company even when Step 5 did not list it. Only words of 2 to 5
+ * capital letters that are a ticker we hold; a common English word ("ALL",
+ * "NOW", "IT") or a place ("UAE") is never read as one (isWord / isPlace
+ * come from the chat's own word and place lists).
+ */
+async function tickersTyped(text, { isWord = () => false, isPlace = () => false } = {}) {
+  const words = String(text || '').match(/\b[A-Z]{2,5}(?:\.[A-Z])?\b/g) || [];
+  if (!words.length) return [];
+  const companies = await loadCompanies();
+  const tickers = new Set(companies.map((c) => c.ticker));
+  return [...new Set(words)].filter((w) => tickers.has(w) && !isWord(w.toLowerCase()) && !isPlace(w));
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -218,11 +263,17 @@ const METRIC_NAMES = {
   NetIncome: ['net income', 'profit', 'profits', 'profitable', 'profitability', 'net profit', 'earnings', 'net earnings', 'net loss', 'bottom line'],
   TotalAssets: ['total assets', 'assets'],
 };
+// 3 Dec (seccheck #39, "How much did Coca-Cola earn in 2024?"): the verb
+// "earn" asks for the profit, but only when no number is named ("how much
+// revenue did it earn" asks for the revenue)
+const METRIC_VERBS = { NetIncome: ['earn', 'earns', 'earned'] };
 const METRIC_LABEL = { Revenue: 'revenue', NetIncome: 'net income (as filed)', TotalAssets: 'total assets' };
 
 function metricsOf(texts) {
   const t = ` ${plain([].concat(texts || []).join(' '))} `;
-  return Object.keys(METRIC_NAMES).filter((m) => METRIC_NAMES[m].some((n) => t.includes(` ${n} `)));
+  const named = Object.keys(METRIC_NAMES).filter((m) => METRIC_NAMES[m].some((n) => t.includes(` ${n} `)));
+  if (named.length) return named;
+  return Object.keys(METRIC_VERBS).filter((m) => METRIC_VERBS[m].some((n) => t.includes(` ${n} `)));
 }
 // A ranking ranks by the number named, else by revenue ("top 10 airline
 // companies" = the biggest by revenue)
@@ -623,8 +674,10 @@ module.exports = {
   useSecStore,
   loadCompanies,
   findCompanies,
+  tickersTyped,
   metricsOf,
   METRIC_NAMES,
+  METRIC_VERBS,
   rankMetricOf,
   rankOrderOf,
   rankSizeOf,

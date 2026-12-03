@@ -146,8 +146,19 @@ function wholeMetricsOf(question, names) {
     if (whole) metrics.push(m);
     else if (part) parts.push(part);
   }
+  // 3 Dec (seccheck #39): "how much did Coca-Cola EARN" asks for the net
+  // income, but only when no number is named
+  if (!metrics.length && !parts.length) {
+    for (const [m, verbs] of Object.entries(sec.METRIC_VERBS || {})) if (verbs.some((v) => words.includes(v))) metrics.push(m);
+  }
+  // 3 Dec (seccheck #42, "What was Apple's revenue in Q3 2024?"): a quarter
+  // or half of the year is asked; our numbers are whole fiscal years, so
+  // none is added (the annual number is not the answer to a quarter)
+  const partOfYear = words.find((w) => PART_OF_YEAR.test(w));
+  if (partOfYear && metrics.length) return { metrics: [], parts, partOfYear };
   return { metrics, parts };
 }
+const PART_OF_YEAR = /^(q[1-4]|h[12]|quarter|quarters|quarterly|monthly|month|months|semiannual|halfyear)$/;
 
 const TREND_GOALS = ['trends', 'forecast'];
 const TREND_WORDS = /\b(trend|trends|over time|over the years|history|historical|each year|every year|year by year|year on year|yoy)\b/i;
@@ -178,9 +189,21 @@ function withTimeLimit(promise, ms) {
 async function secItemsFor({ inputs, understood, searchWords }) {
   const u = understood || {};
   const notes = [];
-  const askedNames = [...new Set((inputs.companies || []).filter(Boolean))];
+  let askedNames = [...new Set((inputs.companies || []).filter(Boolean))];
+  // 3 Dec (seccheck #36, "AAPL net income 2024"): a ticker typed in capitals
+  // counts when the search names no company (Step 5 did not list it)
+  if (!askedNames.length) {
+    const typed = String(u.question_typed || u.question_text || '');
+    const { isEnglishWord } = require('./preprocessQuery');
+    const { standardPlace, PLACES, REGION_MEMBERS } = require('../placeNames');
+    const isPlace = (w) => { const p = standardPlace(w); return Boolean(p && (PLACES[p] || REGION_MEMBERS[p])); };
+    askedNames = await sec.tickersTyped(typed, { isWord: isEnglishWord, isPlace });
+    if (askedNames.length) notes.push(`SEC: ${askedNames.join(', ')} read as a ticker typed in the question`);
+  }
   if (!askedNames.length) return { items: [], notes };
-  const found = await sec.findCompanies(askedNames);
+  // the other companies of the question help to tell which one a name means ("United" next to Delta)
+  const alongside = (u.companies || []).map((x) => (typeof x === 'string' ? x : x && x.name)).filter((n) => n && !askedNames.includes(n));
+  const found = await sec.findCompanies(askedNames, { alongside });
   for (const a of found.ambiguous) notes.push(`SEC: "${a.asked}" fits more than one SEC company (${a.candidates.slice(0, 3).join(', ')}), so no SEC data was used for it`);
   if (!found.found.length) return { items: [], notes };
   const companies = found.found.slice(0, SEC_MAX_COMPANIES);
@@ -195,6 +218,7 @@ async function secItemsFor({ inputs, understood, searchWords }) {
   const asked = wholeMetricsOf(question, allNames);
   const metrics = question ? asked.metrics : sec.metricsOf(u.metrics || []);
   if (asked.parts.length) notes.push(`SEC: "${asked.parts.join('", "')}" is a part of the company's number; the 10-K numbers we hold are whole-company totals, so they were not added`);
+  if (asked.partOfYear) notes.push(`SEC: a part of the year is asked ("${asked.partOfYear}"); the 10-K numbers we hold are for whole fiscal years, so they were not added`);
   const goals = [u.primary_goal, ...(u.secondary_goals || [])];
   const trend = goals.some((g) => TREND_GOALS.includes(g)) || TREND_WORDS.test(question);
   const timeAsked = u.time && (u.time.from || u.time.to) ? u.time : null;

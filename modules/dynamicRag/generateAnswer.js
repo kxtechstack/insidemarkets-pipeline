@@ -542,7 +542,30 @@ function limitsOf(run, evidence) {
     if (r.capability === 'compare' && r.status === 'done' && r.output && r.output.made_by === 'code') out.push(ANSWER_TEXT.compare_by_code);
     if (r.capability === 'compare' && r.status === 'done' && r.output && r.output.own_not_compared) out.push(ANSWER_TEXT.own_not_compared.split('{name}').join(r.output.own_not_compared));   // every {name} (27 Nov: the second stayed)
   }
+  out.push(...secLimits(run));
   return [...new Set(out)];
+}
+// 3 Dec (seccheck #40-45): what the SEC data could not give is said in the
+// answer ("What was Apple revenue in 2015?" only said "No news found"). The
+// searches' own SEC notes, in plain words; nothing when SEC was not used.
+function secLimits(run) {
+  const out = [];
+  for (const r of Object.values(run.results || {})) {
+    if (!SEARCHES.includes(r.capability) || !r.output || !r.output.note) continue;
+    for (const n of String(r.output.note).split('; ')) {
+      let m = n.match(/^SEC: no 10-K of (.+) for the period asked \(the latest in our data is the (.+)\)$/);
+      if (m) { out.push(ANSWER_TEXT.sec_no_year.replace('{name}', m[1]).replace('{latest}', m[2])); continue; }
+      m = n.match(/^SEC: "(.+)" fits more than one SEC company \((.+)\), so no SEC data was used for it$/);
+      if (m) { out.push(ANSWER_TEXT.sec_ambiguous.replace('{name}', m[1]).replace('{candidates}', m[2])); continue; }
+      m = n.match(/^SEC: a part of the year is asked \("(.+)"\)/);
+      if (m) { out.push(ANSWER_TEXT.sec_part_of_year.replace('{part}', m[1].toUpperCase())); continue; }
+      m = n.match(/^SEC: "(.+)" is a part of the company's number/);
+      if (m) { out.push(ANSWER_TEXT.sec_part.replace('{part}', m[1])); continue; }
+      m = n.match(/^SEC: (.+) has no stored (.+) for the year asked$/);
+      if (m) out.push(ANSWER_TEXT.sec_no_number.replace('{name}', m[1]).replace('{what}', m[2]));
+    }
+  }
+  return out;
 }
 
 // ── 4. The numbered points given to the AI (and code's own short answer) ──

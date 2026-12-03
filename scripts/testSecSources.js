@@ -143,6 +143,28 @@ const ask = (text, extra = {}) => sec.searchFilingText({ text, names: EL_NAMES, 
     const r = await sec.findCompanies(['General']);
     return (r.found.length === 0 && r.ambiguous.length === 1 && r.ambiguous[0].candidates.length === 2) || r;
   });
+  await check('names (seccheck #51, 3 Dec): "United" next to Delta and Southwest -> United Airlines (the ONE candidate in their SEC industry); must not change: "United" alone, or next to a company of no candidate\'s industry, stays "fits more than one" (never guessed)', async () => {
+    const more = [...COMPANIES, { id: 21, ticker: 'UPS', company_name: 'United Parcel Service', sector: 'Industrials', sic: '4215', sic_description: 'Trucking & Courier Services' },
+      { id: 22, ticker: 'URI', company_name: 'United Rentals', sector: 'Industrials', sic: '7359', sic_description: 'Equipment Rental & Leasing' }];
+    sec.useSecStore({ ...fakeStore(), readCompanies: async () => more });
+    const a = await sec.findCompanies(['United'], { alongside: ['Delta', 'Southwest'] });
+    const b = await sec.findCompanies(['United']);
+    const c = await sec.findCompanies(['United'], { alongside: ['Estée Lauder'] });
+    sec.useSecStore(fakeStore());
+    return (a.found.length === 1 && a.found[0].company.ticker === 'UAL' && /industry/.test(a.found[0].how) && b.found.length === 0 && b.ambiguous.length === 1
+      && c.found.length === 0 && c.ambiguous.length === 1) || { a, b, c };
+  });
+  await check('tickers typed (seccheck #36, 3 Dec): "NVDA revenue 2024" -> NVDA; a ticker that is a common English word ("ON") or a place ("UAE") is not taken; small letters ("nvda") are not a ticker', async () => {
+    const isWord = (w) => ['on', 'it', 'all', 'now'].includes(w);
+    const isPlace = (w) => ['UAE', 'US'].includes(w);
+    const a = await sec.tickersTyped('NVDA revenue 2024', { isWord, isPlace });
+    const b = await sec.tickersTyped('ON revenue in the UAE and US', { isWord, isPlace });
+    const c = await sec.tickersTyped('nvda revenue', { isWord, isPlace });
+    return (eq(a, ['NVDA']) && eq(b, []) && eq(c, [])) || { a, b, c };
+  });
+  await check('numbers asked (seccheck #39, 3 Dec): "how much did Coca-Cola earn" -> NetIncome; "how much revenue did it earn" -> Revenue only (the verb counts only when no number is named)', async () => (
+    eq(sec.metricsOf('How much did Coca-Cola earn in 2024?'), ['NetIncome']) && eq(sec.metricsOf('how much revenue did it earn'), ['Revenue'])
+  ) || 'wrong');
   await check('names: not SEC companies stay out (Lumière Beauty Group, Coty, Lancôme); a short start ("Del") is never enough', async () => {
     const r = await sec.findCompanies(['Lumière Beauty Group', 'Coty', 'Lancôme', 'Del']);
     return (r.found.length === 0 && r.notFound.length === 4) || r;

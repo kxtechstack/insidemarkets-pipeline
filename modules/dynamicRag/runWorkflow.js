@@ -1125,8 +1125,19 @@ let secOn = null;
 function useSecSources(on) { secOn = on; }
 async function withSecSources(out, inputs, ctx) {
   const on = secOn === null ? SEC_SOURCES_ON : secOn;
-  if (!on || !out || !Array.isArray(out.items) || !(inputs.companies || []).length) return out;
+  if (!on || !out || !Array.isArray(out.items)) return out;
+  // 3 Dec (seccheck #36, "AAPL net income 2024"): a search naming no company
+  // still looks at SEC when the question has a word typed like a ticker
+  // (capitals, not an English word, not a place); otherwise SEC is never read
+  if (!(inputs.companies || []).length && !tickerLikeWords(ctx && ctx.understood).length) return out;
   return require('./secInChat').addSecSources(out, inputs, ctx, searchTextOf(inputs.query));
+}
+function tickerLikeWords(u) {
+  const typed = String((u && (u.question_typed || u.question_text)) || '');
+  return [...new Set(typed.match(/\b[A-Z]{2,5}(?:\.[A-Z])?\b/g) || [])].filter((w) => {
+    const p = standardPlace(w);
+    return !isEnglishWord(w.toLowerCase()) && !(p && (PLACES[p] || REGION_MEMBERS[p]));
+  });
 }
 
 // The SEC ranking of a question (or null): runs next to the jobs; its one

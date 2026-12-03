@@ -5344,6 +5344,28 @@ async function testSecInChat() {
     const note = String(part.results.T1.output.note || '');
     return (pn.length === 0 && /"advertising revenue" is a part of the company/.test(note) && wn.length >= 2) || { pn: pn.length, wn: wn.length, note };
   });
+  // 3 Dec (seccheck round 2: q31-80)
+  await check('seccheck #36 (3 Dec): "DAL revenue 2024" (a ticker typed in capitals, the search names no company) -> Delta\'s stored 2024 revenue, noted; must not change: no ticker typed -> no SEC read; "IT" / "US" typed in capitals are never tickers', async () => {
+    const t = { question_text: 'DAL revenue 2024', question_typed: 'DAL revenue 2024', primary_goal: 'fact_lookup', time: { from: '2024-01-01', to: '2024-12-31' } };
+    const out = await go({ on: true, inputs: {}, u: t });
+    const n = secOf(out).filter((it) => it.sec.kind === 'number');
+    const none = await go({ on: true, inputs: {}, u: { question_text: 'IT spending in the US', question_typed: 'IT spending in the US', primary_goal: 'trends' } });
+    return (n.length === 1 && n[0].sec.ticker === 'DAL' && /61,643 million USD/.test(n[0].text) && /DAL read as a ticker typed/.test(String(out.results.T1.output.note || ''))
+      && secOf(none).length === 0) || { n: n.map((x) => x.text), note: out.results.T1.output.note, none: secOf(none).length };
+  });
+  await check('seccheck #42 (3 Dec): "What was Estée Lauder revenue in Q3 2024?" -> NO stored number (ours are whole fiscal years; the annual number is not the quarter), noted; must not change: "What was Estée Lauder revenue in 2024?" keeps its number', async () => {
+    const q = await go({ on: true, inputs: EL, u: { question_text: 'What was Estée Lauder revenue in Q3 2024?', primary_goal: 'fact_lookup', time: { from: '2024-01-01', to: '2024-12-31' } } });
+    const y = await go({ on: true, inputs: EL, u: { question_text: 'What was Estée Lauder revenue in 2024?', primary_goal: 'fact_lookup', time: { from: '2024-01-01', to: '2024-12-31' } } });
+    const qn = secOf(q).filter((it) => it.sec.kind === 'number').length;
+    const yn = secOf(y).filter((it) => it.sec.kind === 'number').length;
+    return (qn === 0 && yn === 1 && /a part of the year is asked \("q3"\)/.test(String(q.results.T1.output.note || ''))) || { qn, yn, note: q.results.T1.output.note };
+  });
+  await check('seccheck #39 (3 Dec): "How much did Estée Lauder earn in 2025?" -> its stored NET INCOME ("earn" asks for the profit when no number is named); "How much revenue did Estée Lauder earn in 2025?" -> revenue only (must not change)', async () => {
+    const { wholeMetricsOf } = require('../modules/dynamicRag/secInChat');
+    return (eq(wholeMetricsOf('How much did Estée Lauder earn in 2025?', ['Estée Lauder']).metrics, ['NetIncome'])
+      && eq(wholeMetricsOf('How much revenue did Estée Lauder earn in 2025?', ['Estée Lauder']).metrics, ['Revenue'])
+      && eq(wholeMetricsOf('What was Estée Lauder revenue in 2024?', ['Estée Lauder']).metrics, ['Revenue'])) || 'wrong';
+  });
   await check('seccheck #19 (3 Dec): "Compare Estée Lauder, Ulta Beauty and Procter & Gamble revenue": the search for Estée Lauder gets its stored revenue ("Gamble" is a word of ANOTHER company of the question, not a part like "advertising"), no "part" note; must not change: "advertising revenue" is still a part (test above)', async () => {
     const out = await go({ on: true, inputs: EL, u: { question_text: 'Compare Estée Lauder, Ulta Beauty and Procter & Gamble revenue', primary_goal: 'comparison',
       companies: [{ name: 'Estée Lauder', matched: null }, { name: 'Ulta Beauty', matched: null }, { name: 'Procter & Gamble', matched: null }] } });
@@ -6458,6 +6480,19 @@ async function testStep10() {
     const { a, run } = await answerFor([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
     const best = Math.max(...run.results.T1.output.items.map((it) => it.score || 0));
     return (best >= 0.7 && a.status === 'nothing_found' && /^The news in your data does not answer this question/.test(a.answer_text)) || { best, t: a.answer_text };
+  });
+  await check('seccheck #40-45 (3 Dec): what the SEC data could not give is said under "Not found or not done" (no 10-K for the year asked, a name that fits several companies, a quarter); an answer with no SEC note has none of these lines (must not change)', async () => {
+    replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [] }), J({ facts: [] })] };
+    const tasks = [search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])];
+    const { run: plainRun, a: plainA } = await answerFor(tasks);
+    const run = JSON.parse(JSON.stringify(plainRun));
+    run.results.T1.output.note = [run.results.T1.output.note, 'SEC: no 10-K of Apple Inc for the period asked (the latest in our data is the fiscal year ended September 2025)',
+      'SEC: "United" fits more than one SEC company (United Parcel Service, United Rentals, United Airlines Holdings), so no SEC data was used for it',
+      'SEC: a part of the year is asked ("q3"); the 10-K numbers we hold are for whole fiscal years, so they were not added'].filter(Boolean).join('; ');
+    const a = await answerer.generateAnswer(run, { tasks }, understood, request, {});
+    const t = a.answer_text;
+    return (/Our SEC data has no 10-K of Apple Inc for the period asked \(the latest we hold is the fiscal year ended September 2025\)/.test(t) && /"United" fits more than one US-listed company/.test(t)
+      && /no number is given for Q3/.test(t) && !/SEC/.test(plainA.answer_text)) || t;
   });
   await check('A list of ONE news item says "Here is the 1 news item … with its source" (not "Here are the 1 news items")', async () => {
     replies = {};
@@ -7696,6 +7731,8 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
     if (first8) out(`   first list of jobs refused, written again by code: ${(first8.problems || []).slice(0, 4).join(' | ')}`);
     const v8d = j.debug && j.debug.validateWorkflow;
     if (status === 'plan_failed' && v8d) out(`   plan refused: ${(v8d.problems || []).slice(0, 6).join(' | ')}`);
+    // 3 Dec (seccheck q56-80 came back "http 403" with no reason): the server's own error is printed
+    if (r.status && r.status !== 200) out(`   server error: ${JSON.stringify(j.error || j).slice(0, 300)}`);
     // what each search looked for and found (debug, test tools only)
     const run = j.debug && j.debug.runWorkflow;
     const tasks = (j.debug && j.debug.buildWorkflow && j.debug.buildWorkflow.tasks) || [];
@@ -7715,6 +7752,8 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
         const f = [i.modules && i.modules.length < 4 ? `modules ${i.modules.join('/')}` : null, i.date_from || i.date_to ? `dates ${i.date_from || '…'}..${i.date_to || '…'}` : null,
           i.countries ? `places ${i.countries.join('/')}` : null, i.companies ? `companies ${i.companies.join('/')}` : null].filter(Boolean).join(' · ');
         out(`   ${id} ${res.capability} "${i.query || '(newest)'}" ${f ? `[${f}]` : ''} -> ${res.status}, ${res.output ? res.output.items.length : 0} news${res.output && res.output.note ? ` · note: ${res.output.note}` : ''}`);
+        // 3 Dec (seccheck #31 / #48: searches "failed" with no reason shown)
+        if (res.status === 'failed') out(`      error: ${String(res.error || '(no reason given)').slice(0, 300)}`);
         // 27 Nov: why the news was left out (counts) and every news kept, with its closeness
         const whyOut = res.output && res.output.removed ? Object.entries(res.output.removed.reasons || {}).map(([a, b]) => `${a} ${b}`).join(', ') : '';
         if (whyOut) out(`      left out: ${whyOut}`);
