@@ -2090,8 +2090,30 @@ async function buildWorkflow(cleaned, understood, plan, options = {}) {
   };
 }
 
+// 3 Dec (doccheck #6, "Is Amazon winning against beauty specialty stores in
+// the US?"): when Step 8 refuses the list of jobs the AI helped write, the
+// code writes the list again on its own (one search per part, from the
+// plan), with no AI call. The same limits and checks apply to it.
+function buildWorkflowByCode(cleaned, understood, plan, aiBudget) {
+  const question = cleaned.preprocessed_query;
+  understood = { ...understood, question_text: question };
+  const removed = [];
+  const finished = finishWorkflow(plan, understood, question, null, aiBudget, removed, null);
+  return {
+    status: 'built',
+    workflow_id: `wf_${Date.now().toString(36)}`,
+    ...finished,
+    ai_budget: aiBudget,
+    removed_by_check: removed,
+    attempts: 0,
+    ai_problems: [],
+    built_by_code: true,
+  };
+}
+
 module.exports = {
   buildWorkflow,
+  buildWorkflowByCode,
   // parts, exported for the test file
   ANALYSIS_ORDER,
   modulesNamed,

@@ -148,6 +148,9 @@ module.exports = {
     // the AI points did not pass the checks, but news naming the company was found
     named_list_intro: 'I could not write a checked summary, so here are the {n} news items from your data that name it, with their sources.',
     named_list_intro_one: 'I could not write a checked summary, so here is the 1 news item from your data that names it, with its source.',
+    // 3 Dec: the AI step wrote nothing, but news very close to the question was found
+    close_list_intro: 'I could not write a checked summary, so here are the {n} news items from your data that are closest to the question, with their sources.',
+    close_list_intro_one: 'I could not write a checked summary, so here is the 1 news item from your data that is closest to the question, with its source.',
     no_news_for_heading: 'No news found for this.',
     // 3 Dec: the AI reply stopped before this heading (never said as "no news")
     heading_cut_off: 'Not covered: the reply stopped before this heading.',
@@ -257,6 +260,17 @@ module.exports = {
   // held about 4 to 7 points and was cut off)
   AI_SUMMARISE_TOKENS: 1200,
   AI_SUMMARISE_TOKENS_PER_HEADING: 400,
+  // 3 Dec (dbcheck #58, "Should we worry about mercury in face creams?"):
+  // the risks step wrote NOTHING (an empty reply) although the search found
+  // news very close to the question (0.70 to 0.78). Then the closest news is
+  // shown as a list ("some evidence") instead of "does not answer". Only
+  // when the best news is at least STRONG_NEWS_MIN_SCORE close; the news
+  // listed is at most STRONG_NEWS_BELOW_BEST below the best, at most
+  // STRONG_NEWS_MAX items. (When the AI wrote points that all failed the
+  // checks, nothing changes: that still says "does not answer".)
+  STRONG_NEWS_MIN_SCORE: 0.70,
+  STRONG_NEWS_BELOW_BEST: 0.08,
+  STRONG_NEWS_MAX: 8,
   // ... and the pieces of those sections (Items 1, 1A, 7) are kept by their
   // ORDER of closeness, with no meaning floor (seccheck #22 / #23: "PESTLE
   // analysis of Delta Air Lines" found 0 pieces at 0.45 and at 0.25: a

@@ -3190,9 +3190,10 @@ async function testStep7() {
     const wf = build(u, [{ for: ['IR1'], words: 'funding rounds', side: null }], 11, 'List all funding rounds');
     return (wf.tasks[0].capability === 'retrieve_data' && wf.tasks[0].inputs.query === 'funding rounds') || wf.tasks;
   });
-  await check('Build: searches by meaning look in all 4 modules', async () => {
+  await check('Build: searches by meaning look in every tab (3 Dec: the 4 old tabs + Sustainability)', async () => {
     const wf = build(pu, null);
-    return wf.tasks.filter((t) => t.capability === 'retrieve_data').every((t) => t.inputs.modules.length === 4) || wf.tasks;
+    const all = require('../modules/dynamicRag/capabilityRegistry').MODULES;
+    return wf.tasks.filter((t) => t.capability === 'retrieve_data').every((t) => t.inputs.modules.length === all.length && all.includes('sustainability')) || wf.tasks;
   });
   await check('Build: "compare our X with a competitor" = competitor side vs own-company side', async () => {
     const u = und({ about_own_business: true, companies: [{ name: 'Lancôme', matched: { type: 'competitor', id: 'c1', name: 'Lancôme' } }] });
@@ -3814,30 +3815,32 @@ async function testStep7() {
   const NYK = { name: 'Nykaa', matched: null };
   const ELc = { name: 'Estée Lauder', matched: { type: 'competitor', id: 'c9', name: 'Estée Lauder' } };
   // 1. a list question keeps its topic: the exact read only when there is none
+  // 3 Dec: the Sustainability tab is searched too when no tab is named (the 4 old tabs + Sustainability)
+  const ALL_TABS = require('../modules/dynamicRag/capabilityRegistry').MODULES.join();
   for (const [q, extra, words, wantCap, wantModules, wantWord] of [
     ['Show all policy signals about packaging', { topics: ['packaging'] }, 'packaging policy signals', 'retrieve_data', 'policy', 'packaging'],
     ['All forward outlook signals about fragrance', { industries: ['fragrance'] }, 'fragrance outlook signals', 'retrieve_data', 'outlook', 'fragrance'],
-    ['news from last week about fragrance', { industries: ['fragrance'] }, 'fragrance news', 'retrieve_data', 'policy,market,outlook,competitor', 'fragrance'],
-    ['tell me abt halal cosmetics in indonesia & malaysia plz', { topics: ['halal cosmetics'], places: ['Indonesia', 'Malaysia'] }, 'halal cosmetics news', 'retrieve_data', 'policy,market,outlook,competitor', 'halal'],
-    ['Launches in FY2025', { topics: ['launches'] }, 'product launches', 'retrieve_data', 'policy,market,outlook,competitor', 'launch'],
+    ['news from last week about fragrance', { industries: ['fragrance'] }, 'fragrance news', 'retrieve_data', ALL_TABS, 'fragrance'],
+    ['tell me abt halal cosmetics in indonesia & malaysia plz', { topics: ['halal cosmetics'], places: ['Indonesia', 'Malaysia'] }, 'halal cosmetics news', 'retrieve_data', ALL_TABS, 'halal'],
+    ['Launches in FY2025', { topics: ['launches'] }, 'product launches', 'retrieve_data', ALL_TABS, 'launch'],
     ['What partnerships did my rivals sign this year?', { topics: ['partnerships'], all_competitors: true, about_own_business: true }, 'rival partnerships', 'retrieve_data', 'competitor', 'partnership'],
     // (27 Nov, v53: "rules" / "regulation" is a topic word, not the name of
     // a tab: a search by meaning looks in all 4 modules)
-    ['Recent updates on halal certification rules', { topics: ['halal certification rules'] }, 'halal certification rule updates', 'retrieve_data', 'policy,market,outlook,competitor', 'halal'],
-    ['exosome skincare regulation', { topics: ['exosome skincare regulation'] }, 'exosome skincare regulation updates', 'retrieve_data', 'policy,market,outlook,competitor', 'exosome'],
+    ['Recent updates on halal certification rules', { topics: ['halal certification rules'] }, 'halal certification rule updates', 'retrieve_data', ALL_TABS, 'halal'],
+    ['exosome skincare regulation', { topics: ['exosome skincare regulation'] }, 'exosome skincare regulation updates', 'retrieve_data', ALL_TABS, 'exosome'],
     // must NOT change: the tab named ("policy") still narrows; no topic -> exact read, narrowed by "regulations"
     ['policy signals about exosome regulation', { topics: ['exosome regulation'] }, 'exosome regulation', 'retrieve_data', 'policy', 'exosome'],
     ['latest regulations in the UK', { places: ['United Kingdom'] }, 'latest regulations', 'structured_search', 'policy', null],
     // must NOT change: no topic -> the exact read
     ["Show me this week's policy alerts", {}, 'policy alerts', 'structured_search', 'policy', null],
-    ['Give me all high impact signals from last month', {}, 'high impact signals', 'structured_search', 'policy,market,outlook,competitor', null],
-    ['estée lauder news', { companies: [ELc] }, 'estee lauder news', 'structured_search', 'policy,market,outlook,competitor', null],
+    ['Give me all high impact signals from last month', {}, 'high impact signals', 'structured_search', ALL_TABS, null],
+    ['estée lauder news', { companies: [ELc] }, 'estee lauder news', 'structured_search', ALL_TABS, null],
     ['List critical policy alerts in the GCC', { places: ['GCC'] }, 'critical policy alerts', 'structured_search', 'policy', null],
     ['competitor moves in the UAE last 30 days', { places: ['United Arab Emirates'], all_competitors: true, about_own_business: true }, 'competitor moves', 'structured_search', 'competitor', null],
-    ["What's new in my industry?", { about_own_business: true }, 'industry news', 'structured_search', 'policy,market,outlook,competitor', null],
+    ["What's new in my industry?", { about_own_business: true }, 'industry news', 'structured_search', ALL_TABS, null],
     // a word of the client's NAME is still a topic ("beauty" in "Lumière Beauty Group"): names are taken out whole
-    ['Tell me about the beauty market in the UAE and the GCC', { places: ['United Arab Emirates', 'GCC'], client: { ...own, company_name: 'Lumière Beauty Group' } }, 'beauty market', 'retrieve_data', 'policy,market,outlook,competitor', 'beauty'],
-    ['What is new at Test Co?', { about_own_business: true }, 'test co news', 'structured_search', 'policy,market,outlook,competitor', null],
+    ['Tell me about the beauty market in the UAE and the GCC', { places: ['United Arab Emirates', 'GCC'], client: { ...own, company_name: 'Lumière Beauty Group' } }, 'beauty market', 'retrieve_data', ALL_TABS, 'beauty'],
+    ['What is new at Test Co?', { about_own_business: true }, 'test co news', 'structured_search', ALL_TABS, null],
     ['Summarise our alerts', { about_own_business: true }, 'alerts', 'structured_search', 'policy', null],
   ]) {
     await check(`List topic: "${q}" -> ${wantCap === 'retrieve_data' ? `search by meaning for "${wantWord}"` : 'exact read'} (${wantModules})`, async () => {
@@ -3960,6 +3963,36 @@ async function testStep7() {
     bad.tasks[0].inputs.query = 'retail news October December';
     const v = step8(u, bad);
     return (step8(u, wf).status === 'approved' && v.problems.some((x) => x.includes('date words in the search'))) || { good: step8(u, wf).problems, bad: v.problems };
+  });
+  // 3 Dec (doccheck #6, "Is Amazon winning against beauty specialty stores in the US?" ended as "plan failed")
+  await check('Step 8: a refused list of jobs (date words in the AI search) is written again by code, checked again, and used; the first problems are kept', async () => {
+    const u = und({ primary_goal: 'list', secondary_goals: [], industries: [], topics: ['retail'],
+      time: { from: '2026-10-01', to: '2026-11-19', ranges: [{ text: 'October to December', from: '2026-10-01', to: '2026-12-31' }] } });
+    const p = planFor(u);
+    const bad = JSON.parse(JSON.stringify(build(u, [{ for: ['IR1'], words: 'retail news' }], 11, 'Retail news October to December')));
+    bad.tasks[0].inputs.query = 'retail news October December';
+    bad.built_by_code = false;
+    let calls = 0;
+    const r = v8.validateOrRebuild(bad, u, p, () => { calls += 1; return w.buildWorkflowByCode({ preprocessed_query: 'Retail news October to December' }, u, p, 11); });
+    return (calls === 1 && r.checked.status === 'approved' && r.workflow !== bad && r.workflow.built_by_code === true &&
+      (r.refused_first || []).some((x) => x.includes('date words in the search')) && r.workflow.notes.some((n) => /written again|wrote it again/.test(n))) || { calls, st: r.checked.status, p: r.checked.problems, first: r.refused_first };
+  });
+  await check('Must not change (Step 8): an approved list is used as it is (no second build); a list the CODE wrote is not written again; both refused -> refused, with both lists of problems', async () => {
+    const u = und({ primary_goal: 'list', secondary_goals: [], industries: [], topics: ['retail'],
+      time: { from: '2026-10-01', to: '2026-11-19', ranges: [{ text: 'October to December', from: '2026-10-01', to: '2026-12-31' }] } });
+    const p = planFor(u);
+    const good = build(u, [{ for: ['IR1'], words: 'retail news' }], 11, 'Retail news October to December');
+    const bad = JSON.parse(JSON.stringify(good));
+    bad.tasks[0].inputs.query = 'retail news October December';
+    let calls = 0;
+    const again = () => { calls += 1; return JSON.parse(JSON.stringify(bad)); };
+    const a = v8.validateOrRebuild({ ...good, built_by_code: false }, u, p, again);
+    const b = v8.validateOrRebuild({ ...bad, built_by_code: true }, u, p, again);
+    const callsAfterB = calls;
+    const c = v8.validateOrRebuild({ ...bad, built_by_code: false }, u, p, again);
+    return (a.checked.status === 'approved' && a.refused_first === null && callsAfterB === 0 && b.checked.status !== 'approved' &&
+      c.checked.status !== 'approved' && calls === 1 && c.checked.problems.some((x) => x.startsWith('written again by code:')) && c.checked.problems.some((x) => !x.startsWith('written again'))) ||
+      { a: a.checked.status, b: b.checked.status, c: c.checked.problems, calls };
   });
   await check('Step 8: a search whose result no job uses is refused', async () => {
     const u = und({ primary_goal: 'trends', secondary_goals: [] });
@@ -6401,6 +6434,31 @@ async function testStep10() {
     const { a } = await answerFor([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
     return (a.status === 'nothing_found' && /^The news in your data does not answer this question/.test(a.answer_text)) || a.answer_text;
   });
+  // 3 Dec (dbcheck #58, "Should we worry about mercury in face creams?"): the AI step wrote NOTHING but the news is very close
+  await check('The AI step writes NOTHING (empty reply) but the search found news very close to the question (best 0.81) -> the closest news is listed (code only, "some evidence", closest first, only news within 0.08 of the best)', async () => {
+    replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [] })] };
+    const { a, run, answerCalls } = await answerFor([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
+    const items = run.results.T1.output.items.filter((it) => typeof it.score === 'number');
+    const best = Math.max(...items.map((it) => it.score));
+    const want = items.filter((it) => it.score >= best - 0.08).sort((x, y) => y.score - x.score).map((it) => it.title);
+    return (a.status === 'answered' && answerCalls === 0 && a.confidence.level === 'some' && a.summary_by === 'code' && best >= 0.7 &&
+      /^I could not write a checked summary, so here (are the \d+ news items|is the 1 news item) from your data (that are|that is) closest to the question/.test(a.summary) &&
+      a.sources.length === want.length && a.sources.map((x) => x.title).join('|') === want.join('|') && items.length > want.length) || { s: a.status, sum: a.summary, src: a.sources.map((x) => x.title), want };
+  });
+  await check('Must not change: the AI step writes NOTHING and the best news is NOT close (all below 0.70) -> still "The news in your data does not answer this question"', async () => {
+    replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [] })] };
+    const tasks = [search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])];
+    const { run } = await answerFor(tasks);
+    for (const it of run.results.T1.output.items) if (typeof it.score === 'number') it.score = Math.min(it.score, 0.69);
+    const a = await answerer.generateAnswer(run, { tasks }, understood, request, {});
+    return (a.status === 'nothing_found' && /^The news in your data does not answer this question/.test(a.answer_text)) || a.answer_text;
+  });
+  await check('Must not change: the AI wrote points that ALL failed the checks, news very close (0.81) -> still "does not answer" (only an EMPTY reply lists the closest news)', async () => {
+    replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })] };
+    const { a, run } = await answerFor([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
+    const best = Math.max(...run.results.T1.output.items.map((it) => it.score || 0));
+    return (best >= 0.7 && a.status === 'nothing_found' && /^The news in your data does not answer this question/.test(a.answer_text)) || { best, t: a.answer_text };
+  });
   await check('A list of ONE news item says "Here is the 1 news item … with its source" (not "Here are the 1 news items")', async () => {
     replies = {};
     const { a } = await answerFor([{ task_id: 'T1', capability: 'structured_search', inputs: { modules: ['competitor'] }, depends_on: [] }, job('T2', 'validate_evidence', { findings: ['T1.output'] }, ['T1'])]);
@@ -7633,6 +7691,11 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
     out(`\n${ok ? 'PASS' : 'FAIL'} ${k}. [${t.kind}] ${t.q}`);
     if (!ok) out(`   problems: ${problems.join(' · ')}`);
     out(`   status ${status} · evidence ${det.confidence ? det.confidence.level : '-'} · ${(det.sources || []).length} sources`);
+    // 3 Dec: why Step 8 refused the list of jobs (and whether the code wrote it again)
+    const first8 = j.debug && j.debug.validateWorkflowFirst;
+    if (first8) out(`   first list of jobs refused, written again by code: ${(first8.problems || []).slice(0, 4).join(' | ')}`);
+    const v8d = j.debug && j.debug.validateWorkflow;
+    if (status === 'plan_failed' && v8d) out(`   plan refused: ${(v8d.problems || []).slice(0, 6).join(' | ')}`);
     // what each search looked for and found (debug, test tools only)
     const run = j.debug && j.debug.runWorkflow;
     const tasks = (j.debug && j.debug.buildWorkflow && j.debug.buildWorkflow.tasks) || [];

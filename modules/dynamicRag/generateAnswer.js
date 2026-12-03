@@ -41,7 +41,7 @@
  * }
  */
 
-const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, SEC_TEXT } = require('./chatConfig');
+const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, SEC_TEXT, STRONG_NEWS_MIN_SCORE, STRONG_NEWS_BELOW_BEST, STRONG_NEWS_MAX } = require('./chatConfig');
 const workflowTools = require('./runWorkflow');
 
 const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME };
@@ -460,6 +460,45 @@ function namedLists(run, workflow, book) {
   return items.length ? [{ title: SECTION_TITLES.retrieve_data || 'News found', kind: 'list', from: 'named', items }] : [];
 }
 
+// 3 Dec (dbcheck #58, "Should we worry about mercury in face creams?"): an
+// AI step that read the news wrote NOTHING (an empty reply, nothing taken
+// out by the checks), although the search found news very close to the
+// question. Then the closest news is listed (code only, "some evidence").
+// Not when the AI wrote points that all failed the checks: that still says
+// "does not answer" (must not change). The news must be close by its
+// closeness score (STRONG_NEWS_MIN_SCORE); news without a score (an exact
+// read) is never listed this way.
+const AI_LIST_KEYS = ['findings', 'patterns', 'rows', 'groups', 'items'];
+function aiWroteNothing(run) {
+  return Object.values(run.results || {}).some((r) => r.status === 'done' && r.output && !SEARCHES.includes(r.capability) && r.capability !== 'validate_evidence' &&
+    AI_LIST_KEYS.some((k) => Array.isArray(r.output[k])) && !AI_LIST_KEYS.some((k) => Array.isArray(r.output[k]) && r.output[k].length) &&
+    !(r.output.removed && r.output.removed.count > 0) && !/nothing the AI wrote passed the checks|no evidence to work on/.test(String(r.output.note || '')));
+}
+function closestLists(run, workflow, book) {
+  if (!aiWroteNothing(run)) return [];
+  const all = [];
+  for (const t of (workflow && workflow.tasks) || []) {
+    if (t.capability !== 'retrieve_data') continue;
+    const r = run.results && run.results[t.task_id];
+    if (!r || r.status !== 'done' || !r.output) continue;
+    for (const it of r.output.items || []) if (typeof it.score === 'number') all.push(it);
+  }
+  if (!all.length) return [];
+  const best = Math.max(...all.map((it) => it.score));
+  if (best < STRONG_NEWS_MIN_SCORE) return [];
+  const items = [];
+  const seen = new Set();
+  for (const it of all.filter((x) => x.score >= best - STRONG_NEWS_BELOW_BEST).sort((a, b) => b.score - a.score)) {
+    if (items.length >= STRONG_NEWS_MAX) break;
+    const sources = book.nums([it.source_id]);
+    if (!sources.length || seen.has(it.source_id) || seen.has(sources.join())) continue;
+    seen.add(it.source_id);
+    seen.add(sources.join());
+    items.push({ title: shownTitle(it), module_name: shownModule(it), date: it.date, impact: it.impact || null, text: listText(it), sources, custom: it.module === 'custom' });
+  }
+  return items.length ? [{ title: SECTION_TITLES.retrieve_data || 'News found', kind: 'list', from: 'closest', items }] : [];
+}
+
 // ── 3. Evidence label and what was not found / not done ──────────────────
 function evidenceOf(run, workflow) {
   const id = Object.keys(run.results || {}).find((k) => run.results[k].capability === 'validate_evidence');
@@ -575,6 +614,7 @@ function saidBefore(text, sources, said) {
   });
 }
 function codeSummary(sections, nothing, foundNews = false, named = false) {
+  // named: true (news naming what was asked) or 'closest' (3 Dec: the closest news)
   // 26 Nov (DI tab): "what is operation sindhoora" said "The searches below
   // found nothing" but the searches had found news, none of which answered
   // (the facts step kept nothing). Each case now says what really happened.
@@ -583,6 +623,7 @@ function codeSummary(sections, nothing, foundNews = false, named = false) {
   if (lists.length === sections.length) {
     const n = lists.reduce((a, s) => a + s.items.length, 0);
     // 26 Nov (DI tab): "Here are the 1 news items" -> "Here is the 1 news item"
+    if (named === 'closest') return n === 1 ? ANSWER_TEXT.close_list_intro_one : ANSWER_TEXT.close_list_intro.replace('{n}', String(n));
     if (n === 1) return named ? ANSWER_TEXT.named_list_intro_one : ANSWER_TEXT.list_intro_one;
     return (named ? ANSWER_TEXT.named_list_intro : ANSWER_TEXT.list_intro).replace('{n}', String(n));
   }
@@ -919,7 +960,8 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   let sections = buildSections(run, workflow, book);
   if (ranking) sections.unshift(ranking);
   const hasContent = (x) => (x.points || x.rows || x.items || []).length > 0;
-  const named = !sections.some(hasContent) ? namedLists(run, workflow, book) : [];
+  let named = !sections.some(hasContent) ? namedLists(run, workflow, book) : [];
+  if (!named.length && !sections.some(hasContent)) named = closestLists(run, workflow, book);
   if (named.length) sections = named;
   const evidence = evidenceOf(run, workflow);
   // the named news is real but no point was checked: "some evidence"
@@ -946,7 +988,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   if (allLimits.length !== limits.length) check.hidden_limits = allLimits.filter(ownSearch);
   let aiCalls = 0;
   const foundNews = Object.keys((run && run.sources) || {}).length > 0;
-  let summary = codeSummary(sections, nothing, foundNews, named.length > 0);
+  let summary = codeSummary(sections, nothing, foundNews, named.length > 0 && named[0].from === 'closest' ? 'closest' : named.length > 0);
   if (ranking && !nothing) summary = secRankingSentence(ranking, run);
   const gap = nothing ? datesGap(run, workflow) : null;
   if (gap) summary = ANSWER_TEXT.nothing_in_dates.replace('{from}', dayText(gap.from)).replace('{to}', dayText(gap.to)).replace('{newest}', dayText(gap.newest));

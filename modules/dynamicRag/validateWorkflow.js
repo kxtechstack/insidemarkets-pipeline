@@ -442,4 +442,26 @@ function validateWorkflow(workflow, understood, plan) {
   };
 }
 
-module.exports = { validateWorkflow, runBatches, refsOf, checkSides, checkLeftOut };
+// 3 Dec (doccheck #6): a refused list of jobs no longer ends the question
+// at once. If the AI helped write it, the code writes it again on its own
+// (rebuildByCode) and checks that one too. Only when both are refused is
+// the plan refused. A list the code wrote is not written again.
+// Returns { workflow, checked, refused_first }: refused_first holds the
+// problems of the first list when the second one is used.
+function validateOrRebuild(workflow, understood, plan, rebuildByCode) {
+  const first = validateWorkflow(workflow, understood, plan);
+  if (first.status === 'approved' || workflow.built_by_code || typeof rebuildByCode !== 'function') {
+    return { workflow, checked: first, refused_first: null };
+  }
+  let again = null;
+  try { again = rebuildByCode(); } catch (e) { return { workflow, checked: first, refused_first: null, rebuild_error: e.message }; }
+  if (!again) return { workflow, checked: first, refused_first: null };
+  const second = validateWorkflow(again, understood, plan);
+  if (second.status !== 'approved') {
+    return { workflow, checked: { ...first, problems: [...first.problems, ...second.problems.map((x) => `written again by code: ${x}`)] }, refused_first: null };
+  }
+  const note = `the first list of jobs was refused (${first.problems.slice(0, 3).join(' | ')}), so the code wrote it again`;
+  return { workflow: { ...again, notes: [...(again.notes || []), note] }, checked: second, refused_first: first.problems };
+}
+
+module.exports = { validateWorkflow, validateOrRebuild, runBatches, refsOf, checkSides, checkLeftOut };

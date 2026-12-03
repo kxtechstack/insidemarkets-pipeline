@@ -58,8 +58,8 @@ const { preprocessQuery } = require('./preprocessQuery');   // Step 2
 const { validateQuery } = require('./validateQuery');       // Step 3
 const { understandQuery } = require('./understandQuery');   // Step 5
 const { planTasks } = require('./planTasks');               // Step 6
-const { buildWorkflow } = require('./buildWorkflow');       // Step 7
-const { validateWorkflow } = require('./validateWorkflow'); // Step 8
+const { buildWorkflow, buildWorkflowByCode } = require('./buildWorkflow');       // Step 7
+const { validateOrRebuild } = require('./validateWorkflow'); // Step 8
 const { runWorkflow } = require('./runWorkflow');           // Step 9 (the searches and the AI jobs)
 const { generateAnswer, saveAnswer } = require('./generateAnswer'); // Step 10 (the answer)
 const { traceChat, traceStep, traceChatResult } = require('./chatTracing'); // Phoenix records (off unless PHOENIX_COLLECTOR_ENDPOINT is set)
@@ -215,7 +215,7 @@ async function handleChat(req, res) {
     // ── Step 7: the list of jobs, in order (AI + code) ─────────────
     currentStep = 'buildWorkflow';
     const aiCallsSoFar = (validation.attempts || 0) + (understood.attempts || 0) + (plan.attempts || 0);
-    const workflow = await traceStep('Step 7 – buildWorkflow', { cleaned, understood, plan },
+    let workflow = await traceStep('Step 7 – buildWorkflow', { cleaned, understood, plan },
       () => buildWorkflow(cleaned, understood, plan, { aiCallsSoFar }));
     stepDone('buildWorkflow', workflow);
     console.log(
@@ -228,8 +228,17 @@ async function handleChat(req, res) {
 
     // ── Step 8: check the list of jobs before anything runs (code) ──
     currentStep = 'validateWorkflow';
-    const checkedPlan = await traceStep('Step 8 – validateWorkflow', { workflow, understood, plan },
-      async () => validateWorkflow(workflow, understood, plan));
+    // 3 Dec: a refused list of jobs is written again by code (no AI call)
+    // and checked again; only when that one is refused too is the plan refused
+    const checked8 = await traceStep('Step 8 – validateWorkflow', { workflow, understood, plan },
+      async () => validateOrRebuild(workflow, understood, plan, () => buildWorkflowByCode(cleaned, understood, plan, workflow.ai_budget)));
+    const checkedPlan = checked8.checked;
+    if (checked8.refused_first) {
+      console.log(`[DynamicRAG] first list of jobs refused (${checked8.refused_first.join(' | ')}), the list written again by code is used`);
+      workflow = checked8.workflow;
+      debug.buildWorkflow = workflow;
+      debug.validateWorkflowFirst = { status: 'refused', problems: checked8.refused_first };
+    }
     stepDone('validateWorkflow', checkedPlan);
     console.log(
       `[DynamicRAG] validateWorkflow ${checkedPlan.status} | problems=${checkedPlan.problems.length} ` +
