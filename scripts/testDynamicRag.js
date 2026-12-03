@@ -6543,6 +6543,20 @@ async function testStep10() {
     missing.clear();
     return (a.summary_by === 'code' && answerCalls === 0 && a.check.problems.some((p) => /dynamic_rag_answer_v1 is missing/.test(p))) || a;
   });
+  await check('3 Dec (test dashboard, SWOT): each heading of a summary stands on its own line with an empty line before and after (the screen read "**Weaknesses**" right after a list as the end of the last point); an empty heading too; the body for the screen the same', async () => {
+    replies = {
+      dynamic_rag_job_summarise_v1: (t) => J({ points: [
+        { heading: 'Strengths', text: 'Strong in the UAE', sources: [code(t, 'UAE bans parabens')] },
+        { heading: 'Strengths', text: 'Strong in Kuwait', sources: [code(t, 'Kuwait labelling')] },
+        { heading: 'Weaknesses', text: 'Slow halal work', sources: [code(t, 'Saudi Arabia sets halal')] },
+      ] }),
+      dynamic_rag_answer_v1: 'no json',
+    };
+    const { a } = await answerFor([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'SWOT', headings: ['Strengths', 'Weaknesses', 'Threats'] }, ['T1']),
+      job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])], { aiOpts: { aiCalls: 1 } });
+    const ok = (t) => ['Strengths', 'Weaknesses', 'Threats'].every((h) => new RegExp(`\\n\\n\\*\\*${h}\\*\\*\\n\\n- `).test(t));
+    return (ok(a.answer_text) && ok(a.body) && !/\]\(#source-\d+\)\n\*\*Weaknesses/.test(a.body)) || { text: a.answer_text, body: a.body };
+  });
   await check('Kinds are kept in the answer: an idea is marked "idea to test", a trend shows its sources and dates; a risk shows its level', async () => {
     replies = {
       dynamic_rag_job_patterns_v1: (t) => J({ patterns: [{ name: 'Gulf rules spread', description: 'More Gulf rules', sources: [code(t, 'UAE bans parabens'), code(t, 'Kuwait labelling')] }] }),

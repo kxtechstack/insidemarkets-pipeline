@@ -5,3 +5,4 @@ modules_backup_*/
 volumes/
 modules_backup*/modules_backup*/
 scripts/logs/
+_sec_backup_do_not_commit/

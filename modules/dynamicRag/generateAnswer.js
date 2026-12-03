@@ -846,12 +846,15 @@ function renderAnswer(summary, sections, confidence, limits, sources, withSource
     if (s.kind === 'points') {
       const byHeading = new Map();
       for (const p of s.points) { const h = p.heading || ''; if (!byHeading.has(h)) byHeading.set(h, []); byHeading.get(h).push(p); }
+      // 3 Dec (test dashboard, SWOT): a heading line right after a list was
+      // read by the screen as the end of the last point ("... [8] **Weaknesses**"):
+      // a heading always stands on its own, with an empty line before and after
       for (const [h, ps] of byHeading) {
-        if (h) L.push(`**${h}**`);
+        if (h) L.push('', `**${h}**`, '');
         for (const p of ps) L.push(`- ${p.level ? `[${p.level}] ` : ''}${p.text}${p.why ? ` — ${p.why}` : ''}${p.trend ? ` (${p.trend})` : ''}${kindTag(p.kind)} ${cites(p.sources)}`);
       }
-      for (const h of s.empty_headings || []) L.push(`**${h}**`, `- ${ANSWER_TEXT.no_news_for_heading}`);
-      for (const h of s.cut_headings || []) L.push(`**${h}**`, `- ${ANSWER_TEXT.heading_cut_off}`);
+      for (const h of s.empty_headings || []) L.push('', `**${h}**`, '', `- ${ANSWER_TEXT.no_news_for_heading}`);
+      for (const h of s.cut_headings || []) L.push('', `**${h}**`, '', `- ${ANSWER_TEXT.heading_cut_off}`);
     }
     if (s.kind === 'table') {
       L.push(`| | ${s.sides.join(' | ')} |`, `|---|${s.sides.map(() => '---').join('|')}|`);

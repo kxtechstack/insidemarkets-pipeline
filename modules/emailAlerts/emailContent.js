@@ -11,6 +11,7 @@
  *     Market Dynamics  -> market_dynamics_signals
  *     Policy & Risk    -> policy_signals
  *     Forward Outlook  -> trend_signals
+ *     Sustainability   -> sustainability_signals
  *
  * No AI here. Nothing is re-written - only shortened (first sentence of each summary).
  */
@@ -26,6 +27,7 @@ const MODULES = [
   { id: '55c5ee19-bfca-468b-81b3-b89ca4f303c8', label: 'Market Dynamics', table: 'market_dynamics_signals', org: 'organization' },
   { id: '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960', label: 'Policy & Risk Monitor', table: 'policy_signals', org: 'country' },
   { id: '2eb989fd-0ea0-4320-b73a-f7eb8b970473', label: 'Forward Outlook', table: 'trend_signals', org: 'organization' },
+  { id: 'ab5dc719-9d19-4e17-af80-5f7179d4e827', label: 'Sustainability Intelligence', table: 'sustainability_signals', org: 'country' },   // NEW
 ];
 const MAX_LINE_CHARS = 600;
 
