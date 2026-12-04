@@ -331,6 +331,12 @@ module.exports = {
   // Every SEC read has this time limit; a slow or failing read is a note
   // only, the answer goes on with news and documents
   SEC_TIMEOUT_MS: 8000,
+  // 4 Dec (dbcheck #30: the NVIDIA search "took longer than 20 s" and lost
+  // its news): the SEC read runs INSIDE a search job, after the news and
+  // documents, so it only gets the time left in that job minus this margin;
+  // less than SEC_MIN_TIME_MS left = not read (noted), the news are kept
+  SEC_JOB_MARGIN_MS: 1500,
+  SEC_MIN_TIME_MS: 1000,
   // Filing text, set from the real checks of 29 Nov (secWordsCheck.txt):
   // a piece found by the WORD search (it holds a word of the question) is
   // kept from this meaning on (the 4 real tariff pieces scored 0.30-0.42)
@@ -354,6 +360,10 @@ module.exports = {
   // 4 Dec: the pick reply also writes what each company it checked mainly
   // sells ("checked"), so it needs more room than the ticker list alone
   SEC_PICK_TOKENS: 3000,
+  // 4 Dec (seccheck q104, J&J missing from "top pharma companies"): the run
+  // notes name this many of the largest companies of the picks' own SEC
+  // industry that the AI did not pick, with what the AI wrote about them
+  SEC_NOT_PICKED_SHOWN: 5,
   // A search naming companies: at most this many SEC companies are read,
   // and at most this many text pieces of each are added (the AI then gets
   // at most SEC_MAX_TO_AI text pieces in all)

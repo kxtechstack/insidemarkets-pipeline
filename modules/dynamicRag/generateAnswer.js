@@ -226,6 +226,37 @@ const countNumbers = (c) => (c.points ? c.points.length : c.series.reduce((k, x)
 const barOrPie = (shareAsked, values) => (shareAsked && values.every((v) => v != null && v > 0) ? 'pie' : 'bar');
 const shareNote = 'Each slice is its share of the total of the companies shown (whole-company numbers), not a market share.';
 
+// The comparison table of two (or more) stored 10-K numbers, made by code:
+// one row per company and fiscal year (newest first), one column per number,
+// each cell its stored value with its 10-K as the source. null when the
+// sides are not each ONE different stored number, or no company-year holds
+// all of them (every other comparison as before).
+function secNumberTable(run, sideLabels, book) {
+  const all = (run && run.sources) || {};
+  const nums = Object.values(all).filter((it) => it && it.module === 'sec' && it.sec && it.sec.kind === 'number' && it.sec.rank == null && it.sec.value != null);
+  if (!nums.length || sideLabels.length < 2) return null;
+  const sec = require('./secSources');
+  const metricOfSide = sideLabels.map((l) => { const m = sec.metricsOf([String(l || '')]); return m.length === 1 ? m[0] : null; });
+  if (metricOfSide.some((m) => !m) || new Set(metricOfSide).size !== metricOfSide.length) return null;
+  const keyOf = (it) => `${it.sec.company}|${it.sec.fiscal_year}`;
+  const keys = [...new Set(nums.map(keyOf))].filter((k) => metricOfSide.every((m) => nums.some((it) => keyOf(it) === k && it.sec.metric === m)));
+  if (!keys.length) return null;
+  const { moneyText } = require('./secInChat');
+  const companies = new Set(keys.map((k) => k.split('|')[0]));
+  const rows = keys
+    .map((k) => nums.find((it) => keyOf(it) === k))
+    .sort((a, b) => String(a.sec.company).localeCompare(String(b.sec.company)) || b.sec.fiscal_year - a.sec.fiscal_year)
+    .map((first) => ({
+      point: `${companies.size > 1 ? `${first.sec.company} · ` : ''}${sec.fiscalLabel(first.sec.fiscal_year, first.sec.period_end)}`,
+      by_code: true,
+      cells: metricOfSide.map((m) => {
+        const it = nums.find((x) => keyOf(x) === keyOf(first) && x.sec.metric === m);
+        return { text: moneyText(it.sec.value, m), sources: book.nums([it.source_id]) };
+      }),
+    }));
+  return { kind: 'table', sides: metricOfSide.map((m) => METRIC_WORD[m] || m), rows, differences: [], empty_sides: [], sec_numbers: true };
+}
+
 function chartsOf(run, book, ranking, question) {
   const charts = [];
   const all = (run && run.sources) || {};
@@ -341,6 +372,11 @@ function buildSections(run, workflow, book) {
       continue;
     }
     if (Array.isArray(o.rows)) {
+      // 4 Dec (Sneha, "estee lauder revenue vs net income": the AI table had
+      // rows of filing dates and "reporting periods", not the numbers): two
+      // sides that are two of our stored 10-K numbers get the table from code
+      const secTable = secNumberTable(run, (o.sides || []).map((s) => s.label), book);
+      if (secTable) { sections.push({ title, ...secTable }); continue; }
       const sides = (o.sides || []).map((s) => s.label);
       const rows = o.rows.map((row) => ({ point: row.point, cells: sides.map((s) => { const c = row.cells[s] || { text: '', sources: [] }; return { text: c.text, sources: book.nums(c.sources) }; }) }));
       // the row made by code: how many news items each side's search found
@@ -1184,4 +1220,4 @@ async function saveAnswer(request, status, content, payload) {
   }
 }
 
-module.exports = { generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf };
+module.exports = { generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable };

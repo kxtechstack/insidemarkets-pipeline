@@ -606,7 +606,7 @@ async function pickIndustryCompanies({ industry, askAI }) {
   const byTicker = new Map(companies.map((c) => [c.ticker, c]));
   const cached = pickCache.get(key);
   if (cached && Date.now() - cached.at < SEC_PICK_CACHE_MS) {
-    return { companies: cached.tickers.map((t) => byTicker.get(t)).filter(Boolean), how: 'ai_cached', notInData: cached.notInData, aiCalls: 0, products: cached.products || new Map(), notMain: cached.notMain || [] };
+    return { companies: cached.tickers.map((t) => byTicker.get(t)).filter(Boolean), how: 'ai_cached', notInData: cached.notInData, aiCalls: 0, products: cached.products || new Map(), notMain: cached.notMain || [], checked: cached.checked || new Map(), keptByProducts: cached.keptByProducts || [] };
   }
   let aiCalls = 0;
   let why = 'no AI call was left';
@@ -619,12 +619,26 @@ async function pickIndustryCompanies({ industry, askAI }) {
         // a company the AI itself marked as NOT its main business is never
         // kept, also when it slipped into the ticker list
         const details = readPickDetails(reply);
-        const notMain = tickers.filter((t) => details.has(t) && details.get(t).main === false);
-        const known = tickers.filter((t) => byTicker.has(t) && !notMain.includes(t)).slice(0, SEC_PICK_MAX);
+        // 4 Dec (seccheck q104): ... unless the AI's own words say its
+        // LARGEST product line (written first) is the industry asked AND SEC
+        // files it under the same industry as most of the AI's other picks:
+        // J&J "NOT mainly pharma" but "sells pharmaceuticals, medtech,
+        // consumer health", Pharmaceutical Preparations like Lilly, Merck,
+        // Pfizer -> kept (and added when the AI left it out), noted. CVS
+        // ("pharmacy services", a drug store) and McKesson ("pharmaceutical
+        // distribution", a drug wholesaler) stay out: another SEC industry
+        const groupIndustry = mostCommonIndustry(tickers.filter((t) => byTicker.has(t) && !(details.has(t) && details.get(t).main === false)).map((t) => byTicker.get(t)));
+        const ownWords = groupIndustry ? [...details.entries()]
+          .filter(([t, d]) => d.main === false && byTicker.has(t) && byTicker.get(t).sic_description === groupIndustry && largestProductIs(d.products, industry)).map(([t]) => t) : [];
+        const notMain = tickers.filter((t) => details.has(t) && details.get(t).main === false && !ownWords.includes(t));
+        const known = [...new Set([...tickers, ...ownWords])].filter((t) => byTicker.has(t) && !notMain.includes(t)).slice(0, SEC_PICK_MAX);
         const notInData = tickers.filter((t) => !byTicker.has(t));
         const products = new Map([...details.entries()].filter(([t]) => known.includes(t)).map(([t, d]) => [t, d.products]));
-        pickCache.set(key, { tickers: known, notInData, at: Date.now(), products, notMain });
-        return { companies: known.map((t) => byTicker.get(t)), how: known.length ? 'ai' : 'none', notInData, aiCalls, products, notMain };
+        // 4 Dec (seccheck q104): what the AI wrote about every company it
+        // checked, also those it left out (for the run notes)
+        const keptByProducts = ownWords.filter((t) => known.includes(t));
+        pickCache.set(key, { tickers: known, notInData, at: Date.now(), products, notMain, checked: details, keptByProducts });
+        return { companies: known.map((t) => byTicker.get(t)), how: known.length ? 'ai' : 'none', notInData, aiCalls, products, notMain, checked: details, keptByProducts };
       }
       why = 'the AI reply could not be read';
     } catch (e) { why = `the AI call failed (${e.message})`; }
@@ -634,7 +648,7 @@ async function pickIndustryCompanies({ industry, askAI }) {
   const seen = new Set();
   const fromCodes = g.groups.flatMap((x) => x.companies).filter((c) => !seen.has(c.ticker) && seen.add(c.ticker));
   return {
-    companies: fromCodes, how: fromCodes.length ? 'sec_code' : 'none', notInData: [], aiCalls, products: new Map(), notMain: [],
+    companies: fromCodes, how: fromCodes.length ? 'sec_code' : 'none', notInData: [], aiCalls, products: new Map(), notMain: [], checked: new Map(), keptByProducts: [],
     note: `${why}, so the companies are those SEC files under ${g.groups.length ? g.groups.map((x) => x.how).join(' and ') : 'no matching industry'}`,
   };
 }
@@ -651,6 +665,21 @@ function holdsIndustry(name, industry) {
     const st = industryStem(w);
     return words.some((x) => x === w || (st.length >= 4 && x.startsWith(st)));
   });
+}
+// 4 Dec (seccheck q104): the FIRST product line the AI wrote for a company
+// (the prompt asks for the largest first) holds every word of the industry
+// asked ("pharmaceuticals, medtech" for "pharma"; "medical devices,
+// medicines" for "pharma" does not)
+function largestProductIs(products, industry) {
+  const first = String(products || '').split(/,|;|\band\b/i)[0];
+  return Boolean(first.trim()) && holdsIndustry(first, industry);
+}
+// The SEC industry most of these companies share (2 or more of them), else null
+function mostCommonIndustry(companies) {
+  const count = new Map();
+  for (const c of companies) if (c && c.sic_description) count.set(c.sic_description, (count.get(c.sic_description) || 0) + 1);
+  const top = [...count.entries()].sort((a, b) => b[1] - a[1])[0];
+  return top && top[1] >= 2 ? top[0] : null;
 }
 async function industryGroups(industry) {
   const companies = await loadCompanies();
@@ -748,6 +777,7 @@ module.exports = {
   sectionsFor,
   sectionName,
   pickIndustryCompanies,
+  largestProductIs,
   companyListText,
   readPickReply,
   readPickDetails,

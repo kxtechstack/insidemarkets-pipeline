@@ -5274,10 +5274,11 @@ async function testSecInChat() {
     const vec = (s) => [s, Math.sqrt(1 - s * s), 0];
     return {
       readCompanies: async () => { secReads += 1; if (opts.fail) throw new Error('SEC tables are not there'); return COMP; },
-      readFacts: async ({ tickers, metrics, years }) => FACTS.filter((f) => tickers.includes(f.ticker) && (!metrics || metrics.includes(f.metric_name)) && (!years || years.includes(f.fiscal_year))),
+      readFacts: async ({ tickers, metrics, years }) => { if (opts.delayMs) await new Promise((ok) => setTimeout(ok, opts.delayMs)); return FACTS.filter((f) => tickers.includes(f.ticker) && (!metrics || metrics.includes(f.metric_name)) && (!years || years.includes(f.fiscal_year))); },
       readFilings: async ({ companyIds, years }) => FIL.filter((f) => companyIds.includes(f.company_id) && (!years || years.includes(f.fiscal_year))),
       searchPoints: async ({ filter, limit }) => {
         textSearches += 1;
+        if (opts.delayMs) await new Promise((ok) => setTimeout(ok, opts.delayMs));
         const m = Object.fromEntries(filter.must.map((x) => [x.key, x.match.value]));
         return PTS.filter((p) => p.ticker === m.ticker && p.fiscal_year === m.fiscal_year).sort((a, b) => b.score - a.score).slice(0, limit)
           .map((p) => ({ id: p.id, score: p.score, payload: { ticker: p.ticker, fiscal_year: p.fiscal_year, item_code: p.item_code } }));
@@ -5290,7 +5291,7 @@ async function testSecInChat() {
     };
   };
   const base = { client: { company_name: 'Lumière Beauty Group', industry: 'Cosmetics', competitors: ['Lancôme', 'Estée Lauder'] }, companies: [], primary_goal: 'risks', secondary_goals: [], metrics: [], time: null };
-  const go = async ({ on, inputs = {}, u = {}, secOpts = {}, tasks = null }) => {
+  const go = async ({ on, inputs = {}, u = {}, secOpts = {}, tasks = null, runOpts = {} }) => {
     const st = fakeStep9Store();
     runner.useStore(st);
     sec.useSecStore(fakeSec(secOpts));
@@ -5299,7 +5300,7 @@ async function testSecInChat() {
     runner.useSecSources(on);
     const und = { ...base, question_text: 'What are the main risks for Estée Lauder?', ...u };
     const jobs = tasks || [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'Estée Lauder risks', modules: MODS, ...inputs }, depends_on: [] }];
-    const out = await runner.runWorkflow({ status: 'approved', batches: jobs.map((t) => [t.task_id]) }, { tasks: jobs }, und, { client_id: st.clientId }, { aiBudget: 10 });
+    const out = await runner.runWorkflow({ status: 'approved', batches: jobs.map((t) => [t.task_id]) }, { tasks: jobs }, und, { client_id: st.clientId }, { aiBudget: 10, ...runOpts });
     runner.useSecSources(null);
     sec.useSecStore(null);
     return out;
@@ -5312,6 +5313,19 @@ async function testSecInChat() {
     const off = await go({ on: false, inputs: EL });
     const reads = secReads;
     return (reads === 0 && secOf(off).length === 0 && off.results.T1.status === 'done' && !/SEC/.test(off.results.T1.output.note || '') && off.results.T1.output.items.length > 0) || { reads, n: secOf(off).length, note: off.results.T1.output.note };
+  });
+  await check('dbcheck #30 (4 Dec, the NVIDIA search "took longer than 20 s" and lost its news): the SEC read inside a search gets only the time left in the job: a slow SEC read is cut at that time (the job is DONE, its news kept, noted); too little time left -> SEC not read at all (noted); must not change: enough time -> the 10-K text is added as before', async () => {
+    const U2 = { question_text: 'What did Estée Lauder say about its main risks?', primary_goal: 'fact_lookup', companies: ['Estée Lauder'] };
+    const off = await go({ on: false, inputs: EL, u: U2 });
+    const slow = await go({ on: true, inputs: EL, u: U2, secOpts: { delayMs: 4000 }, runOpts: { jobTimeoutMs: 3000 } });
+    const tight = await go({ on: true, inputs: EL, u: U2, runOpts: { jobTimeoutMs: 2000 } });
+    const tightReads = secReads;
+    const normal = await go({ on: true, inputs: EL, u: U2 });
+    const r = (o) => o.results.T1;
+    return (r(slow).status === 'done' && ids(slow) === ids(off) && secOf(slow).length === 0 && /SEC filings could not be read \(took longer than \d+ s\)/.test(String(r(slow).output.note))
+      && r(tight).status === 'done' && ids(tight) === ids(off) && secOf(tight).length === 0 && tightReads === 0 && /no time was left in this search to read the 10-K filings/.test(String(r(tight).output.note))
+      && secOf(normal).length > 0 && ids(normal) === ids(off))
+      || { slow: [r(slow).status, r(slow).error, r(slow).output && r(slow).output.note], tight: [r(tight).status, tightReads, r(tight).output && r(tight).output.note], normal: secOf(normal).length };
   });
   await check('SEC ON (must not change): a search naming no company never reads SEC data; the client itself (Lumière) or a company not in SEC (Lancôme) adds nothing', async () => {
     const none = await go({ on: true });
@@ -5447,6 +5461,20 @@ async function testSecInChat() {
     const m = (r, mod, kind) => r.items.filter((it) => it.module === mod && (!kind || it.sec.kind === kind)).length;
     return (m(withSec, 'policy') === 25 && m(withSec, 'custom') === 2 && m(withSec, 'sec', 'number') === 3 && m(withSec, 'sec', 'text') === 4 && withSec.left_out === 5 + 2
       && eq(without.items.map((it) => it.source_id), [...news.slice(0, 25), ...docs].map((it) => it.source_id)) && without.left_out === 5) || { withSec: withSec.items.length, without: without.items.length };
+  });
+  await check('seccheck q96 (4 Dec, PESTLE for pharma: the 10-Ks of J&J, Lilly and Merck were read, only J&J reached the AI): the SEC text places go to the companies in turn (J&J 1st, Lilly 1st, Merck 1st, J&J 2nd ...), each company in its own order; must not change: one company keeps exactly its order, numbers and news are untouched', async () => {
+    const t = (tk, k) => ({ source_id: `sec:${tk}:t${k}`, module: 'sec', sec: { kind: 'text', ticker: tk } });
+    const three = ['JNJ', 'LLY', 'MRK'].flatMap((tk) => Array.from({ length: 8 }, (_, k) => t(tk, k)));
+    const searches = [three, three, three];
+    const fw = runner.pickWithDocs(searches, 25, 8, 15).items.filter((it) => it.module === 'sec');
+    const count = (tk) => fw.filter((it) => it.sec.ticker === tk).length;
+    const order = fw.slice(0, 3).map((it) => it.sec.ticker).join(',');
+    const one = Array.from({ length: 8 }, (_, k) => t('EL', k));
+    const oneOut = runner.pickWithDocs([one], 25, 8, 15).items.map((it) => it.source_id);
+    const turned = runner.companiesInTurn(three).map((it) => it.source_id);
+    return (count('JNJ') === 5 && count('LLY') === 5 && count('MRK') === 5 && order === 'JNJ,LLY,MRK'
+      && eq(oneOut, one.map((it) => it.source_id)) && turned.slice(0, 4).join(' ') === 'sec:JNJ:t0 sec:LLY:t0 sec:MRK:t0 sec:JNJ:t1' && turned.length === 24)
+      || { fw: fw.map((it) => it.source_id), oneOut, turned: turned.slice(0, 6) };
   });
   await check('seccheck #22 / #23 (3 Dec; 4 Dec: 15, and a risk analysis too): a framework question (SWOT / PESTLE / Five Forces) or a risk analysis gives the AI up to 15 SEC text pieces; every other goal keeps 4 (must not change)', async () => {
     const n = (k) => ({ source_id: `sec:t${k}`, module: 'sec', sec: { kind: 'text' } });
@@ -6506,6 +6534,25 @@ async function testStep10() {
     const next = Array.isArray(list) ? list.shift() : list;
     if (next === undefined) throw new Error(`fake AI: no reply for ${id}`);
     return typeof next === 'function' ? next(text) : next;
+  });
+  await check('Comparison of two stored 10-K numbers (4 Dec, Sneha: "estee lauder revenue vs net income" got AI rows of filing dates): the table is made by code, one row per fiscal year (newest first), a column per number, each cell its stored value and 10-K; must not change: two companies / no stored number / one number twice -> null (the AI table as before)', async () => {
+    const EL = 'Estée Lauder Companies';
+    const num = (fy, metric, value) => ({ source_id: `sec:EL:${fy}:${metric}`, module: 'sec', title: `${EL} · 10-K`, text: 'n', date: `${fy}-06-30`, sec: { kind: 'number', ticker: 'EL', company: EL, fiscal_year: fy, period_end: `${fy}-06-30`, metric, value } });
+    const run = { sources: Object.fromEntries([num(2024, 'Revenue', 15608e6), num(2025, 'Revenue', 14326e6), num(2024, 'NetIncome', 409e6), num(2025, 'NetIncome', -1133e6)].map((x) => [x.source_id, x])) };
+    const book = answerer.sourceBook(run);
+    const t = answerer.secNumberTable(run, ['Estée Lauder revenue', 'Estée Lauder net income'], book);
+    const ok = t && t.kind === 'table' && JSON.stringify(t.sides) === JSON.stringify(['Revenue', 'Net income']) && t.rows.length === 2
+      && t.rows[0].point === 'fiscal year ended June 2025' && /^14,326 million USD/.test(t.rows[0].cells[0].text) && /^-1,133 million USD/.test(t.rows[0].cells[1].text)
+      && t.rows[1].point === 'fiscal year ended June 2024' && t.rows.every((r) => r.cells.every((c) => c.sources.length === 1)) && t.differences.length === 0;
+    // in the answer: the AI rows of the compare step are replaced by the code table
+    const cmpRun = { ...run, results: { T3: { capability: 'compare', status: 'done', output: { sides: [{ label: 'Estée Lauder revenue', letter: 'A' }, { label: 'Estée Lauder net income', letter: 'B' }],
+      rows: [{ point: 'Fiscal 2025 filing date', cells: { 'Estée Lauder revenue': { text: 'Revenue was filed on 2025-08-20.', sources: ['sec:EL:2025:Revenue'] }, 'Estée Lauder net income': { text: 'Net income was filed on 2025-08-20.', sources: ['sec:EL:2025:NetIncome'] } } }],
+      differences: [{ text: 'Both sides use the same fiscal years', sources: ['sec:EL:2025:Revenue'] }], found: [] } } }, ai: { budget: 10, used: 0 } };
+    const a = await answerer.generateAnswer(cmpRun, { tasks: [{ id: 'T3', capability: 'compare' }] }, { question_text: 'estee lauder revenue vs net income' }, {}, { aiCalls: 0, save: false });
+    const tbl = (a.sections || []).find((x) => x.kind === 'table');
+    if (!tbl || !tbl.sec_numbers || tbl.rows.some((r) => /filing date/.test(r.point))) return { sections: a.sections };
+    return (ok && answerer.secNumberTable(run, ['Lancôme', 'Dior'], book) === null && answerer.secNumberTable({ sources: {} }, ['revenue', 'net income'], book) === null
+      && answerer.secNumberTable(run, ['revenue', 'sales'], book) === null) || t;
   });
   await check('Not found list (4 Dec, Sneha: "top 5 airlines share" showed "The facts step found nothing to report" under the ranking table): a step that found nothing is not said when a ranking table answered; must not change: without a ranking it is said', async () => {
     const ev = { limitations: ['T2 (extract_facts) found nothing'] };
@@ -7955,6 +8002,8 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
       if (ga.check && ga.check.ai_text) out(`      the AI wrote: ${String(ga.check.ai_text).slice(0, 400)}`);
     }
     if (secShown.length) out(`   SEC shown: ${secList}`);
+    // 4 Dec (seccheck q104): the SEC notes of the run (which companies the AI picked or left out)
+    if (run && (!ok || showAll)) for (const n of (run.notes || []).filter((x) => /^SEC/.test(String(x)))) out(`   note: ${String(n).slice(0, 900)}`);
     for (const c of det.charts || []) out(`   chart: ${c.kind} "${c.title}" ${c.points ? `${c.points.length} points` : `${c.labels.length} labels`}${c.image ? `, picture ${Math.round(c.image.length / 1024)} KB` : ', NO picture'}`);
     out(String(text).split('\n').slice(0, file === 'secCheckQuestions.json' ? 32 : 14).map((l) => `   | ${l}`).join('\n'));
   }

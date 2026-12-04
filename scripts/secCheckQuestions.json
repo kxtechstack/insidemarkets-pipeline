@@ -754,6 +754,7 @@
       "q": "Top 10 pharmaceutical companies by revenue",
       "ranking": true,
       "rankingIncludes": [
+        "JNJ",
         "PFE",
         "MRK",
         "LLY",
@@ -1009,6 +1010,37 @@
         "ULTA"
       ],
       "chart": "bar"
+    },
+    {
+      "kind": "J. ranking by industry (main business only)",
+      "q": "top pharma companies",
+      "ranking": true,
+      "rankingIncludes": [
+        "JNJ",
+        "LLY",
+        "MRK",
+        "PFE"
+      ],
+      "rankingExcludes": [
+        "CVS",
+        "MCK",
+        "COR",
+        "CAH",
+        "UNH"
+      ],
+      "note": "4 Dec: J&J (medicines are its largest business) was left out by the AI pick; round 2: pharmacies and drug wholesalers came in"
+    },
+    {
+      "kind": "L. years and charts (4 Dec)",
+      "q": "estee lauder revenue vs net income",
+      "expectSec": [
+        "EL"
+      ],
+      "chart": "scatter",
+      "notSay": [
+        "filed on",
+        "news items found"
+      ]
     }
   ]
 }

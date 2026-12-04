@@ -455,6 +455,35 @@ const ask = (text, extra = {}) => sec.searchFilingText({ text, names: EL_NAMES, 
     return (eq(r.companies.map((c) => c.ticker), ['EL', 'ULTA']) && eq(r.notMain, ['KVUE', 'PG']) && eq(withWords, []) && eq(without, ['ULTA']) && eq(att, ['T']) && plainReply.size === 0)
       || { got: r.companies.map((c) => c.ticker), notMain: r.notMain, withWords, without, att };
   });
+  await check('seccheck q104 (4 Dec, J&J missing from "top pharma companies"): a RUN note names the largest companies of the picks\' own SEC industry the AI did not pick, with what the AI wrote ("NOT mainly …, sells …" / "not checked by the AI"); must not change: the ranking rows and the notes the user sees are the same', async () => {
+    sec.useSecStore(fakeStore());
+    const marked = await chat.rankingFor({ understood: U('top 10 regional airlines'), askAI: async () => ({ checked: [{ ticker: 'LUV', main_products: 'low cost flights', main_business: false }], tickers: ['DAL', 'UAL'] }) });
+    const unchecked = await chat.rankingFor({ understood: U('top 10 budget airlines'), askAI: async () => ({ tickers: ['DAL', 'UAL'] }) });
+    const all = await chat.rankingFor({ understood: U('top 10 cargo airlines'), askAI: async () => ({ tickers: ['DAL', 'UAL', 'LUV'] }) });
+    const note = (r) => r.notes.find((n) => /did not pick/.test(n)) || '';
+    const rows = (r) => r.ranking.rows.map((x) => x.ticker).join(',');
+    return (/SEC ranking \(pick ai\): the largest companies of the SEC industry "Air Transportation, Scheduled" the AI did not pick: LUV 28,063 million USD \(the AI: NOT mainly regional airlines, sells low cost flights\)/.test(note(marked))
+      && /LUV .*\(not checked by the AI\)/.test(note(unchecked)) && note(all) === ''
+      && rows(marked) === 'DAL,UAL' && rows(unchecked) === 'DAL,UAL' && !marked.ranking.notes.some((n) => /did not pick/.test(n)))
+      || { marked: marked.notes, unchecked: unchecked.notes, all: all.notes };
+  });
+  await check('seccheck q104 (4 Dec): the AI marks a company NOT its main business but writes that its LARGEST (first) product line is the industry (J&J: "pharmaceuticals, medtech, consumer health") and SEC files it like most picks -> kept; another SEC industry (Cadence "semiconductor design software", like CVS "pharmacy services") stays out; also when left out of "tickers", noted in the run; must not change: a first product line of another kind stays out (Abbott: "medical devices, ..., medicines"; Kenvue "medicines ..." among cosmetics)', async () => {
+    sec.useSecStore(fakeStore());
+    const lp = (a, b) => sec.largestProductIs(a, b);
+    const words = lp('pharmaceuticals, medtech, consumer health', 'pharma') && !lp('medical devices, diagnostics, nutrition, medicines', 'pharma')
+      && !lp('medicines and health care products', 'cosmetics') && !lp('toothpaste and soap', 'cosmetic') && !lp('', 'pharma') && !lp('crude oil, natural gas', 'oil and gas');
+    const reply = { checked: [{ ticker: 'NVDA', main_products: 'GPUs and AI chips', main_business: true },
+      { ticker: 'INTC', main_products: 'semiconductors, foundry services', main_business: false },
+      { ticker: 'GM', main_products: 'cars, trucks, chips for cars', main_business: false },
+      { ticker: 'CDNS', main_products: 'semiconductor design software', main_business: false }], tickers: ['NVDA', 'ON'] };
+    const r = await chat.rankingFor({ understood: U('top 10 semiconductor companies'), askAI: async () => reply });
+    const rows = r.ranking ? r.ranking.rows.map((x) => x.ticker).join(',') : '';
+    const noted = r.notes.some((n) => /marked INTC as not mainly semiconductor but wrote that its largest product line is semiconductor, so kept/.test(n));
+    // seccheck q104 round 2: a first product line holding the word but SEC
+    // filing the company under ANOTHER industry than the picks stays out
+    // (CVS "pharmacy services", McKesson "pharmaceutical distribution")
+    return (words && rows === 'NVDA,INTC,ON' && noted && !rows.includes('GM') && !rows.includes('CDNS')) || { words, rows, notes: r.notes };
+  });
   await check('seccheck #13 / #15 (3 Dec): "10 were asked" only when a number was typed: "smallest jumbo airlines" (no number, 2 found) -> no such note, never "10 were asked"', async () => {
     const r = await chat.rankingFor({ understood: U('Which are the smallest jumbo airlines?'), askAI: async () => ({ tickers: ['DAL', 'UAL'] }) });
     return (r.ranking && !r.ranking.notes.some((n) => /were asked/.test(n)) && r.ranking.title === 'Smallest 2 jumbo airlines by revenue (SEC 10-K, fiscal year 2025)') || r.ranking;

@@ -25,7 +25,7 @@
 
 const {
   SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_ITEM_CHARS, SEC_TIMEOUT_MS, SEC_MAX_COMPANIES, SEC_PIECES_PER_COMPANY, SEC_RANK_TIMEOUT_MS,
-  SEC_DEEP_PIECES_PER_COMPANY, SEC_INDUSTRY_LEADERS, SEC_LEADERS_WAIT_MS,
+  SEC_DEEP_PIECES_PER_COMPANY, SEC_INDUSTRY_LEADERS, SEC_LEADERS_WAIT_MS, SEC_NOT_PICKED_SHOWN, SEC_JOB_MARGIN_MS, SEC_MIN_TIME_MS,
 } = require('./chatConfig');
 const sec = require('./secSources');
 const { isFrameworkQuestion, isDeepQuestion, FRAMEWORKS } = require('./capabilityRegistry');
@@ -313,6 +313,18 @@ async function readCompanies(companies, { u, searchWords, notes, numbers }) {
   return { items: done.flatMap((d) => d.items), notes: [...notes, ...done.flatMap((d) => d.notes)] };
 }
 
+// 4 Dec (dbcheck #30, "What did L'Oréal do with NVIDIA?": the NVIDIA search
+// "took longer than 20 s", so its news were lost too): the SEC read is the
+// last part of a search job, so it gets at most the time left in the job
+// (ctx.job.deadline, set by the runner) minus SEC_JOB_MARGIN_MS. No
+// deadline (a direct call) = the full time, as before.
+const NO_SEC_TIME = 'SEC: no time was left in this search to read the 10-K filings, so the answer uses the other sources only';
+function secTimeFor(ctx, wanted, now = Date.now()) {
+  const deadline = ctx && ctx.job && ctx.job.deadline;
+  if (!deadline) return wanted;
+  return Math.min(wanted, deadline - now - SEC_JOB_MARGIN_MS);
+}
+
 /**
  * The hook: the news (and documents) result + SEC items. Never throws.
  */
@@ -323,14 +335,21 @@ async function addSecSources(out, inputs, ctx, searchWords, { industryOnly = fal
     // question, next to the jobs); none picked = the search as before
     let leaders = null;
     const leadNotes = [];
+    // 4 Dec (dbcheck #30): only the time left in this search job
+    const noTime = { ...out, note: [out.note, NO_SEC_TIME].filter(Boolean).join('; ') };
     if (industryOnly) {
-      const got = ctx.secIndustry ? await withTimeLimit(ctx.secIndustry, SEC_LEADERS_WAIT_MS).catch(() => ({ companies: [], notes: ['SEC: the largest companies of the industry were not picked in time, so no 10-K text was added to this search'] })) : null;
+      if (!ctx.secIndustry) return out;
+      const wait = secTimeFor(ctx, SEC_LEADERS_WAIT_MS);
+      if (wait < SEC_MIN_TIME_MS) return noTime;
+      const got = await withTimeLimit(ctx.secIndustry, wait).catch(() => ({ companies: [], notes: ['SEC: the largest companies of the industry were not picked in time, so no 10-K text was added to this search'] }));
       if (!got) return out;
       leadNotes.push(...(got.notes || []));
       if (!(got.companies || []).length) return leadNotes.length ? { ...out, note: [out.note, ...leadNotes].filter(Boolean).join('; ') } : out;
       leaders = got.companies;
     }
-    const found = await withTimeLimit(secItemsFor({ inputs, understood: ctx.understood, searchWords, leaders }), SEC_TIMEOUT_MS);
+    const wait = secTimeFor(ctx, SEC_TIMEOUT_MS);
+    if (wait < SEC_MIN_TIME_MS) return leadNotes.length ? { ...noTime, note: [noTime.note, ...leadNotes].join('; ') } : noTime;
+    const found = await withTimeLimit(secItemsFor({ inputs, understood: ctx.understood, searchWords, leaders }), wait);
     const items = found.items;
     const notes = [...leadNotes, ...found.notes];
     if (!items.length && !notes.length) return out;
@@ -450,6 +469,32 @@ function oddPicks(companies, industry, products = new Map()) {
   return companies.filter((c) => (sectorCount.get(c.sector || '') || 0) === 1 && !holds(c));
 }
 
+/**
+ * 4 Dec (seccheck q104: Johnson & Johnson missing from "top pharma
+ * companies"): a run note naming the largest companies of the SEC industry
+ * most picks share that the AI did NOT pick, each with what the AI wrote
+ * about it ("not checked by the AI" when it wrote nothing). A note only:
+ * the ranking is never changed by it; null when there is nothing to say.
+ */
+async function notPickedNote({ picked, checked = new Map(), industry, how }) {
+  const count = new Map();
+  for (const c of picked) if (c.sic_description) count.set(c.sic_description, (count.get(c.sic_description) || 0) + 1);
+  const top = [...count.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (!top) return null;
+  const have = new Set(picked.map((c) => c.ticker));
+  const others = (await sec.loadCompanies()).filter((c) => c.sic_description === top[0] && !have.has(c.ticker));
+  if (!others.length) return null;
+  const r = await sec.rankCompanies({ companies: others, metric: 'Revenue', top: SEC_NOT_PICKED_SHOWN });
+  if (!r.rows.length) return null;
+  const said = (t) => {
+    const d = checked.get(t);
+    if (!d) return 'not checked by the AI';
+    const main = d.main === true ? 'mainly' : d.main === false ? 'NOT mainly' : 'unsure if mainly';
+    return `the AI: ${main} ${industry}${d.products ? `, sells ${d.products}` : ''}`;
+  };
+  return `SEC ranking (pick ${how}): the largest companies of the SEC industry "${top[0]}" the AI did not pick: ${r.rows.map((x) => `${x.ticker} ${x.money} (${said(x.ticker)})`).join('; ')}`;
+}
+
 const METRIC_TITLE = { Revenue: 'revenue', NetIncome: 'net income', TotalAssets: 'total assets' };
 const METRIC_COLUMN = { Revenue: 'Revenue', NetIncome: 'Net income', TotalAssets: 'Total assets' };
 
@@ -492,6 +537,7 @@ async function rankingFor({ understood, askAI }) {
     // industry asked, does not belong to the group (left out, noted)
     const odd = oddPicks(companies, spec.industry, pick.products || new Map());
     if ((pick.notMain || []).length) runNotes.push(`SEC ranking: the AI marked ${pick.notMain.join(', ')} as not mainly ${spec.industry}, left out`);
+    if ((pick.keptByProducts || []).length) runNotes.push(`SEC ranking: the AI marked ${pick.keptByProducts.join(', ')} as not mainly ${spec.industry} but wrote that its largest product line is ${spec.industry}, so kept`);
     if (odd.length) {
       companies = companies.filter((c) => !odd.includes(c));
       notes.push(`Left out as not ${spec.industry} (its SEC industry and sector do not fit the other companies): ${odd.map((c) => `${sec.displayName(c)} (${c.sic_description || c.sector || 'no industry'})`).join(', ')}.`);
@@ -503,6 +549,12 @@ async function rankingFor({ understood, askAI }) {
     if (pick.notInData && pick.notInData.length) runNotes.push(`SEC ranking: the AI also named ${pick.notInData.length} ticker(s) not in our data (${pick.notInData.slice(0, 5).join(', ')}), left out`);
     if (!companies.length) {
       return { ranking: null, items: [], notes: [`SEC ranking: no US-listed company in our SEC data is a ${spec.industry} company (${pick.how}${pick.note ? `: ${pick.note}` : ''})`] };
+    }
+    if (pick.how === 'ai' || pick.how === 'ai_cached') {
+      try {
+        const missed = await notPickedNote({ picked: companies, checked: pick.checked, industry: spec.industry, how: pick.how });
+        if (missed) runNotes.push(missed);
+      } catch (e) { runNotes.push(`SEC ranking: the companies not picked could not be listed (${e.message})`); }
     }
   }
   if (!companies.length) return { ranking: null, items: [], notes: [`SEC ranking: none of the companies asked are in our SEC data`, ...notes] };
@@ -615,6 +667,6 @@ async function rankingForQuestion({ understood, askAI }) {
 
 module.exports = {
   addSecSources, secItemsFor, textItem, numberItem, moneyText, yearsInPeriod, rankingAsked, rankingFor, rankingForQuestion, oddPicks, wholeMetricsOf, lastYearsAsked,
-  industryAsked, industryLeadersFor, industryLeadersForQuestion,
+  industryAsked, industryLeadersFor, industryLeadersForQuestion, secTimeFor, notPickedNote,
   SEC_MODULE_NAME, SEC_MAX_TO_AI,
 };

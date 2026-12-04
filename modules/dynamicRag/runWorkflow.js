@@ -1815,13 +1815,31 @@ function pickItems(lists, max) {
 // (short lines) in their own places, then at most secMax filing text
 // pieces. No SEC item (switch off) = exactly the result as before.
 const isSecNumber = (it) => it.module === 'sec' && it.sec && it.sec.kind === 'number';
+// 4 Dec (seccheck q96, PESTLE for pharma: the 10-Ks of J&J, Lilly and Merck
+// were read but only J&J reached the AI): a search lists one company's
+// pieces after the other's, so the places went to the first company. The
+// companies now take turns (1st piece of each, then the 2nd ...), each
+// company's own order kept. One company = the same order as before.
+function companiesInTurn(items) {
+  const byCompany = new Map();
+  for (const it of items) {
+    const key = (it.sec && it.sec.ticker) || '';
+    if (!byCompany.has(key)) byCompany.set(key, []);
+    byCompany.get(key).push(it);
+  }
+  if (byCompany.size < 2) return items;
+  const groups = [...byCompany.values()];
+  const out = [];
+  for (let k = 0; out.length < items.length; k++) for (const g of groups) if (k < g.length) out.push(g[k]);
+  return out;
+}
 function pickWithDocs(lists, max, docMax = CUSTOM_MAX_TO_AI, secMax = SEC_MAX_TO_AI) {
   const news = pickItems(lists.map((l) => l.filter((it) => it.module !== 'custom' && it.module !== 'sec')), max);
   const docs = pickItems(lists.map((l) => l.filter((it) => it.module === 'custom')), docMax);
   const out = { items: news.items.concat(docs.items), left_out: news.left_out + docs.left_out };
   if (!lists.some((l) => l.some((it) => it.module === 'sec'))) return out;
   const secNumbers = pickItems(lists.map((l) => l.filter(isSecNumber)), SEC_MAX_NUMBERS_TO_AI);
-  const secText = pickItems(lists.map((l) => l.filter((it) => it.module === 'sec' && !isSecNumber(it))), secMax);
+  const secText = pickItems(lists.map((l) => companiesInTurn(l.filter((it) => it.module === 'sec' && !isSecNumber(it)))), secMax);
   return { items: out.items.concat(secNumbers.items, secText.items), left_out: out.left_out + secNumbers.left_out + secText.left_out };
 }
 
@@ -2852,7 +2870,11 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     for (let attempt = 0; attempt <= (limits.retries || 0); attempt++) {
       r.tries = attempt + 1;
       try {
-        r.output = await withTimeout(job(t.inputs || {}, jobCtx), options.jobTimeoutMs || limits.timeout_ms || 20000);
+        const jobMs = options.jobTimeoutMs || limits.timeout_ms || 20000;
+        // 4 Dec (dbcheck #30): the time the job must end by (the SEC read
+        // inside a search gets only what is left)
+        jobCtx.job.deadline = Date.now() + jobMs;
+        r.output = await withTimeout(job(t.inputs || {}, jobCtx), jobMs);
         r.status = 'done';
         r.error = null;
         break;
@@ -2938,7 +2960,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, secMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, companiesInTurn, secMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
