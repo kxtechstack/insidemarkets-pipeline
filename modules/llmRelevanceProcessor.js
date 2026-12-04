@@ -204,8 +204,15 @@ const retryWithBackoff = async (fn, label, maxRetries = 3) => {
 
 // ── Embedding model ──────────────────────────────────────────────────────────
 let embedderPromise = null;
+// 4 Dec (TEST server after a rebuild: the first model download was cut off,
+// "terminated", and that failed load was kept, so EVERY later search failed
+// at once until the app was restarted): a failed load is forgotten, so the
+// next call tries again. A good load is still made only once.
 const getEmbedder = () => {
-  if (!embedderPromise) embedderPromise = pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+  if (!embedderPromise) {
+    embedderPromise = pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+    embedderPromise.catch(() => { embedderPromise = null; });
+  }
   return embedderPromise;
 };
 const embedText = async (text) => {

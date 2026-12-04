@@ -5314,6 +5314,34 @@ async function testSecInChat() {
     const reads = secReads;
     return (reads === 0 && secOf(off).length === 0 && off.results.T1.status === 'done' && !/SEC/.test(off.results.T1.output.note || '') && off.results.T1.output.items.length > 0) || { reads, n: secOf(off).length, note: off.results.T1.output.note };
   });
+  await check('4 Dec (TEST server after a rebuild: the first download of the meaning model was cut off, "terminated", and EVERY later search failed at once): a failed model load is forgotten and the next call loads again; must not change: a good load is made only once', async () => {
+    // run in its own Node process with a fake model loader (no download)
+    const script = `
+      const Module = require('module');
+      let loads = 0;
+      const fake = { pipeline: async () => { loads += 1; if (loads === 1) throw new Error('terminated'); return async () => ({ data: [0.1, 0.2] }); } };
+      const orig = Module._load;
+      // the model loader is faked; the queue files (Redis) and any package
+      // this machine lacks are left empty: only the model loading is tested
+      Module._load = function (req, ...rest) {
+        if (req === '@xenova/transformers') return fake;
+        if (/queueManager|processedQueue/.test(req)) return {};
+        try { return orig.call(this, req, ...rest); } catch (e) { if (e.code === 'MODULE_NOT_FOUND') return {}; throw e; }
+      };
+      const { embedText } = require(${JSON.stringify(require('path').join(__dirname, '..', 'modules', 'llmRelevanceProcessor.js'))});
+      (async () => {
+        const first = await embedText('a').then(() => 'ok', (e) => e.message);
+        const second = await embedText('b').then((v) => v.length, (e) => 'failed: ' + e.message);
+        await embedText('c');
+        console.log(JSON.stringify({ first, second, loads }));
+        process.exit(0);
+      })();`;
+    const out = require('child_process').spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', env: process.env, timeout: 60000 });
+    const line = String(out.stdout || '').trim().split('\n').filter((l) => l.startsWith('{')).pop();
+    let r = null;
+    try { r = JSON.parse(line); } catch (e) { return { stdout: String(out.stdout).slice(-400), stderr: String(out.stderr).slice(-400) }; }
+    return (r.first === 'terminated' && r.second === 2 && r.loads === 2) || r;
+  });
   await check('dbcheck #30 (4 Dec, the NVIDIA search "took longer than 20 s" and lost its news): the SEC read inside a search gets only the time left in the job: a slow SEC read is cut at that time (the job is DONE, its news kept, noted); too little time left -> SEC not read at all (noted); must not change: enough time -> the 10-K text is added as before', async () => {
     const U2 = { question_text: 'What did Estée Lauder say about its main risks?', primary_goal: 'fact_lookup', companies: ['Estée Lauder'] };
     const off = await go({ on: false, inputs: EL, u: U2 });
