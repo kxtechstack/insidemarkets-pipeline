@@ -273,6 +273,9 @@ module.exports = {
   // A fixed heading with no risk is said under "Not found or not done".
   RISK_HEADINGS: ['Regulatory and legal', 'Market and competition', 'Operations and supply chain', 'Financial', 'Technology and cyber', 'Reputation and ESG'],
   RISKS_PER_HEADING: 5,
+  // 4 Dec: two compare sides that found mostly the same news (this share of
+  // the smaller side or more) get no "news items found" row
+  COMPARE_SAME_NEWS_SHARE: 0.5,
   RISKS_MAX: 20,
   AI_RISKS_TOKENS: 3000,
   // 4 Dec (Sneha): a framework / risk analysis of an INDUSTRY (no company

@@ -5987,6 +5987,31 @@ async function testStep9Ai() {
     const r = out.results.T2;
     return (r.status === 'done' && r.output.findings.length === 0 && /no evidence/.test(r.output.note) && aiCalls === 0 && out.ai.used === 0) || r;
   });
+  await check('Facts (4 Dec, Sneha: J&J "Source: SEC 10-K, Johnson & Johnson…", NIQ "The report date shown in the title is 2026"): a fact that only says what its source is, is removed (counted); a document title written as a fact keeps only its last heading; must not change: a real fact citing the same item stays', async () => {
+    replies = { [P('extract_facts')]: (t) => J({ facts: [
+      { about: 'ban', text: 'The source is UAE bans parabens in cosmetics', sources: [code(t, 'UAE bans parabens')] },
+      { about: 'ban', text: 'The report date shown in the title is 2025', sources: [code(t, 'UAE bans parabens')] },
+      { about: 'ban', text: 'The UAE bans parabens in cosmetics', sources: [code(t, 'UAE bans parabens')] },
+      { about: 'ban', text: 'Rules Report 2026 · Gulf rules › The UAE bans parabens in cosmetics · page 4', sources: [code(t, 'UAE bans parabens')] },
+    ] }) };
+    const o = (await go([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['ban'] }, ['T1'])])).results.T2.output;
+    const texts = o.findings.map((f) => f.text);
+    return (o.removed.reasons['only says what its source is'] === 2 && texts.includes('The UAE bans parabens in cosmetics') && texts.filter((x) => /page 4|›/.test(x)).length === 0
+      && o.removed.reasons['a fact written as a document title, kept as its heading'] === 1) || { texts, r: o.removed.reasons };
+  });
+  await check('Facts (4 Dec, Sneha: Boeing "was 2,235 million USD" and "was also stated as 2.2 billion USD"): a fact whose only numbers are a ROUNDED copy of another fact\'s amounts (same source) is the same fact; must not change: the full number is kept, a fact with its own other number (6.5%) is kept, another source or another amount is kept', async () => {
+    const f = (text, sources = ['s1']) => ({ text, sources });
+    const full = f('Boeing net income for fiscal year ended December 2025 was 2,235 million USD.');
+    const round = f('Boeing\'s 2025 net income was also stated as 2.2 billion USD.');
+    const loss = f('Boeing\'s 2024 net loss was also stated as -11.8 billion USD.');
+    const lossFull = f('Boeing net income for fiscal year ended December 2024 was -11,817 million USD, a net loss.');
+    const pct = f('In 2023, worldwide sales increased 6.5% to $85.2 billion.');
+    const jj = f('Johnson & Johnson revenue, fiscal year ended December 2023: 85,159 million USD (85.2 billion USD).');
+    const same = runner.sameAmountsAs;
+    return (same(round, full) && !same(full, round) && same(loss, lossFull) && !same(pct, jj) && !same(f('Boeing\'s 2025 net income was also stated as 2.2 billion USD.', ['s2']), full)
+      && !same(f('Revenue was 3.1 billion USD.'), full) && runner.amountsOf('2,235 million and 2.2 billion')[0].value === 2235e6
+      && (() => { const r = {}; const kept = runner.dropRoundedTwins([full, round, lossFull, loss, pct, jj], r); return kept.length === 4 && !kept.includes(round) && !kept.includes(loss) && r['the same number as another fact'] === 2; })()) || 'no';
+  });
   await check('Risks under risk headings (4 Dec, Sneha): "Legal" / "Regulatory" -> "Regulatory and legal", "Competition" -> "Market and competition", a heading of the AI\'s own ("Geopolitical") kept after the fixed ones; at most 5 risks under one heading; the fixed headings with no risk are said under "Not found" (never empty headings); must not change: risks with no heading stay one list', async () => {
     const leg = (t, k) => ({ risk: `UAE paraben ban number ${k} raises reformulation costs`, heading: 'Legal', why_it_matters: 'products must change', sources: [code(t, 'UAE bans parabens')] });
     replies = { [P('analyse_risks')]: (t) => J({ risks: [
@@ -6393,6 +6418,14 @@ async function testStep9Ai() {
     return (f.Kuwait === k.items.length + over && f.Kuwait > 20 && f['United Arab Emirates'] === out.results.T1.output.items.length &&
       o.rows.length === 1 && o.rows[0].point === 'rules' && /SIDE B = Kuwait \(\d+ news items found in the data\)/.test(prompt)) || { f, rows: o.rows.map((r) => r.point), over, kept: k.items.length };
   });
+  await check('Compare (4 Dec, Sneha: "estee lauder revenue vs net income" showed "news items found: 104 / 102"): two sides whose searches found mostly the SAME news (two numbers of one company) get no count; must not change: two different countries keep their counts', async () => {
+    replies = { [P('compare')]: (t) => J({ rows: [{ point: 'rules', cells: { A: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] }, B: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] } } }], differences: [] }) };
+    const same = (await go([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['United Arab Emirates'] }),
+      job('T3', 'compare', { sides: [{ label: 'Revenue', ref: 'T1.output' }, { label: 'Net income', ref: 'T2.output' }] }, ['T1', 'T2'])])).results.T3.output;
+    const diff = (await go([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Kuwait'] }),
+      job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Kuwait', ref: 'T2.output' }] }, ['T1', 'T2'])])).results.T3.output;
+    return ((same.found || []).length === 0 && (diff.found || []).length === 2) || { same: same.found, diff: diff.found };
+  });
   await check('Conflict only when two facts say the SAME thing with different numbers ("covers 3" vs "covers 5"); two different launches ("4 new products: …" vs "2 new products: …") are not a conflict', async () => {
     replies = { [P('extract_facts')]: (t) => J({ facts: [
       { about: 'launches', text: 'Lancome launched 4 new products: lip blur and highlighter', sources: [code(t, 'UAE bans parabens')] },
@@ -6473,6 +6506,12 @@ async function testStep10() {
     const next = Array.isArray(list) ? list.shift() : list;
     if (next === undefined) throw new Error(`fake AI: no reply for ${id}`);
     return typeof next === 'function' ? next(text) : next;
+  });
+  await check('Not found list (4 Dec, Sneha: "top 5 airlines share" showed "The facts step found nothing to report" under the ranking table): a step that found nothing is not said when a ranking table answered; must not change: without a ranking it is said', async () => {
+    const ev = { limitations: ['T2 (extract_facts) found nothing'] };
+    const withRanking = answerer.limitsOf({ results: {}, sec_ranking: { rows: [{ ticker: 'DAL' }] } }, ev);
+    const without = answerer.limitsOf({ results: {} }, ev);
+    return (!withRanking.some((l) => /found nothing to report/.test(l)) && without.some((l) => /found nothing to report/.test(l))) || { withRanking, without };
   });
   await check('Answer text (4 Dec, Sneha): risks show under their heading (bold, fixed order kept), each point with its why line; an empty framework heading says "Nothing found in your data" (the data is news, documents and 10-Ks), in the Not found list too; must not change: one side of a comparison still says "No news found"', async () => {
     const sections = [{ title: 'Risks', kind: 'points', points: [
@@ -7844,6 +7883,7 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
     const secList = [...secTickers].join(', ') || 'none';
     for (const tk of t.expectSec || []) if (!secTickers.has(tk)) problems.push(`no SEC 10-K of ${tk} in the answer (SEC shown: ${secList})`);
     if (t.noSec && secShown.length) problems.push(`SEC sources shown but none expected (${secList})`);
+    if (t.anySec && !secShown.length) problems.push('no SEC 10-K in the answer (an industry framework / risk analysis reads the 10-K of its largest companies)');
     const hasRanking = /\(SEC 10-K, fiscal year \d{4}\)/.test(text);
     if (t.ranking === true && !hasRanking) problems.push('no SEC ranking table in the answer');
     if (t.ranking === false && hasRanking) problems.push('an SEC ranking table was shown but this is not a ranking question');

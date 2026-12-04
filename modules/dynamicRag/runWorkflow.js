@@ -46,7 +46,7 @@ const {
   CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS,
   SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI, SEC_PICK_TOKENS,
   AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING, SUMMARISE_POINTS_PER_HEADING, SUMMARISE_MAX_POINTS,
-  RISK_HEADINGS, RISKS_PER_HEADING, RISKS_MAX, AI_RISKS_TOKENS,
+  RISK_HEADINGS, RISKS_PER_HEADING, RISKS_MAX, AI_RISKS_TOKENS, COMPARE_SAME_NEWS_SHARE,
 } = require('./chatConfig');
 const COMPARE_BY_CODE_POINT = ANSWER_TEXT.compare_by_code_point;
 
@@ -2242,6 +2242,55 @@ function newsSentence(text, sourceIds, ctx) {
   return null;
 }
 
+// The words that only name a source: its title, badge, dates, and words
+// that talk about a source ("source", "report", "filed", "title", "date")
+const SOURCE_TALK = new Set(['source', 'sources', 'report', 'reports', 'filed', 'filing', 'title', 'date', 'dated', 'shown', 'document', 'sec', 'the', 'is', 'was', 'in', 'of', 'on', 'and', 'a', 'an', 'its', 'for', 'by', 'as']);
+// (every word, short ones too: plainWords drops and stems them)
+const allWords = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+function onlyAboutItsSource(text, raw, n, ctx) {
+  const words = allWords(text);
+  if (!words.length || !words.some((w) => ['source', 'report', 'filed', 'title', 'date'].includes(w))) return false;
+  const ids = sourcesFrom(raw, n, {}, null).ids;
+  if (!ids.length) return false;
+  const known = new Set(SOURCE_TALK);
+  for (const id of ids) {
+    const it = ctx.sources.get(id) || {};
+    const meta = [it.title, it.date, it.module, it.sec && it.sec.filing_date, it.sec && it.sec.company, it.document && it.document.name].filter(Boolean).join(' ');
+    allWords(meta).forEach((w) => known.add(w));
+  }
+  return words.every((w) => known.has(w));
+}
+// amounts with a unit, in units of one ("2,235 million" -> 2235000000, with
+// how close a rounded copy may be); bare numbers and years are not amounts
+function amountsOf(text) {
+  const out = [];
+  const re = /(-?\d[\d,]*(?:\.(\d+))?)\s*(billion|million|thousand|bn|mn)\b/gi;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const unit = { billion: 1e9, bn: 1e9, million: 1e6, mn: 1e6, thousand: 1e3 }[m[3].toLowerCase()];
+    out.push({ value: Number(m[1].replace(/,/g, '')) * unit, slack: 0.5 * 10 ** -(m[2] || '').length * unit, raw: m[0] });
+  }
+  return out;
+}
+function sameAmountsAs(a, b) {
+  if (!a || !b || !(a.sources || []).some((s) => (b.sources || []).includes(s))) return false;
+  const mine = amountsOf(a.text);
+  const theirs = amountsOf(b.text);
+  if (!mine.length || !theirs.length) return false;
+  // a's own other numbers (a percent, a count) are news: then it is kept
+  let rest = String(a.text || '');
+  mine.forEach((x) => { rest = rest.replace(x.raw, ' '); });
+  if ((rest.match(/\d[\d,.]*/g) || []).some((d) => !/^(19|20)\d\d$/.test(d))) return false;
+  // a must be the ROUNDED copy (fewer digits), so the full one is kept
+  return mine.every((x) => theirs.some((y) => Math.abs(x.value - y.value) <= x.slack && y.slack < x.slack));
+}
+function dropRoundedTwins(findings, reasons) {
+  for (let k = findings.length - 1; k >= 0; k--) {
+    const twin = findings.find((o, j) => j !== k && sameAmountsAs(findings[k], o));
+    if (twin) { count(reasons, 'the same number as another fact'); findings.splice(k, 1); }
+  }
+  return findings;
+}
 async function extractFacts(inputs, ctx) {
   const reasons = {};
   const notes = [];
@@ -2286,8 +2335,24 @@ async function extractFacts(inputs, ctx) {
         text = sentence;
       }
     }
+    // 4 Dec (Sneha, "what does the NIQ state of beauty report say"): a fact
+    // written as a document item's whole title ("NIQ-State-of-Beauty-2026 ·
+    // Skin & Scent Drive Industry Growth › Momentum shifts to skin care … ·
+    // page 14") keeps only the finding: its last heading
+    const docTitle = String(text || '').match(/›\s*([^›]+?)\s*·\s*page\s+\d+\s*\.?\s*$/i);
+    if (docTitle) { text = docTitle[1]; count(reasons, 'a fact written as a document title, kept as its heading'); }
+    // 4 Dec (Sneha, "johnson & johnson revenue in 2023": "Source: SEC 10-K,
+    // Johnson & Johnson, 10-K fiscal year ended December 2023", "SEC 10-K
+    // filed 2024-02-16"; NIQ: "The report date shown in the title is 2026"):
+    // a "fact" that only says what its source is, is no fact
+    if (onlyAboutItsSource(text, rawSources(f), n, ctx)) { count(reasons, 'only says what its source is'); example(ctx, 'only says what its source is', f); return null; }
     return makePoint(f, n, ctx, reasons, { text, kind: 'fact', extra: { about } });
   }).filter(Boolean);
+  // 4 Dec (Sneha, "how has boeing's net income changed": every year twice,
+  // "was 2,235 million USD" and "was also stated as 2.2 billion USD"): a fact
+  // whose only numbers are amounts another fact of the same source already
+  // gives (rounded) is the same fact
+  dropRoundedTwins(findings, reasons);
   return finishAi({ findings: onlyAboutAsked(findings, ctx, reasons) }, reasons, notes, g);
 }
 
@@ -2356,12 +2421,24 @@ async function compare(inputs, ctx) {
       ? Object.entries(r.output.removed.reasons).filter(([why]) => /^more than \d+ \(the best \d+ kept\)$/.test(why)).reduce((a, [, v]) => a + v, 0) : 0;
     return { label: sd.label, letter: letters[k], items: picked.items, left_out: picked.left_out, found: all.length + overLimit, all };
   });
+  // 4 Dec (Sneha, "estee lauder revenue vs net income": the row "news items
+  // found: 104 / 102" was shown): the count says something only when the
+  // sides found DIFFERENT news (companies, places); sides that found mostly
+  // the same news (two numbers of one company) get no count row
+  const idsOf = (sd) => new Set(sd.all.map((it) => it.source_id));
+  const sameNews = sides.length >= 2 && sides.every((a, i) => sides.every((b, j) => {
+    if (j <= i) return true;
+    const A = idsOf(a);
+    const B = idsOf(b);
+    const small = Math.min(A.size, B.size);
+    return small > 0 && [...A].filter((x) => B.has(x)).length / small >= COMPARE_SAME_NEWS_SHARE;
+  }));
   const out = (rows, differences) => ({
     sides: sides.map((sd) => ({ label: sd.label, letter: sd.letter, items: sd.items.length, left_out: sd.left_out })),
     // made by code, never the AI: how many news items each side's search
     // found (with the side's best news as its sources); Step 10 shows it as
     // a row of the table and gives it to the short answer
-    found: sides.map((sd) => ({ label: sd.label, count: sd.found, sources: sd.all.slice(0, 3).map((it) => it.source_id) })),
+    found: sameNews ? [] : sides.map((sd) => ({ label: sd.label, count: sd.found, sources: sd.all.slice(0, 3).map((it) => it.source_id) })),
     rows, differences, empty_sides: sides.filter((sd) => !sd.items.length).map((sd) => sd.label),
     ...(ownNotCompared ? { own_not_compared: ownNotCompared } : {}),
   });
@@ -2861,7 +2938,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, secMaxFor, riskHeadingOf, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, secMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

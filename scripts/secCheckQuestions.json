@@ -1,5 +1,5 @@
 {
-  "about": "SEC 10-K questions (chart: \"line\" | \"bar\" | \"pie\" | \"scatter\" = that chart must come first with its picture, false = no chart) for the DI chat (3 Dec 2026, laptop only). Run: start the server with DR_SEC_SOURCES=on in that terminal only (never in .env), then in a NEW terminal: node scripts/testDynamicRag.js seccheck. expectSec: tickers whose 10-K must be a source of the answer. noSec: no SEC source may be shown. ranking: true = the SEC ranking table must be shown, false = it must NOT be shown. rankingIncludes / rankingExcludes: tickers that must / must not be in the ranking. say / notSay: words the answer must / must not hold. status any = answered or nothing found are both fine.",
+  "about": "SEC 10-K questions (chart: \"line\" | \"bar\" | \"pie\" | \"scatter\" = that chart must come first with its picture, false = no chart) for the DI chat (3 Dec 2026, laptop only). Run: start the server with DR_SEC_SOURCES=on in that terminal only (never in .env), then in a NEW terminal: node scripts/testDynamicRag.js seccheck. expectSec: tickers whose 10-K must be a source of the answer. noSec: no SEC source may be shown. anySec (4 Dec): at least one SEC 10-K source must be shown (an industry framework or risk analysis reads the 10-K of the industry largest companies, which ones depends on the AI pick). ranking: true = the SEC ranking table must be shown, false = it must NOT be shown. rankingIncludes / rankingExcludes: tickers that must / must not be in the ranking. say / notSay: words the answer must / must not hold. status any = answered or nothing found are both fine.",
   "questions": [
     {
       "kind": "named company, number",
@@ -221,13 +221,14 @@
     {
       "kind": "framework",
       "q": "Porter's five forces for the beauty industry",
-      "noSec": true,
       "chart": false,
       "say": [
         "rivalry",
         "new entrants",
         "substitutes"
-      ]
+      ],
+      "anySec": true,
+      "note": "4 Dec: an industry framework reads the 10-K text of the industry 3 largest companies"
     },
     {
       "kind": "must not change",
@@ -629,7 +630,6 @@
     {
       "kind": "G. framework",
       "q": "PESTLE analysis of the airline industry",
-      "noSec": true,
       "chart": false,
       "say": [
         "Political",
@@ -638,7 +638,9 @@
         "Technological",
         "Legal",
         "Environmental"
-      ]
+      ],
+      "anySec": true,
+      "note": "4 Dec: an industry framework reads the 10-K text of the industry 3 largest companies"
     },
     {
       "kind": "H. SEC + news",
@@ -918,6 +920,95 @@
         "KO",
         "PEP"
       ]
+    },
+    {
+      "kind": "K. industry framework / risks (4 Dec)",
+      "q": "pestle analysis for pharma industry",
+      "anySec": true,
+      "chart": false,
+      "say": [
+        "Political",
+        "Economic",
+        "Social",
+        "Technological",
+        "Legal",
+        "Environmental"
+      ]
+    },
+    {
+      "kind": "K. industry framework / risks (4 Dec)",
+      "q": "risk analysis for the airline industry",
+      "anySec": true,
+      "ranking": false,
+      "say": [
+        "Regulatory and legal"
+      ]
+    },
+    {
+      "kind": "K. industry framework / risks (4 Dec)",
+      "q": "risk analysis for delta airlines",
+      "expectSec": [
+        "DAL"
+      ],
+      "ranking": false,
+      "say": [
+        "Regulatory and legal",
+        "Market and competition"
+      ]
+    },
+    {
+      "kind": "K. industry framework / risks (4 Dec)",
+      "q": "five forces analysis for ulta",
+      "expectSec": [
+        "ULTA"
+      ],
+      "chart": false,
+      "say": [
+        "rivalry",
+        "Buyer power",
+        "Supplier power"
+      ]
+    },
+    {
+      "kind": "K. industry framework / risks (4 Dec)",
+      "q": "Do a pestle analysis for cosmetics industry in south korea",
+      "noSec": true,
+      "chart": false,
+      "say": [
+        "Political",
+        "Legal"
+      ]
+    },
+    {
+      "kind": "L. years and charts (4 Dec)",
+      "q": "apple revenue for the last 4 years",
+      "expectSec": [
+        "AAPL"
+      ],
+      "chart": "line",
+      "say": [
+        "2022",
+        "2025"
+      ]
+    },
+    {
+      "kind": "L. years and charts (4 Dec)",
+      "q": "Johnson & Johnson revenue in 2023",
+      "expectSec": [
+        "JNJ"
+      ],
+      "say": [
+        "85,159"
+      ]
+    },
+    {
+      "kind": "L. years and charts (4 Dec)",
+      "q": "Compare Estée Lauder and Ulta Beauty revenue",
+      "expectSec": [
+        "EL",
+        "ULTA"
+      ],
+      "chart": "bar"
     }
   ]
 }

@@ -532,6 +532,10 @@ function limitsOf(run, evidence) {
     m = l.match(/^T\d+ \((\w+)\) found nothing/);
     if (m && /nothing the AI wrote passed the checks/.test(l)) { out.push(`The ${plainJob(m[1])} step is left out: what the AI wrote did not pass the checks`); continue; }
     if (m && foundSome.has(m[1])) continue;
+    // 4 Dec (Sneha, "what share of revenue do the top 5 airlines have": the
+    // ranking table answered, "The facts step found nothing to report" was
+    // shown too): a step that found nothing beside a ranking table is not said
+    if (m && run.sec_ranking && (run.sec_ranking.rows || []).length) continue;
     if (m) { out.push(`The ${plainJob(m[1])} step found nothing to report`); continue; }
     m = l.match(/^no news found for (.+?)( \(comparison side\))?$/);
     // (4 Dec: a heading says "Nothing found in your data": news, documents and 10-Ks)
