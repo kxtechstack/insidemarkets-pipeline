@@ -157,7 +157,9 @@ module.exports = {
     sec_part_of_year: 'Our SEC numbers are for whole fiscal years, so no number is given for {part}',
     sec_part: 'Our SEC numbers are whole-company totals, so no number is given for "{part}"',
     sec_no_number: 'Our SEC data has no stored {what} of {name} for the year asked',
-    no_news_for_heading: 'No news found for this.',
+    // 4 Dec (Sneha, Five Forces of Ulta: "No news found" under 4 forces
+    // although its 10-K was read): the data is news, documents and 10-Ks
+    no_news_for_heading: 'Nothing found in your data for this.',
     // 3 Dec: the AI reply stopped before this heading (never said as "no news")
     heading_cut_off: 'Not covered: the reply stopped before this heading.',
     no_news_cell: 'no news found',
@@ -172,9 +174,11 @@ module.exports = {
     compare_count_point: 'news items found in your data',
     // one side of a comparison is the client itself and the data has no news about it
     own_not_compared: 'Your data holds news about the market, not about {name} itself, so {name} is not compared; the other side is shown',
+    // 4 Dec (test dashboard, "top cosmetic companies"): the main points
+    // can rest on 10-K filings or documents too, not only news
     confidence: {
-      good: 'Good evidence: several news items support the main points.',
-      some: 'Some evidence: the answer rests on a few news items, so read it with care.',
+      good: 'Good evidence: several sources support the main points.',
+      some: 'Some evidence: the answer rests on a few sources, so read it with care.',
       not_enough: 'Not enough evidence in your data to answer this.',
     },
   },
@@ -258,14 +262,37 @@ module.exports = {
   // 3 Dec (Sneha: SWOT / PESTLE / Five Forces read the company's real 10-K
   // text): a framework question gets more filing pieces (its headings need
   // facts from the business, risks and MD&A sections) ...
-  SEC_FRAMEWORK_MAX_TO_AI: 10,
+  // 4 Dec (Sneha: "very less data" in frameworks and risk analyses; an
+  // industry framework also reads the 10-K of the industry's 3 largest
+  // companies): up to 15 pieces to the AI, up to 8 per company per search
+  SEC_FRAMEWORK_MAX_TO_AI: 15,
+  SEC_DEEP_PIECES_PER_COMPANY: 8,
+  // 4 Dec (Sneha: "the risks should be shown under different risk headings"):
+  // the risks step puts each risk under one of these headings (in this
+  // order); a risk that fits none goes under a short heading the AI names.
+  // A fixed heading with no risk is said under "Not found or not done".
+  RISK_HEADINGS: ['Regulatory and legal', 'Market and competition', 'Operations and supply chain', 'Financial', 'Technology and cyber', 'Reputation and ESG'],
+  RISKS_PER_HEADING: 5,
+  RISKS_MAX: 20,
+  AI_RISKS_TOKENS: 3000,
+  // 4 Dec (Sneha): a framework / risk analysis of an INDUSTRY (no company
+  // named) reads the 10-K text of its SEC_INDUSTRY_LEADERS largest companies
+  // by revenue; a search waits at most SEC_LEADERS_WAIT_MS for their pick
+  SEC_INDUSTRY_LEADERS: 3,
+  SEC_LEADERS_WAIT_MS: 10000,
   // 3 Dec (seccheck q21-23 steps: SWOT / PESTLE / Five Forces filled only 1
   // or 2 headings, "No news found" under the rest although the news was
   // there): the summary under fixed headings may be up to 4 points per
   // heading, so its reply gets room for them (the 1200 of a plain summary
   // held about 4 to 7 points and was cut off)
   AI_SUMMARISE_TOKENS: 1200,
-  AI_SUMMARISE_TOKENS_PER_HEADING: 400,
+  // 4 Dec (Sneha, test dashboard: "very less points" in SWOT / PESTLE / Five
+  // Forces): up to SUMMARISE_POINTS_PER_HEADING points under each fixed
+  // heading (3 to 5 asked), each with a line on why it matters; the reply
+  // gets room for them. A summary with no headings keeps SUMMARISE_MAX_POINTS.
+  AI_SUMMARISE_TOKENS_PER_HEADING: 750,
+  SUMMARISE_POINTS_PER_HEADING: 5,
+  SUMMARISE_MAX_POINTS: 12,
   // 3 Dec (dbcheck #58, "Should we worry about mercury in face creams?"):
   // the risks step wrote NOTHING (an empty reply) although the search found
   // news very close to the question (0.70 to 0.78). Then the closest news is

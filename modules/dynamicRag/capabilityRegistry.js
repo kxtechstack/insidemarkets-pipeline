@@ -447,9 +447,18 @@ function isFrameworkQuestion(understood) {
   return FRAMEWORKS.some((f) => f.match.test(q));
 }
 
+// 4 Dec (Sneha, "risk analysis for delta airlines" got 1 piece of the
+// 10-K): a risk analysis reads the company's own filing as deeply as a
+// framework does (more 10-K pieces, its usual sections with no meaning floor)
+const DEEP_GOALS = ['risks'];
+function isDeepQuestion(understood) {
+  return isFrameworkQuestion(understood) || DEEP_GOALS.includes((understood || {}).primary_goal);
+}
+
 module.exports = {
   FRAMEWORKS,
   isFrameworkQuestion,
+  isDeepQuestion,
   CAPABILITIES,
   GOAL_GUIDE,
   GOAL_KEY_JOB,

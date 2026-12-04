@@ -208,6 +208,24 @@ const ask = (text, extra = {}) => sec.searchFilingText({ text, names: EL_NAMES, 
       && (await sec.latestFilingYear(el)) === 2025) || [...f.values()];
   });
 
+  await check('filings (4 Dec, Ulta): letters after the date ("ulta-20250201x10k.htm") still give the year end -> "fiscal year ended February 2025"; must not change: "el-20240630.htm", "jnj-20231231.htm"; no date, a 9-digit number or month 13 -> unknown', async () => {
+    const p = sec.periodEndOf;
+    return (p('https://www.sec.gov/Archives/edgar/data/1403568/000155837025003810/ulta-20250201x10k.htm') === '2025-02-01'
+      && sec.fiscalLabel(2025, p('https://x/ulta-20250201x10k.htm')) === 'fiscal year ended February 2025'
+      && p('https://x/el-20240630.htm') === '2024-06-30' && p('https://x/jnj-20231231.htm') === '2023-12-31'
+      && p('https://x/d123456d10k.htm') === null && p('https://x/a-202406301.htm') === null && p('https://x/a-20241330.htm') === null && p(null) === null)
+      || [p('https://x/ulta-20250201x10k.htm'), p('https://x/a-202406301.htm')];
+  });
+
+  await check('filings (4 Dec, J&J): a year ending in the FIRST WEEK of January belongs to the year before: "jnj-20230101" -> "fiscal year 2022 (ended 1 January 2023)", matched as 31 Dec 2022; must not change: 8 January, Ulta 1 February, June, 31 December, unknown', async () => (
+    sec.fiscalLabel(2022, '2023-01-01') === 'fiscal year 2022 (ended 1 January 2023)' && sec.yearEndDay('2023-01-01') === '2022-12-31'
+    && sec.fiscalLabel(2024, '2025-01-03') === 'fiscal year 2024 (ended 3 January 2025)' && sec.yearEndDay('2025-01-07') === '2024-12-31'
+    && sec.yearEndDay('2025-01-08') === '2025-01-08' && sec.fiscalLabel(2025, '2025-01-08') === 'fiscal year ended January 2025'
+    && sec.fiscalLabel(2025, '2025-02-01') === 'fiscal year ended February 2025' && sec.yearEndDay('2025-02-01') === '2025-02-01'
+    && sec.fiscalLabel(2024, '2024-06-30') === 'fiscal year ended June 2024' && sec.yearEndDay('2023-12-31') === '2023-12-31'
+    && sec.yearEndDay(null) === null && sec.fiscalLabel(2024, null) === 'fiscal year 2024')
+    || [sec.fiscalLabel(2022, '2023-01-01'), sec.yearEndDay('2023-01-01')]);
+
   // ── 4. Filing text ────────────────────────────────────────────────────
   await check('text (secSearchCheck 29 Nov): the company name is searched as "the company" (the name pulled in pieces that only repeat it); "Estée Lauder\'s" too', async () => (
     sec.asTheCompany('What are the main risks for Estée Lauder?', EL_NAMES) === 'what are the main risks for the company'
@@ -232,9 +250,13 @@ const ask = (text, extra = {}) => sec.searchFilingText({ text, names: EL_NAMES, 
     const withWord = await ask("Who are Estée Lauder's competitors?", { wordsText: 'Estée Lauder competitors', goal: 'company_profile' });
     return (!without.pieces.some((p) => p.pointId === 'p3') && withWord.pieces[0].pointId === 'p3' && withWord.pieces[0].section === 'Item 2') || { a: without.pieces.map((p) => p.pointId), b: withWord.pieces.map((p) => p.pointId) };
   });
-  await check('text (seccheck #22 / #23, 3 Dec): a framework (SWOT / PESTLE / Five Forces) keeps the pieces of its sections (Items 1, 1A, 7) by closeness with no meaning floor (p12 0.40, p13 0.38, p11 0.20, closest first); never a piece of another section (p10 Item 8, p5 Item 15); must not change: the same question as "risks" keeps none of them', async () => {
+  await check('text (seccheck #22 / #23, 3 Dec): a framework (SWOT / PESTLE / Five Forces) keeps the pieces of its sections (Items 1, 1A, 7) by closeness with no meaning floor (p12 0.40, p13 0.38, p11 0.20, closest first); never a piece of another section (p10 Item 8, p5 Item 15); 4 Dec: a risk analysis reads its sections (1A, 7) the same way; must not change: the same question as a fact question keeps none of them', async () => {
     const fw = await ask('Estée Lauder political economic social factors', { wordsText: 'political economic factors', goal: 'framework' });
-    const other = await ask('Estée Lauder political economic social factors', { wordsText: 'political economic factors', goal: 'risks' });
+    const other = await ask('Estée Lauder political economic social factors', { wordsText: 'political economic factors', goal: 'fact_lookup' });
+    const risks = await ask('Estée Lauder political economic social factors', { wordsText: 'political economic factors', goal: 'risks' });
+    const riskIds = risks.pieces.map((p) => p.pointId);
+    // (a risk analysis keeps more pieces than the fact question: its sections with no floor)
+    if (riskIds.length <= other.pieces.length) return { risks: riskIds, other: other.pieces.map((p) => p.pointId) };
     const ids = fw.pieces.map((p) => p.pointId);
     return (ids.includes('p12') && ids.includes('p13') && ids.includes('p11') && ids.indexOf('p12') < ids.indexOf('p11') && !ids.includes('p10') && !ids.includes('p5')
       && !other.pieces.some((p) => ['p12', 'p13'].includes(p.pointId))) || { fw: ids, other: other.pieces.map((p) => p.pointId) };
@@ -261,7 +283,7 @@ const ask = (text, extra = {}) => sec.searchFilingText({ text, names: EL_NAMES, 
   await check('text: nothing holds the words and nothing is close (headquarters: not in the stored filing) -> no pieces, never other pieces instead', async () => {
     const saved = POINTS.map((p) => p.score);
     POINTS.forEach((p) => { p.score = Math.min(p.score, 0.29); });
-    const r = await ask('Where is Estée Lauder headquartered?', { wordsText: 'Estée Lauder headquarters' });
+    const r = await ask('Where is Estée Lauder headquartered?', { wordsText: 'Estée Lauder headquarters', goal: 'fact_lookup' });
     POINTS.forEach((p, i) => { p.score = saved[i]; });
     return r.pieces.length === 0 || r.pieces.map((p) => p.pointId);
   });

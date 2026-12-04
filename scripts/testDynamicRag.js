@@ -5319,9 +5319,9 @@ async function testSecInChat() {
     const ours = await go({ on: true, inputs: { companies: ['Lumière Beauty Group', 'Lancôme'] } });
     return (r1 === 0 && secOf(none).length === 0 && secOf(ours).length === 0 && ids(ours) === ids(await go({ on: false, inputs: { companies: ['Lumière Beauty Group', 'Lancôme'] } }))) || { r1, n: secOf(ours).length };
   });
-  await check('SEC ON: "What are the main risks for Estée Lauder?" (no year) -> the latest 10-K (fiscal 2025): its risk text is added AFTER the news (module sec, tagged "Estée Lauder", dated at the END of its fiscal year, sec.gov link); the money table is left out; the news items are unchanged', async () => {
-    const on = await go({ on: true, inputs: EL });
-    const off = await go({ on: false, inputs: EL });
+  await check('SEC ON: "What did Estée Lauder say about its main risks?" (no year, Step 5 goal fact_lookup) -> the latest 10-K (fiscal 2025): its risk text is added AFTER the news (module sec, tagged "Estée Lauder", dated at the END of its fiscal year, sec.gov link); the money table is left out; the news items are unchanged', async () => {
+    const on = await go({ on: true, inputs: EL, u: { primary_goal: 'fact_lookup' } });
+    const off = await go({ on: false, inputs: EL, u: { primary_goal: 'fact_lookup' } });
     const s = secOf(on);
     const all = on.results.T1.output.items;
     const firstSec = all.findIndex((it) => it.module === 'sec');
@@ -5335,6 +5335,32 @@ async function testSecInChat() {
     const n = s.filter((it) => it.sec.kind === 'number');
     return (n.length === 1 && n[0].text === 'Estée Lauder Companies revenue, fiscal year ended June 2024: 15,608 million USD (15.6 billion USD) (SEC 10-K filed 2024-08-19).' && n[0].date === '2024-06-30'
       && s.every((it) => it.sec.fiscal_year === 2024)) || s.map((it) => [it.source_id, it.text]);
+  });
+  await check('Test dashboard (4 Dec): "Estée Lauder revenue for the last 2 years" (Step 5: from Dec 2024, kind relative_period) -> BOTH latest fiscal years held (2024 and 2025; before: only 2025, the year ended June 2024 is outside the calendar window); must not change: "last 12 months", "past year" and "2025" keep their dates', async () => {
+    const r = (text, from, to, kind = 'relative_period') => ({ from, to, ranges: [{ text, kind, from, to }] });
+    const ask = (q, time) => go({ on: true, inputs: EL, u: { question_text: q, primary_goal: 'fact_lookup', metrics: ['revenue'], time } });
+    const years = (o) => secOf(o).filter((it) => it.sec.kind === 'number').map((it) => it.sec.fiscal_year).sort().join();
+    const two = await ask('Estée Lauder revenue for the last 2 years', r('last 2 years', '2024-12-05', '2026-12-04'));
+    const words = await ask('Estée Lauder revenue for the past two fiscal years', r('past two fiscal years', '2024-12-05', '2026-12-04'));
+    const m12 = await ask('Estée Lauder revenue in the last 12 months', r('last 12 months', '2025-12-05', '2026-12-04'));
+    const py = await ask('Estée Lauder revenue in the past year', r('past year', '2025-07-01', '2026-06-30'));
+    const y25 = await ask('Estée Lauder revenue in 2025', r('2025', '2025-01-01', '2025-12-31', 'year'));
+    const L = require('../modules/dynamicRag/secInChat').lastYearsAsked;
+    return (years(two) === '2024,2025' && years(words) === '2024,2025' && years(m12) === '' && years(py) === '' && years(y25) === '2025'
+      && L(r('last 4 years', 'a', 'b')) === 4 && L({ ranges: [{ text: 'last 4 years', kind: 'relative_period' }, { text: '2025', kind: 'year' }] }) === null && L(null) === null)
+      || { two: years(two), words: years(words), m12: years(m12), py: years(py), y25: years(y25) };
+  });
+  await check('J&J (4 Dec): a year ending 1 January 2023 is fiscal 2022: "revenue in 2022" picks it (never the year ended 2 January 2022), "in 2023" picks only the year ended 31 Dec 2023; must not change: Estée Lauder (June) and Delta (31 Dec) years', async () => {
+    const yp = require('../modules/dynamicRag/secInChat').yearsInPeriod;
+    const held = [
+      { fiscal_year: 2023, period_end: '2023-12-31' }, { fiscal_year: 2022, period_end: '2023-01-01' }, { fiscal_year: 2021, period_end: '2022-01-02' },
+    ];
+    const y = (from, to) => yp(held, { from, to }).map((f) => f.period_end).join();
+    const el = [{ fiscal_year: 2025, period_end: '2025-06-30' }, { fiscal_year: 2024, period_end: '2024-06-30' }];
+    return (y('2022-01-01', '2022-12-31') === '2023-01-01' && y('2023-01-01', '2023-12-31') === '2023-12-31' && y('2021-01-01', '2021-12-31') === '2022-01-02'
+      && yp(el, { from: '2024-01-01', to: '2024-12-31' }).map((f) => f.fiscal_year).join() === '2024'
+      && yp([{ fiscal_year: 2024, period_end: '2024-12-31' }], { from: '2024-01-01', to: '2024-12-31' }).length === 1)
+      || [y('2022-01-01', '2022-12-31'), y('2023-01-01', '2023-12-31'), y('2021-01-01', '2021-12-31')];
   });
   await check('doccheck #21 (3 Dec): "How did Apple iOS changes affect Estée Lauder\'s advertising revenue?" (a trend plan) -> NO stored numbers (a PART of revenue; ours are whole-company totals), noted; the 10-K text is still searched; "Estée Lauder revenue trend" still gets every year (must not change)', async () => {
     const part = await go({ on: true, inputs: EL, u: { question_text: "How did Apple iOS changes affect Estée Lauder's advertising revenue?", primary_goal: 'trends', metrics: ['advertising revenue'] } });
@@ -5403,7 +5429,7 @@ async function testSecInChat() {
       { task_id: 'T2', capability: 'retrieve_data', inputs: { query: 'Estée Lauder risks', modules: ['policy'], ...EL }, depends_on: [] },
     ];
     const out = await go({ on: true, tasks: jobs });
-    return (textSearches === 2 && secOf(out, 'T1').length === 1 && secOf(out, 'T2').length === 1) || { textSearches };
+    return (textSearches === 2 && secOf(out, 'T1').length >= 1 && secOf(out, 'T1').length === secOf(out, 'T2').length) || { textSearches, t1: secOf(out, 'T1').length, t2: secOf(out, 'T2').length };
   });
   await check('SEC ON: the SEC data cannot be read (PROD has no SEC tables) -> the search is still "done" with the same news, and a note says so (never a crash)', async () => {
     const on = await go({ on: true, inputs: EL, secOpts: { fail: true } });
@@ -5422,19 +5448,21 @@ async function testSecInChat() {
     return (m(withSec, 'policy') === 25 && m(withSec, 'custom') === 2 && m(withSec, 'sec', 'number') === 3 && m(withSec, 'sec', 'text') === 4 && withSec.left_out === 5 + 2
       && eq(without.items.map((it) => it.source_id), [...news.slice(0, 25), ...docs].map((it) => it.source_id)) && without.left_out === 5) || { withSec: withSec.items.length, without: without.items.length };
   });
-  await check('seccheck #22 / #23 (3 Dec): a framework question (SWOT / PESTLE / Five Forces) gives the AI up to 10 SEC text pieces (its headings need the 10-K facts); every other goal keeps 4 (must not change)', async () => {
+  await check('seccheck #22 / #23 (3 Dec; 4 Dec: 15, and a risk analysis too): a framework question (SWOT / PESTLE / Five Forces) or a risk analysis gives the AI up to 15 SEC text pieces; every other goal keeps 4 (must not change)', async () => {
     const n = (k) => ({ source_id: `sec:t${k}`, module: 'sec', sec: { kind: 'text' } });
-    const secText = Array.from({ length: 12 }, (_, k) => n(k));
+    const secText = Array.from({ length: 20 }, (_, k) => n(k));
     const fw = runner.pickWithDocs([secText], 25, 8, runner.secMaxFor({ primary_goal: 'framework' }));
-    const other = runner.pickWithDocs([secText], 25, 8, runner.secMaxFor({ primary_goal: 'risks' }));
+    const risks = runner.pickWithDocs([secText], 25, 8, runner.secMaxFor({ primary_goal: 'risks' }));
+    const other = runner.pickWithDocs([secText], 25, 8, runner.secMaxFor({ primary_goal: 'fact_lookup' }));
     const named = runner.secMaxFor({ primary_goal: 'summary', question_text: 'PESTLE analysis of Delta Air Lines' });
-    return (fw.items.length === 10 && other.items.length === 4 && runner.secMaxFor(null) === 4 && named === 10) || { fw: fw.items.length, other: other.items.length, named };
+    return (fw.items.length === 15 && risks.items.length === 15 && other.items.length === 4 && runner.secMaxFor(null) === 4 && named === 15) || { fw: fw.items.length, risks: risks.items.length, other: other.items.length, named };
   });
-  await check('seccheck #22 / #23 (3 Dec, round 2): a question NAMING a framework ("PESTLE analysis of Estée Lauder", Step 5 goal "summary") reads the business / risks / MD&A pieces by closeness with no meaning floor: a piece at 0.20 (Item 7) is used; must not change: "What are the main risks for Estée Lauder?" never uses it', async () => {
+  await check('seccheck #22 / #23 (3 Dec, round 2; 4 Dec risks): a question NAMING a framework ("PESTLE analysis of Estée Lauder", Step 5 goal "summary") or a RISK analysis ("risk analysis for delta airlines" got 1 piece) reads the business / risks / MD&A pieces by closeness with no meaning floor: a piece at 0.20 (Item 7) is used; must not change: a fact question ("What did Estée Lauder say about its main risks?", goal fact_lookup) never uses it', async () => {
     const fw = await go({ on: true, inputs: EL, u: { question_text: 'PESTLE analysis of Estée Lauder', primary_goal: 'summary' } });
-    const risks = await go({ on: true, inputs: EL });
+    const risks = await go({ on: true, inputs: EL, u: { question_text: 'risk analysis for Estée Lauder', primary_goal: 'risks' } });
+    const fact = await go({ on: true, inputs: EL, u: { primary_goal: 'fact_lookup' } });
     const has = (out) => secOf(out).some((it) => /household spending/.test(it.text || ''));
-    return (has(fw) && !has(risks)) || { fw: secOf(fw).map((it) => it.title), risks: secOf(risks).map((it) => it.title) };
+    return (has(fw) && has(risks) && !has(fact)) || { fw: secOf(fw).map((it) => it.title), risks: secOf(risks).map((it) => it.sec.section_name), fact: secOf(fact).map((it) => it.sec.section_name) };
   });
   await check('The AI reads an SEC piece as "SEC 10-K | SEC filing (US-listed company) | Estée Lauder | <company> · 10-K <fiscal year> · <section>. <text>" (whole, like documents); news lines are unchanged', async () => {
     const out = await go({ on: true, inputs: EL });
@@ -5444,7 +5472,7 @@ async function testSecInChat() {
       && newsLine === '[S2] 2026-10-01 | Market Dynamics | India | Brand X opens 40 stores. Brand X opened 40 stores.') || { line, newsLine };
   });
   await check('The answer\'s source list: the text pieces and numbers of ONE filing are ONE source (badge "SEC 10-K", the filing as title, its sec.gov link, sec details); news sources get no sec field (as before)', async () => {
-    const out = await go({ on: true, inputs: EL, u: { question_text: 'What are Estée Lauder risks and revenue?', metrics: ['revenue'] } });
+    const out = await go({ on: true, inputs: EL, u: { question_text: 'What are Estée Lauder risks and revenue?', metrics: ['revenue'], primary_goal: 'fact_lookup' } });
     const book = sourceBook(out);
     const s = secOf(out);
     const nums = book.nums(s.map((it) => it.source_id));
@@ -5453,6 +5481,47 @@ async function testSecInChat() {
     const news = firstNews && book.list[book.nums([firstNews.source_id])[0] - 1];
     return (s.length === 2 && nums.length === 1 && src.module_name === 'SEC 10-K' && src.title === 'Estée Lauder Companies · 10-K fiscal year ended June 2025' && /el-20250630\.htm$/.test(src.url)
       && src.sec.ticker === 'EL' && src.sec.fiscal_year === 2025 && news && !('sec' in news)) || { nums, src, s: s.map((x) => x.source_id) };
+  });
+
+  // 4 Dec (Sneha, "pestle analysis for pharma industry" used no 10-K)
+  const si = require('../modules/dynamicRag/secInChat');
+  await check('Industry asked (4 Dec): the words before "industry" / "sector" / "market" ("pestle analysis for pharma industry" -> "pharma", "risk analysis for the cosmetics industry" -> "cosmetics", "Five Forces of the US airline sector" -> "us airline"); a Step 5 industry the user typed; must not change: a company framework ("swot analysis for estee lauder") or a Step 5 industry not typed -> none', async () => (
+    si.industryAsked({ question_text: 'pestle analysis for pharma industry' }) === 'pharma'
+    && si.industryAsked({ question_text: 'risk analysis for the cosmetics industry' }) === 'cosmetics'
+    && si.industryAsked({ question_text: 'Five Forces of the US airline sector' }) === 'us airline'
+    && si.industryAsked({ question_text: 'SWOT of airlines', industries: ['Airlines'] }) === 'Airlines'
+    && si.industryAsked({ question_text: 'swot analysis for estee lauder' }) === null
+    && si.industryAsked({ question_text: 'swot analysis for us', industries: ['Cosmetics'] }) === null
+  ) || [si.industryAsked({ question_text: 'pestle analysis for pharma industry' }), si.industryAsked({ question_text: 'Five Forces of the US airline sector' })]);
+  const withAi = async (fn, tickers = ['EL']) => {
+    const asked = [];
+    runner.usePrompts((id) => `PROMPT ${id}\nINDUSTRY {{industry}}\nLIST {{company_list}}`);
+    runner.useAi(async (messages) => { asked.push(messages[0].content); return JSON.stringify({ tickers, reasoning: 'main business' }); });
+    try { return { out: await fn(), asked }; } finally { runner.useAi(null); runner.usePrompts(null); }
+  };
+  const INDUSTRY_U = { question_text: 'pestle analysis for cosmetics industry', primary_goal: 'framework', companies: [] };
+  await check('Industry framework (4 Dec): "pestle analysis for cosmetics industry" (no company named) -> ONE AI pick of the industry\'s companies (the ranking pick), the largest by revenue (Estée Lauder) -> its 10-K TEXT is added to the search naming no company (no stored number), noted; the news are the same as with SEC off', async () => {
+    const { out, asked } = await withAi(() => go({ on: true, inputs: { companies: [] }, u: INDUSTRY_U }));
+    const off = await go({ on: false, inputs: { companies: [] }, u: INDUSTRY_U });
+    const s = secOf(out);
+    const note = String(out.results.T1.output.note || '');
+    return (asked.length === 1 && asked[0].includes('INDUSTRY cosmetics') && s.length >= 1 && s.every((it) => it.sec.ticker === 'EL' && it.sec.kind === 'text')
+      && /the 10-K text of the 1 largest cosmetics companies in our SEC data by revenue \(Estée Lauder Companies\)/.test(note) && ids(out) === ids(off)) || { asked: asked.length, s: s.map((it) => it.source_id), note };
+  });
+  await check('Industry framework (4 Dec), must not change: a company framework ("SWOT of Estée Lauder"), a non-US place ("cosmetics industry in South Korea"), a question that is no framework / risk analysis ("latest cosmetics industry news"), and SEC off -> NO pick (no AI call) and no 10-K for the industry', async () => {
+    const company = await withAi(() => go({ on: true, inputs: EL, u: { question_text: 'SWOT of Estée Lauder', primary_goal: 'framework', companies: ['Estée Lauder'] } }));
+    const korea = await withAi(() => go({ on: true, inputs: { companies: [] }, u: { ...INDUSTRY_U, question_text: 'pestle analysis for cosmetics industry in south korea', places: ['South Korea'] } }));
+    const news = await withAi(() => go({ on: true, inputs: { companies: [] }, u: { question_text: 'latest cosmetics industry news', primary_goal: 'list', companies: [] } }));
+    const reads = secReads;
+    const off = await withAi(() => go({ on: false, inputs: { companies: [] }, u: INDUSTRY_U }));
+    const pickAsked = (x) => x.asked.filter((t) => t.includes('sec_pick_industry')).length;
+    return (pickAsked(company) === 0 && pickAsked(korea) === 0 && secOf(korea.out).length === 0 && pickAsked(news) === 0 && secOf(news.out).length === 0 && reads === 0
+      && pickAsked(off) === 0 && secOf(off.out).length === 0) || { company: pickAsked(company), korea: pickAsked(korea), news: pickAsked(news), reads, off: pickAsked(off) };
+  });
+  await check('Industry framework (4 Dec): the AI pick names no company in our data -> no 10-K text, a note says so; the search is the same as with SEC off (never a crash)', async () => {
+    const { out } = await withAi(() => go({ on: true, inputs: { companies: [] }, u: INDUSTRY_U }), ['ZZZZ']);
+    const off = await go({ on: false, inputs: { companies: [] }, u: INDUSTRY_U });
+    return (secOf(out).length === 0 && /SEC: (no US-listed cosmetics company|the cosmetics companies could not be picked)/.test(String(out.results.T1.output.note || '')) && ids(out) === ids(off)) || { note: out.results.T1.output.note };
   });
 }
 
@@ -5556,12 +5625,12 @@ async function testSecRankingInChat() {
     const a = await answerer.generateAnswer(empty, wf, und, { request_id: 'r', original_query: Q }, { save: false });
     return (a.status === 'answered' && a.ai_calls === 0 && a.confidence.level === 'good' && /10-K filings/.test(a.confidence.label) && a.sections[0].kind === 'table' && /^By revenue/.test(a.summary)) || { status: a.status, calls: a.ai_calls, c: a.confidence, s: a.summary };
   });
-  await check('Charts (3 Dec): a ranking of only 2 companies (2 numbers) -> NO chart (text only: a chart needs 3 or more numbers); the table is still there', async () => {
+  await check('Charts (4 Dec, Sneha: Estée Lauder and Ulta got no chart): a ranking of only 2 companies (2 numbers) -> a BAR chart of the 2; the table is still there', async () => {
     const { out, wf, und } = await go({ on: true, q: 'top 10 airline companies by revenue' });
     const a = await answerer.generateAnswer(out, wf, und, { request_id: 'r', original_query: Q }, { aiCalls: 0, save: false });
-    return (!('charts' in a) && a.sections[0].kind === 'table') || a.charts;
+    return (a.charts && a.charts.length === 1 && a.charts[0].kind === 'bar' && a.charts[0].series[0].values.length === 2 && a.sections[0].kind === 'table') || a.charts;
   });
-  await check('Charts (3 Dec, Sneha\'s rules): made by code from stored numbers only; 3+ numbers -> a chart: one company over 5 years -> LINE (oldest first, the loss below zero); 3 companies one year -> BAR; "share" asked -> PIE (BAR when a value is below zero); revenue AND net income of the same years -> SCATTER (one point per year); 1 or 2 numbers -> NO chart', async () => {
+  await check('Charts (3 Dec, Sneha\'s rules; 4 Dec: from 2 numbers): made by code from stored numbers only; one company over 5 years -> LINE (oldest first, the loss below zero); 3 companies one year -> BAR; "share" asked -> PIE (BAR when a value is below zero); revenue AND net income of the same years -> SCATTER (one point per year, 3 or more); 2 companies -> BAR of 2; 2 years -> LINE of 2; a 2-point scatter -> no scatter; 1 number -> NO chart', async () => {
     const num = (id, ticker, company, fy, metric, value) => ({ source_id: id, module: 'sec', title: `${company} · 10-K FY${fy}`, text: 'n', date: `${fy}-06-30`, url: `https://sec.gov/${ticker}-${fy}.htm`,
       sec: { kind: 'number', ticker, company, fiscal_year: fy, metric, value } });
     const mk = (items) => ({ sources: Object.fromEntries(items.map((x) => [x.source_id, x])) });
@@ -5575,12 +5644,16 @@ async function testSecRankingInChat() {
     const scatter = ch(mk([2023, 2024, 2025].flatMap((y) => [num(`r${y}`, 'EL', EL, y, 'Revenue', { 2023: 15910e6, 2024: 15608e6, 2025: 14326e6 }[y]), num(`i${y}`, 'EL', EL, y, 'NetIncome', { 2023: 1010e6, 2024: 409e6, 2025: -1133e6 }[y])])), 'Estée Lauder revenue vs net income');
     const two = ch(mk([num('g', 'EL', EL, 2025, 'Revenue', 14326e6), num('h', 'ULTA', 'Ulta Beauty', 2025, 'Revenue', 11296e6)]), 'Compare Ulta and Estée Lauder revenue');
     const one = ch(mk([num('k', 'EL', EL, 2024, 'Revenue', 15608e6)]), 'Estée Lauder revenue 2024');
+    const twoYears = ch(mk([num('m', 'EL', EL, 2024, 'Revenue', 15608e6), num('o', 'EL', EL, 2025, 'Revenue', 14326e6)]), 'Estée Lauder revenue 2024 and 2025');
+    const twoPairs = ch(mk([2024, 2025].flatMap((y) => [num(`R${y}`, 'EL', EL, y, 'Revenue', { 2024: 15608e6, 2025: 14326e6 }[y]), num(`I${y}`, 'EL', EL, y, 'NetIncome', { 2024: 409e6, 2025: -1133e6 }[y])])), 'Estée Lauder revenue vs net income');
     return (trend.length === 1 && trend[0].kind === 'line' && eq(trend[0].labels, ['FY2021', 'FY2022', 'FY2023', 'FY2024', 'FY2025']) && eq(trend[0].series[0].values, [2875, 2408, 1010, 409, -1133]) && trend[0].sources.length === 5
       && bar.length === 1 && bar[0].kind === 'bar' && eq(bar[0].series[0].values, [14326, 11296, 84284]) && /Ulta Beauty FY2025/.test(bar[0].note)
       && pie.length === 1 && pie[0].kind === 'pie' && /not a market share/.test(pie[0].note) && negPie.length === 1 && negPie[0].kind === 'bar'
       && scatter.length === 1 && scatter[0].kind === 'scatter' && scatter[0].points.length === 3
       && scatter[0].points.some((p) => p.label === 'FY2025' && p.x === 14326 && p.y === -1133) && scatter[0].points.some((p) => p.label === 'FY2023' && p.x === 15910 && p.y === 1010)
-      && two.length === 0 && one.length === 0) || { trend, bar, pie, negPie, scatter, two, one };
+      && two.length === 1 && two[0].kind === 'bar' && eq(two[0].series[0].values, [14326, 11296]) && one.length === 0
+      && twoYears.length === 1 && twoYears[0].kind === 'line' && eq(twoYears[0].series[0].values, [15608, 14326])
+      && !twoPairs.some((c) => c.kind === 'scatter')) || { trend, bar, pie, negPie, scatter, two, one, twoYears, twoPairs };
   });
   await check('Charts (3 Dec): the chart is drawn as a PNG picture (base64) in the answer, with its 10-K sources as Key Signals; a drawing that fails keeps the numbers and says so (never breaks the answer)', async () => {
     const num = (id, ticker, company, fy, metric, value) => ({ source_id: id, module: 'sec', title: `${company} 10-K FY${fy}`, text: `${company} ${metric} FY${fy}`, date: `${fy}-06-30`, url: `https://sec.gov/${ticker}-${fy}.htm`,
@@ -5914,6 +5987,33 @@ async function testStep9Ai() {
     const r = out.results.T2;
     return (r.status === 'done' && r.output.findings.length === 0 && /no evidence/.test(r.output.note) && aiCalls === 0 && out.ai.used === 0) || r;
   });
+  await check('Risks under risk headings (4 Dec, Sneha): "Legal" / "Regulatory" -> "Regulatory and legal", "Competition" -> "Market and competition", a heading of the AI\'s own ("Geopolitical") kept after the fixed ones; at most 5 risks under one heading; the fixed headings with no risk are said under "Not found" (never empty headings); must not change: risks with no heading stay one list', async () => {
+    const leg = (t, k) => ({ risk: `UAE paraben ban number ${k} raises reformulation costs`, heading: 'Legal', why_it_matters: 'products must change', sources: [code(t, 'UAE bans parabens')] });
+    replies = { [P('analyse_risks')]: (t) => J({ risks: [
+      { risk: 'Kuwait labelling rules may change packaging', heading: 'Geopolitical', why_it_matters: 'labels must change', sources: [code(t, 'Kuwait labelling')] },
+      { risk: 'Halal rules in Saudi Arabia add certification costs', heading: 'Regulatory risk', why_it_matters: 'costs rise', sources: [code(t, 'Saudi Arabia sets halal')] },
+      { risk: 'Lancôme opening stores raises competition', heading: 'Competition', why_it_matters: 'share may fall', sources: [code(t, 'Lancôme opens')] },
+      ...[1, 2, 3, 4, 5].map((k) => leg(t, k)),
+    ] }) };
+    const out = await go([search('T1'), job('T2', 'analyse_risks', { evidence: ['T1.output'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
+    const o = out.results.T2.output;
+    const hs = o.findings.map((f) => f.heading);
+    const lim = JSON.stringify(out.results.T3.output.limitations || []);
+    replies = { [P('analyse_risks')]: (t) => J({ risks: [{ risk: 'Halal rules in Saudi Arabia add certification costs', why_it_matters: 'costs rise', sources: [code(t, 'Saudi Arabia sets halal')] }] }) };
+    const flat = (await go([search('T1'), job('T2', 'analyse_risks', { evidence: ['T1.output'] }, ['T1'])])).results.T2.output;
+    return (hs.filter((h) => h === 'Regulatory and legal').length === 5 && hs.indexOf('Market and competition') > hs.lastIndexOf('Regulatory and legal') && hs[hs.length - 1] === 'Geopolitical'
+      && o.removed.reasons['more than 5 risks under one heading'] === 1
+      && J(o.quiet_headings) === J(['Operations and supply chain', 'Financial', 'Technology and cyber', 'Reputation and ESG'])
+      && /no risks found in your data for: Operations and supply chain, Financial, Technology and cyber, Reputation and ESG/.test(lim)
+      && flat.findings.length === 1 && !flat.findings[0].heading && !('quiet_headings' in flat)) || { hs, removed: o.removed, quiet: o.quiet_headings, lim, flat };
+  });
+  await check('Risk heading names (4 Dec): fixed names matched by their words ("Cyber" -> "Technology and cyber", "supply chain risk" -> "Operations and supply chain", "ESG" -> "Reputation and ESG", "financial risks" -> "Financial"); an own name is kept short and clean; none -> no heading', async () => {
+    const h = runner.riskHeadingOf;
+    return (h('Cyber') === 'Technology and cyber' && h('supply chain risk') === 'Operations and supply chain' && h('ESG') === 'Reputation and ESG' && h('financial risks') === 'Financial'
+      && h('Regulatory and legal') === 'Regulatory and legal' && h('geopolitical') === 'Geopolitical' && h('{Weather & climate}') === 'Weather & climate'
+      && h('a very long risk heading name that goes on past forty letters').length <= 40 && h('') === '' && h(null) === '')
+      || [h('Cyber'), h('supply chain risk'), h('ESG'), h('financial risks'), h('geopolitical'), h('{Weather & climate}')];
+  });
   await check('AI reply not readable: asked once more (2 AI calls) and used', async () => {
     replies = { [P('analyse_risks')]: ['Sorry, here you go: risks are many', (t) => J({ risks: [{ risk: 'Halal rules', why_it_matters: 'costs', sources: [code(t, 'halal rules')] }] })] };
     const out = await go([search('T1'), job('T2', 'analyse_risks', { evidence: ['T1.output'] }, ['T1'])]);
@@ -5946,19 +6046,28 @@ async function testStep9Ai() {
     const out = await runner.runWorkflow({ status: 'approved', batches: [['T1']] }, { tasks: [search('T1')], ai_budget: 9 }, understood, { client_id: st.clientId });
     return (out.ai.budget === 8 && out.ai.kept_for_answer === 1) || out.ai;
   });
-  await check('Summarise with SWOT headings: "Strengths" = "SWOT: Strengths"; a heading not asked is removed; at most 4 points per heading; empty headings are listed', async () => {
+  await check('Summarise with SWOT headings: "Strengths" = "SWOT: Strengths"; a heading not asked is removed; at most 5 points per heading (4 Dec: 4 before); a point keeps its "why it matters" line; empty headings are listed', async () => {
     const H = ['SWOT: Strengths', 'SWOT: Weaknesses', 'SWOT: Opportunities', 'SWOT: Threats'];
     replies = { [P('summarise')]: (t) => { const s = code(t, 'UAE bans parabens'); return J({ points: [
-      { heading: 'Strengths', text: 'Strong in the UAE', sources: [code(t, 'Lancôme opens')] },
+      { heading: 'Strengths', text: 'Strong in the UAE', why: 'It gives a base for growth in the Gulf', sources: [code(t, 'Lancôme opens')] },
       { heading: 'Price', text: 'Not a heading', sources: [s] },
-      ...[1, 2, 3, 4, 5].map((k) => ({ heading: 'SWOT: Threats', text: `Threat number ${k}`, sources: [s] })),
+      ...[1, 2, 3, 4, 5, 6].map((k) => ({ heading: 'SWOT: Threats', text: `Threat number ${k}`, sources: [s] })),
     ] }); } };
     const out = await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'SWOT', headings: H }, ['T1'])]);
     const o = out.results.T2.output;
-    return (o.findings.filter((f) => f.heading === 'SWOT: Strengths').length === 1 && o.findings.filter((f) => f.heading === 'SWOT: Threats').length === 4 &&
-      J(o.empty_headings) === J(['SWOT: Weaknesses', 'SWOT: Opportunities']) && o.removed.reasons['under a heading that was not asked'] === 1 && o.removed.reasons['more than 4 points under one heading'] === 1) || o;
+    const strong = o.findings.find((f) => f.heading === 'SWOT: Strengths');
+    return (o.findings.filter((f) => f.heading === 'SWOT: Strengths').length === 1 && strong.why === 'It gives a base for growth in the Gulf' && o.findings.filter((f) => f.heading === 'SWOT: Threats').length === 5 &&
+      J(o.empty_headings) === J(['SWOT: Weaknesses', 'SWOT: Opportunities']) && o.removed.reasons['under a heading that was not asked'] === 1 && o.removed.reasons['more than 5 points under one heading'] === 1) || o;
   });
-  await check('seccheck q21-23 steps (3 Dec): a summary under fixed headings gets reply room for 4 points per heading (SWOT 4 headings: 1600, PESTLE 6: 2400; a plain summary keeps 1200); a reply CUT OFF after the first heading says the other headings are "not covered", never "no news found"', async () => {
+  await check('Summarise (4 Dec, Sneha: "very less points"): the points were cut at 12 for the WHOLE answer (PESTLE: about 2 per heading); now 5 under EACH heading: 6 headings x 3 points = 18 kept; must not change: a summary with no headings keeps at most 12', async () => {
+    const H6 = ['Political', 'Economic', 'Social', 'Technological', 'Legal', 'Environmental'];
+    replies = { [P('summarise')]: (t) => { const s = code(t, 'UAE bans parabens'); return J({ points: H6.flatMap((h) => [1, 2, 3].map((k) => ({ heading: h, text: `${h} point number ${k} about rules`, sources: [s] }))) }); } };
+    const six = (await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'PESTLE', headings: H6 }, ['T1'])])).results.T2.output;
+    replies = { [P('summarise')]: (t) => { const s = code(t, 'UAE bans parabens'); return J({ points: Array.from({ length: 15 }, (_, k) => ({ text: `Plain point number ${k + 1} about the UAE rules`, sources: [s] })) }); } };
+    const flat = (await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'the question' }, ['T1'])])).results.T2.output;
+    return (six.findings.length === 18 && H6.every((h) => six.findings.filter((f) => f.heading === h).length === 3) && flat.findings.length <= 12) || { six: six.findings.length, flat: flat.findings.length, r: six.removed };
+  });
+  await check('seccheck q21-23 steps (3 Dec; 4 Dec: 5 points with a why line): a summary under fixed headings gets reply room per heading (SWOT 4 headings: 3000, PESTLE 6: 4500; a plain summary keeps 1200); a reply CUT OFF after the first heading says the other headings are "not covered", never "no news found"', async () => {
     const H6 = ['Political', 'Economic', 'Social', 'Technological', 'Legal', 'Environmental'];
     const cutReply = (t) => `{"points": [{"heading": "Political", "text": "UAE bans parabens", "sources": ["${code(t, 'UAE bans parabens')}"]}, {"heading": "Economic", "text": "Half writ`;
     replies = { [P('summarise')]: [cutReply] };
@@ -5975,7 +6084,7 @@ async function testStep9Ai() {
     maxToks.length = 0;
     await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'the question' }, ['T1'])]);
     const plainTok = maxToks[0];
-    return (sixTok === 2400 && fourTok === 1600 && plainTok === 1200 && o.findings.length === 1 && J(o.empty_headings) === '[]'
+    return (sixTok === 4500 && fourTok === 3000 && plainTok === 1200 && o.findings.length === 1 && J(o.empty_headings) === '[]'
       && J(o.cut_headings) === J(H6.slice(1)) && /Economic was not covered/.test(lim) && !/no news found for Economic/.test(lim)) || { sixTok, fourTok, plainTok, o: { f: o.findings.length, e: o.empty_headings, c: o.cut_headings }, lim };
   });
   await check('Compare: each side only its own news (A1 / B1); a cell using the other side\'s news is emptied; a row with no news for any side is removed; a side with no news is listed and its cells stay empty', async () => {
@@ -6219,6 +6328,29 @@ async function testStep9Ai() {
     const st = (o) => o.results.T3.output;
     return ([fut, now, past].every((o) => st(o).status !== 'insufficient' && !(st(o).removed.reasons || {})['every source is outside the dates asked'])) || [st(fut), st(now), st(past)];
   });
+  await check('Evidence check (4 Dec, "apple revenue for the last 4 years"): a 10-K number picked as one of "the last 2 years" held (fiscal year ended June 2024, before the calendar window of Dec 2024) is KEPT, not removed as "outside the dates asked"; must not change: a news item outside the dates is still removed', async () => {
+    const sec = require('../modules/dynamicRag/secSources');
+    sec.useSecStore({
+      readCompanies: async () => [{ id: 1, ticker: 'EL', cik: '1001250', company_name: 'Estée Lauder Companies (The)', sector: 'Consumer Staples', sic_description: 'Perfumes, Cosmetics & Other Toilet Preparations' }],
+      readFacts: async ({ years }) => [2024, 2025].filter((y) => !years || years.includes(y)).map((y) => ({ ticker: 'EL', fiscal_year: y, metric_name: 'Revenue', metric_value: y === 2024 ? 15608000000 : 14326000000, unit: 'USD', filing_id: 1 })),
+      readFilings: async ({ years }) => [2024, 2025].filter((y) => !years || years.includes(y)).map((y) => ({ company_id: 1, fiscal_year: y, filing_date: `${y}-08-19`, source_url: `https://www.sec.gov/Archives/edgar/data/1001250/a/el-${y}0630.htm` })),
+      searchPoints: async () => [], readChunks: async () => [], readChunksByWords: async () => [], countPieces: async () => 0, readVectors: async () => [], embed: async () => [1, 0, 0],
+    });
+    runner.useSecSources(true);
+    const time = { from: '2024-12-05', to: '2026-12-04', ranges: [{ text: 'last 2 years', kind: 'relative_period', from: '2024-12-05', to: '2026-12-04' }] };
+    const u = { ...understood, question_text: 'Estée Lauder revenue for the last 2 years', primary_goal: 'fact_lookup', metrics: ['revenue'], time };
+    replies = { [P('extract_facts')]: (t) => J({ facts: [
+      { about: 'revenue', text: 'Estée Lauder revenue was 15,608 million USD in fiscal 2024', sources: [code(t, 'June 2024')] },
+      { about: 'revenue', text: 'Estée Lauder revenue was 14,326 million USD in fiscal 2025', sources: [code(t, 'June 2025')] },
+    ] }) };
+    let out;
+    try {
+      out = await go([search('T1', { companies: ['Estée Lauder'], date_from: '2024-12-05', date_to: '2026-12-04' }), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['revenue'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])], { u });
+    } finally { runner.useSecSources(null); sec.useSecStore(null); }
+    const v = out.results.T3.output;
+    const kept = [...(v.supported || []), ...(v.weak || [])].map((x) => x.text).join(' | ');
+    return (/fiscal 2024/.test(kept) && /fiscal 2025/.test(kept) && !(v.removed.reasons || {})['every source is outside the dates asked']) || { kept, removed: v.removed, f: out.results.T2.output };
+  });
   await check('The same point twice when all the words of one sit inside the other ("The regulations, GSO 1943, include …" / "The new regulations, GSO 1943, include …", same source) is kept once; two launches with different numbers stay two (must not change)', async () => {
     replies = { [P('extract_facts')]: (t) => J({ facts: [
       { about: 'rules', text: 'The new regulations, GSO rules, include safety requirements', sources: [code(t, 'UAE bans parabens')] },
@@ -6341,6 +6473,17 @@ async function testStep10() {
     const next = Array.isArray(list) ? list.shift() : list;
     if (next === undefined) throw new Error(`fake AI: no reply for ${id}`);
     return typeof next === 'function' ? next(text) : next;
+  });
+  await check('Answer text (4 Dec, Sneha): risks show under their heading (bold, fixed order kept), each point with its why line; an empty framework heading says "Nothing found in your data" (the data is news, documents and 10-Ks), in the Not found list too; must not change: one side of a comparison still says "No news found"', async () => {
+    const sections = [{ title: 'Risks', kind: 'points', points: [
+      { text: 'Paraben ban raises costs', heading: 'Regulatory and legal', level: 'Medium', why: 'products must change', kind: 'interpretation', sources: [1] },
+      { text: 'Lancôme opens stores', heading: 'Market and competition', why: 'share may fall', kind: 'interpretation', sources: [2] },
+    ], empty_headings: ['Supplier power'] }];
+    const md = answerer.renderAnswer('Two risks stand out [1].', sections, { label: 'Good evidence' }, [], [], false);
+    const lims = answerer.limitsOf({ results: {} }, { limitations: ['no news found for Five Forces: Buyer power', 'no news found for Lancôme (comparison side)'] });
+    return (/\*\*Regulatory and legal\*\*\n\n- \[Medium\] Paraben ban raises costs — products must change/.test(md) && md.indexOf('**Regulatory and legal**') < md.indexOf('**Market and competition**')
+      && /\*\*Supplier power\*\*\n\n- Nothing found in your data for this\./.test(md)
+      && lims.includes('Nothing found in your data for Buyer power') && lims.includes('No news found for Lancôme (one side of the comparison)')) || { md, lims };
   });
   const saved = [];
   let saveFails = false;

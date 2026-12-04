@@ -201,8 +201,8 @@ function secRankingSentence(section, run) {
 // chart helps; the user never has to ask for one. Charts are made by CODE
 // from the stored 10-K numbers only (never the AI, never a number from a
 // news text), so a chart is always exact, and each cites its 10-Ks.
-//   - one number, or two                       -> no chart (text only)
-//   - 3 or more numbers:
+//   - one number                               -> no chart (text only)
+//   - 2 or more numbers (4 Dec; a scatter 3 or more):
 //       one company over the years             -> line
 //       companies compared (a ranking too)     -> bar
 //       "share" / "split" / "breakdown" asked  -> pie (bar when a value is below zero)
@@ -213,7 +213,11 @@ function secRankingSentence(section, run) {
 // points: [{ label, x, y }], x_label, y_label, sources: [n], note }
 // (values in million USD); the picture is drawn by chartImage.js.
 const CHART_MAX = 3;
-const CHART_MIN_NUMBERS = 3;
+// 4 Dec (Sneha, "top 5 cosmetics companies": Estée Lauder and Ulta, no
+// chart): 2 numbers already make a bar / line chart (2 companies or 2
+// years); a scatter still needs 3 points; 1 number stays text only
+const CHART_MIN_NUMBERS = 2;
+const SCATTER_MIN_POINTS = 3;
 const METRIC_WORD = { Revenue: 'Revenue', NetIncome: 'Net income', TotalAssets: 'Total assets' };
 const SHARE_ASKED = /\b(share|shares|composition|split|breakdown|portion|proportion|percentage)\b/i;
 const toMillions = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) / 1e6));
@@ -250,7 +254,7 @@ function chartsOf(run, book, ranking, question) {
       const other = nums.find((x) => x.sec.metric === m2 && x.sec.company === it.sec.company && x.sec.fiscal_year === it.sec.fiscal_year);
       if (other) pairs.push({ a: it, b: other });
     }
-    if (pairs.length >= CHART_MIN_NUMBERS) {
+    if (pairs.length >= SCATTER_MIN_POINTS) {
       const oneCompany = new Set(pairs.map((p) => p.a.sec.company)).size === 1;
       charts.push({
         id: `sec-${m1}-${m2}-scatter`, kind: 'scatter', unit: 'million USD',
@@ -288,8 +292,8 @@ function chartsOf(run, book, ranking, question) {
       }
     }
   }
-  // one or two numbers: text only, no chart
-  return charts.filter((c) => countNumbers(c) >= CHART_MIN_NUMBERS).slice(0, CHART_MAX);
+  // one number: text only, no chart
+  return charts.filter((c) => countNumbers(c) >= (c.kind === 'scatter' ? SCATTER_MIN_POINTS : CHART_MIN_NUMBERS)).slice(0, CHART_MAX);
 }
 
 function buildSections(run, workflow, book) {
@@ -530,7 +534,9 @@ function limitsOf(run, evidence) {
     if (m && foundSome.has(m[1])) continue;
     if (m) { out.push(`The ${plainJob(m[1])} step found nothing to report`); continue; }
     m = l.match(/^no news found for (.+?)( \(comparison side\))?$/);
-    if (m) { out.push(`No news found for ${m[1].replace(/^\w+: /, '')}${m[2] ? ' (one side of the comparison)' : ''}`); continue; }
+    // (4 Dec: a heading says "Nothing found in your data": news, documents and 10-Ks)
+    // ("Five Forces: Buyer power" -> "Buyer power": the framework name before the colon)
+    if (m) { out.push(m[2] ? `No news found for ${m[1].replace(/^\w+: /, '')} (one side of the comparison)` : `Nothing found in your data for ${m[1].replace(/^[\w ]{1,20}: /, '')}`); continue; }
     out.push(l);
   }
   for (const r of Object.values(run.results || {})) {
@@ -1174,4 +1180,4 @@ async function saveAnswer(request, status, content, payload) {
   }
 }
 
-module.exports = { generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf };
+module.exports = { generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf };

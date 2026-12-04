@@ -25,9 +25,10 @@
 
 const {
   SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_ITEM_CHARS, SEC_TIMEOUT_MS, SEC_MAX_COMPANIES, SEC_PIECES_PER_COMPANY, SEC_RANK_TIMEOUT_MS,
+  SEC_DEEP_PIECES_PER_COMPANY, SEC_INDUSTRY_LEADERS, SEC_LEADERS_WAIT_MS,
 } = require('./chatConfig');
 const sec = require('./secSources');
-const { isFrameworkQuestion } = require('./capabilityRegistry');
+const { isFrameworkQuestion, isDeepQuestion, FRAMEWORKS } = require('./capabilityRegistry');
 
 const cut = (t, n) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 function cutAtWord(text, n) {
@@ -106,11 +107,33 @@ function yearsHeld(filings, ticker) {
   return [...filings.values()].filter((f) => f.ticker === ticker).sort((a, b) => b.fiscal_year - a.fiscal_year);
 }
 // The years whose fiscal year ENDS inside the period asked
+// 4 Dec (test dashboard, "apple revenue for the last 4 years" gave 3
+// years): "last 4 years" counted back from TODAY (Dec 2022 - Dec 2026)
+// misses the fiscal year ended Sep 2022, and the 10-K of the year still
+// running is not filed yet. A 10-K covers a fiscal year, so "the last N
+// years" is the N latest fiscal years we hold. Only when every date of the
+// question is such a "last / past N years" phrase (Step 5 relative_period);
+// "last 12 months", "last year", "2025", "since 2022" keep their dates.
+const SMALL_NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+function lastYearsAsked(time) {
+  const ranges = (time && time.ranges) || [];
+  if (!ranges.length) return null;
+  let n = null;
+  for (const r of ranges) {
+    const m = r.kind === 'relative_period' && String(r.text || '').toLowerCase().trim()
+      .match(/^(?:last|past|previous)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:fiscal\s+|financial\s+)?years?$/);
+    if (!m) return null;
+    n = Math.max(n || 0, Number(m[1]) || SMALL_NUMBERS[m[1]]);
+  }
+  return n;
+}
 function yearsInPeriod(held, time) {
+  const lastN = lastYearsAsked(time);
+  if (lastN) return held.slice(0, lastN);
   const from = time && time.from ? day(time.from) : null;
   const to = time && time.to ? day(time.to) : null;
   return held.filter((f) => {
-    const end = f.period_end || `${f.fiscal_year}-12-31`;
+    const end = sec.yearEndDay(f.period_end) || `${f.fiscal_year}-12-31`;
     return !(from && end < from) && !(to && end > to);
   });
 }
@@ -186,10 +209,18 @@ function withTimeLimit(promise, ms) {
  * @param {object} p { inputs (the search job), understood (Step 5), searchWords (the job's search words) }
  * @returns {{ items: object[], notes: string[] }}
  */
-async function secItemsFor({ inputs, understood, searchWords }) {
+async function secItemsFor({ inputs, understood, searchWords, leaders = null }) {
   const u = understood || {};
   const notes = [];
   let askedNames = [...new Set((inputs.companies || []).filter(Boolean))];
+  // 4 Dec (Sneha, "pestle analysis for pharma industry" used no 10-K): a
+  // framework or risk analysis of an INDUSTRY with no company named reads
+  // the 10-K text of the industry's largest companies (industryLeadersFor)
+  // (the hook passes leaders only for a search naming no company, in a
+  // question with no ticker typed; no stored numbers are added for them)
+  if (!askedNames.length && leaders && leaders.length) {
+    return readCompanies(leaders.map((c) => ({ company: c, asked: sec.displayName(c), tickers: [c.ticker] })), { u, searchWords, notes, numbers: false });
+  }
   // 3 Dec (seccheck #36, "AAPL net income 2024"): a ticker typed in capitals
   // counts when the search names no company (Step 5 did not list it)
   if (!askedNames.length) {
@@ -209,6 +240,13 @@ async function secItemsFor({ inputs, understood, searchWords }) {
   const companies = found.found.slice(0, SEC_MAX_COMPANIES);
   if (found.found.length > companies.length) notes.push(`SEC: only the first ${SEC_MAX_COMPANIES} companies were read (${found.found.length} named)`);
 
+  return readCompanies(companies, { u, searchWords, notes, numbers: true });
+}
+
+// The SEC items of the companies found: their stored numbers asked (only
+// for companies the question names: numbers = true) and their filing text.
+// 4 Dec: the companies are read side by side (an industry framework reads 3).
+async function readCompanies(companies, { u, searchWords, notes, numbers }) {
   const question = String(u.question_text || u.question_typed || '').trim();
   // the whole-company numbers asked (a part, "advertising revenue", is not one)
   // (seccheck #19, 3 Dec: the name words of EVERY company of the question,
@@ -216,24 +254,27 @@ async function secItemsFor({ inputs, understood, searchWords }) {
   const allNames = [...companies.flatMap((f) => [f.asked, f.company.company_name, ...f.tickers]),
     ...(u.companies || []).flatMap((x) => (typeof x === 'string' ? [x] : [x && x.name, x && x.matched && x.matched.name]))].filter(Boolean);
   const asked = wholeMetricsOf(question, allNames);
-  const metrics = question ? asked.metrics : sec.metricsOf(u.metrics || []);
-  if (asked.parts.length) notes.push(`SEC: "${asked.parts.join('", "')}" is a part of the company's number; the 10-K numbers we hold are whole-company totals, so they were not added`);
-  if (asked.partOfYear) notes.push(`SEC: a part of the year is asked ("${asked.partOfYear}"); the 10-K numbers we hold are for whole fiscal years, so they were not added`);
+  const metrics = !numbers ? [] : question ? asked.metrics : sec.metricsOf(u.metrics || []);
+  if (numbers && asked.parts.length) notes.push(`SEC: "${asked.parts.join('", "')}" is a part of the company's number; the 10-K numbers we hold are whole-company totals, so they were not added`);
+  if (numbers && asked.partOfYear) notes.push(`SEC: a part of the year is asked ("${asked.partOfYear}"); the 10-K numbers we hold are for whole fiscal years, so they were not added`);
   const goals = [u.primary_goal, ...(u.secondary_goals || [])];
   const trend = goals.some((g) => TREND_GOALS.includes(g)) || TREND_WORDS.test(question);
   const timeAsked = u.time && (u.time.from || u.time.to) ? u.time : null;
   const filings = await sec.readFilings({ companies: companies.map((f) => f.company) });
 
-  const items = [];
-  for (const f of companies) {
+  const deep = isDeepQuestion(u);
+  const perCompany = deep ? SEC_DEEP_PIECES_PER_COMPANY : SEC_PIECES_PER_COMPANY;
+  const one = async (f) => {
+    const items = [];
+    const notes = [];
     const c = f.company;
     const name = sec.displayName(c);
     const held = yearsHeld(filings, c.ticker);
-    if (!held.length) { notes.push(`SEC: no 10-K of ${name} is in our data`); continue; }
+    if (!held.length) { notes.push(`SEC: no 10-K of ${name} is in our data`); return { items, notes }; }
     const inPeriod = timeAsked ? yearsInPeriod(held, timeAsked) : null;
     if (timeAsked && !inPeriod.length) {
       notes.push(`SEC: no 10-K of ${name} for the period asked (the latest in our data is the ${sec.fiscalLabel(held[0].fiscal_year, held[0].period_end)})`);
-      continue;
+      return { items, notes };
     }
     const textFiling = timeAsked ? inPeriod[0] : held[0];
     // two different numbers asked ("revenue vs net income"): every year held
@@ -262,20 +303,36 @@ async function secItemsFor({ inputs, understood, searchWords }) {
       text: framework ? (searchWords || question) : (question || searchWords), wordsText: searchWords || question, names: [f.asked, c.company_name],
       ticker: c.ticker, year: textFiling.fiscal_year, goal: framework ? 'framework' : u.primary_goal,
     }));
-    r.pieces.slice(0, SEC_PIECES_PER_COMPANY).forEach((p) => items.push(textItem(p, c, textFiling, f.asked)));
+    r.pieces.slice(0, perCompany).forEach((p) => items.push(textItem(p, c, textFiling, f.asked)));
     const k = r.counts;
     const left = [k.tables && `${k.tables} money tables`, k.missingText && `${k.missingText} with no text`, k.tooFar && `${k.tooFar} not close enough`].filter(Boolean);
-    notes.push(`SEC: ${Math.min(r.pieces.length, SEC_PIECES_PER_COMPANY)} text pieces of the 10-K of ${name} (${sec.fiscalLabel(textFiling.fiscal_year, textFiling.period_end)})${left.length ? `, left out: ${left.join(', ')}` : ''}`);
-  }
-  return { items, notes };
+    notes.push(`SEC: ${Math.min(r.pieces.length, perCompany)} text pieces of the 10-K of ${name} (${sec.fiscalLabel(textFiling.fiscal_year, textFiling.period_end)})${left.length ? `, left out: ${left.join(', ')}` : ''}`);
+    return { items, notes };
+  };
+  const done = await Promise.all(companies.map(one));
+  return { items: done.flatMap((d) => d.items), notes: [...notes, ...done.flatMap((d) => d.notes)] };
 }
 
 /**
  * The hook: the news (and documents) result + SEC items. Never throws.
  */
-async function addSecSources(out, inputs, ctx, searchWords) {
+async function addSecSources(out, inputs, ctx, searchWords, { industryOnly = false } = {}) {
   try {
-    const { items, notes } = await withTimeLimit(secItemsFor({ inputs, understood: ctx.understood, searchWords }), SEC_TIMEOUT_MS);
+    // 4 Dec: a search of an industry framework / risk analysis (no company
+    // named) waits for the industry's largest companies (picked once per
+    // question, next to the jobs); none picked = the search as before
+    let leaders = null;
+    const leadNotes = [];
+    if (industryOnly) {
+      const got = ctx.secIndustry ? await withTimeLimit(ctx.secIndustry, SEC_LEADERS_WAIT_MS).catch(() => ({ companies: [], notes: ['SEC: the largest companies of the industry were not picked in time, so no 10-K text was added to this search'] })) : null;
+      if (!got) return out;
+      leadNotes.push(...(got.notes || []));
+      if (!(got.companies || []).length) return leadNotes.length ? { ...out, note: [out.note, ...leadNotes].filter(Boolean).join('; ') } : out;
+      leaders = got.companies;
+    }
+    const found = await withTimeLimit(secItemsFor({ inputs, understood: ctx.understood, searchWords, leaders }), SEC_TIMEOUT_MS);
+    const items = found.items;
+    const notes = [...leadNotes, ...found.notes];
     if (!items.length && !notes.length) return out;
     return {
       ...out,
@@ -491,6 +548,63 @@ async function rankingFor({ understood, askAI }) {
 }
 
 /** The ranking with its own time limit; never throws. */
+// 4 Dec (Sneha): the industry a framework / risk analysis is about, when it
+// names no company ("pestle analysis for pharma industry" -> "pharma"): the
+// words just before "industry" / "sector" / "market", back to a small
+// grammar word or a framework word; else a Step 5 industry the user typed
+const INDUSTRY_WORD = /\b(industry|industries|sector|sectors|market|markets)\b/i;
+const BEFORE_INDUSTRY_STOP = new Set(['for', 'of', 'the', 'a', 'an', 'in', 'on', 'about', 'to', 'and', 'our', 'my', 'whole', 'entire', 'analysis', 'analyse', 'analyze', 'risk', 'risks', 'do', 'give', 'me', 'make', 'write', 'show',
+  ...FRAMEWORKS.flatMap((f) => [...f.words, ...plainWords(f.name)])]);
+function industryAsked(understood) {
+  const u = understood || {};
+  const q = String(u.question_text || u.question_typed || '');
+  const m = q.match(INDUSTRY_WORD);
+  if (m) {
+    const before = plainWords(q.slice(0, m.index));
+    const words = [];
+    for (let k = before.length - 1; k >= 0 && !BEFORE_INDUSTRY_STOP.has(before[k]) && words.length < 3; k--) words.unshift(before[k]);
+    if (words.length) return words.join(' ');
+  }
+  const typedWords = new Set(plainWords(q).map(nounBase));
+  return [...(u.industries || []), ...(u.products || [])].map(String)
+    .find((x) => plainWords(x).length && plainWords(x).every((w) => typedWords.has(nounBase(w)))) || null;
+}
+/**
+ * The largest companies (by stored revenue) of the industry a framework or
+ * risk analysis asks about, when it names no company: picked like a ranking
+ * ("top pharma companies": the AI pick, same 1-hour memory, code checks),
+ * then the SEC_INDUSTRY_LEADERS largest. Only an AI pick is used (SEC codes
+ * picked Ecolab for cosmetics). null = not such a question.
+ * @returns {Promise<null|{ companies, industry, notes }>}
+ */
+async function industryLeadersFor({ understood, askAI }) {
+  const u = understood || {};
+  if (!isDeepQuestion(u) || (u.companies || []).length || u.all_competitors) return null;
+  const places = (u.places || []).map((p) => (typeof p === 'string' ? p : p && p.name)).filter(Boolean);
+  if (places.length && !places.some((p) => US_PLACES.test(String(p).trim()))) return null;
+  const industry = industryAsked(u);
+  if (!industry) return null;
+  const pick = await sec.pickIndustryCompanies({ industry, askAI });
+  if (pick.how !== 'ai' && pick.how !== 'ai_cached') {
+    return { companies: [], industry, notes: [`SEC: the ${industry} companies could not be picked (${pick.note || pick.how}), so no 10-K text was added`] };
+  }
+  const odd = oddPicks(pick.companies, industry, pick.products || new Map());
+  const companies = pick.companies.filter((c) => !odd.includes(c));
+  if (!companies.length) return { companies: [], industry, notes: [`SEC: no US-listed ${industry} company in our SEC data, so no 10-K text was added`] };
+  const r = await sec.rankCompanies({ companies, metric: 'Revenue', top: SEC_INDUSTRY_LEADERS });
+  const byTicker = new Map(companies.map((c) => [c.ticker, c]));
+  const leaders = r.rows.map((x) => byTicker.get(x.ticker)).filter(Boolean);
+  if (!leaders.length) return { companies: [], industry, notes: [`SEC: no stored revenue for the ${industry} companies, so no 10-K text was added`] };
+  return { companies: leaders, industry, notes: [`SEC: the 10-K text of the ${leaders.length} largest ${industry} companies in our SEC data by revenue (${leaders.map((c) => sec.displayName(c)).join(', ')}) was read for this industry`] };
+}
+async function industryLeadersForQuestion({ understood, askAI }) {
+  try {
+    return await withTimeLimit(industryLeadersFor({ understood, askAI }), SEC_RANK_TIMEOUT_MS);
+  } catch (e) {
+    return { companies: [], notes: [`SEC: the largest companies of the industry could not be picked (${String(e.message).slice(0, 120)})`] };
+  }
+}
+
 async function rankingForQuestion({ understood, askAI }) {
   try {
     return await withTimeLimit(rankingFor({ understood, askAI }), SEC_RANK_TIMEOUT_MS);
@@ -500,6 +614,7 @@ async function rankingForQuestion({ understood, askAI }) {
 }
 
 module.exports = {
-  addSecSources, secItemsFor, textItem, numberItem, moneyText, yearsInPeriod, rankingAsked, rankingFor, rankingForQuestion, oddPicks, wholeMetricsOf,
+  addSecSources, secItemsFor, textItem, numberItem, moneyText, yearsInPeriod, rankingAsked, rankingFor, rankingForQuestion, oddPicks, wholeMetricsOf, lastYearsAsked,
+  industryAsked, industryLeadersFor, industryLeadersForQuestion,
   SEC_MODULE_NAME, SEC_MAX_TO_AI,
 };

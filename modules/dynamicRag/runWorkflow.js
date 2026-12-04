@@ -36,7 +36,7 @@
  *     signal dropped is counted with its reason
  */
 
-const { getCapability, RUN_LIMITS, isFrameworkQuestion } = require('./capabilityRegistry');
+const { getCapability, RUN_LIMITS, isDeepQuestion } = require('./capabilityRegistry');
 const { standardPlace, placeCovers, placeFromAdjective, PLACES, REGION_MEMBERS } = require('../placeNames');
 const {
   MODULE_IDS, SEARCH_COLLECTION, MIN_SEARCH_SCORE, SEARCH_WIDEN, RUN_TIME_LIMIT_MS, ITEM_TEXT_CHARS,
@@ -45,7 +45,8 @@ const {
   REPORTED_LATER_DAYS, MIN_SUPPORTED, ANSWER_TEXT, POINT_SOURCES_CHECK_FROM,
   CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS,
   SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI, SEC_PICK_TOKENS,
-  AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING,
+  AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING, SUMMARISE_POINTS_PER_HEADING, SUMMARISE_MAX_POINTS,
+  RISK_HEADINGS, RISKS_PER_HEADING, RISKS_MAX, AI_RISKS_TOKENS,
 } = require('./chatConfig');
 const COMPARE_BY_CODE_POINT = ANSWER_TEXT.compare_by_code_point;
 
@@ -1129,7 +1130,12 @@ async function withSecSources(out, inputs, ctx) {
   // 3 Dec (seccheck #36, "AAPL net income 2024"): a search naming no company
   // still looks at SEC when the question has a word typed like a ticker
   // (capitals, not an English word, not a place); otherwise SEC is never read
-  if (!(inputs.companies || []).length && !tickerLikeWords(ctx && ctx.understood).length) return out;
+  // 4 Dec: ... or the question is a framework / risk analysis of an
+  // industry whose largest companies are being picked (ctx.secIndustry)
+  if (!(inputs.companies || []).length && !tickerLikeWords(ctx && ctx.understood).length) {
+    if (!(ctx && ctx.secIndustry)) return out;
+    return require('./secInChat').addSecSources(out, inputs, ctx, searchTextOf(inputs.query), { industryOnly: true });
+  }
   return require('./secInChat').addSecSources(out, inputs, ctx, searchTextOf(inputs.query));
 }
 function tickerLikeWords(u) {
@@ -1143,6 +1149,17 @@ function tickerLikeWords(u) {
 // The SEC ranking of a question (or null): runs next to the jobs; its one
 // AI call (the companies of an industry) goes through the same AI door and
 // counts in the same AI calls of the question.
+// 4 Dec: the largest companies of the industry of a framework / risk
+// analysis naming no company (or null): picked next to the jobs, its one AI
+// call (shared 1-hour memory with rankings) counted in the question's calls
+function startSecIndustry(understood, ctx) {
+  const on = secOn === null ? SEC_SOURCES_ON : secOn;
+  const u = understood || {};
+  if (!on || !isDeepQuestion(u) || (u.companies || []).length) return null;
+  const pickCtx = { ...ctx, job: { ai_calls: 0, ai_problems: [], removed_examples: [], replies: [] } };
+  const askAI = ({ industry, companyList }) => askAi('sec_pick_industry', { industry, company_list: companyList }, pickCtx, needsList('tickers'), SEC_PICK_TOKENS);
+  return require('./secInChat').industryLeadersForQuestion({ understood, askAI });
+}
 function startSecRanking(understood, ctx) {
   const on = secOn === null ? SEC_SOURCES_ON : secOn;
   if (!on) return null;
@@ -1808,7 +1825,8 @@ function pickWithDocs(lists, max, docMax = CUSTOM_MAX_TO_AI, secMax = SEC_MAX_TO
   return { items: out.items.concat(secNumbers.items, secText.items), left_out: out.left_out + secNumbers.left_out + secText.left_out };
 }
 
-const secMaxFor = (understood) => (isFrameworkQuestion(understood) ? SEC_FRAMEWORK_MAX_TO_AI : SEC_MAX_TO_AI);
+// 4 Dec: a risk analysis too (isDeepQuestion)
+const secMaxFor = (understood) => (isDeepQuestion(understood) ? SEC_FRAMEWORK_MAX_TO_AI : SEC_MAX_TO_AI);
 
 // The inputs of a job -> news items + earlier findings (nothing missing
 // silently: refs that did not finish are listed).
@@ -2293,14 +2311,21 @@ async function summarise(inputs, ctx) {
   };
   const perHeading = {};
   const findings = [];
-  for (const raw of p.points.slice(0, 12)) {
+  // 4 Dec (Sneha): "very less points": all the points were cut at 12 for the
+  // whole answer (PESTLE = about 2 per heading). Now up to
+  // SUMMARISE_POINTS_PER_HEADING under EACH heading; each point may carry a
+  // line on why it matters ("why"), checked like the point (sources, numbers)
+  const most = headings.length ? headings.length * SUMMARISE_POINTS_PER_HEADING : SUMMARISE_MAX_POINTS;
+  for (const raw of p.points.slice(0, most)) {
     let heading = '';
     if (headings.length) {
       heading = headingOf(raw && raw.heading);
       if (!heading) { count(reasons, 'under a heading that was not asked'); continue; }
-      if ((perHeading[heading] || 0) >= 4) { count(reasons, 'more than 4 points under one heading'); continue; }
+      if ((perHeading[heading] || 0) >= SUMMARISE_POINTS_PER_HEADING) { count(reasons, `more than ${SUMMARISE_POINTS_PER_HEADING} points under one heading`); continue; }
     }
-    const pt = makePoint(raw, n, ctx, reasons, { text: raw && raw.text, kind: 'fact', extra: heading ? { heading } : {} });
+    const why = cut(raw && (raw.why || raw.why_it_matters), 300);
+    const extra = { ...(heading ? { heading } : {}), ...(why ? { why } : {}) };
+    const pt = makePoint(raw, n, ctx, reasons, { text: raw && raw.text, kind: 'fact', extra });
     if (!pt) continue;
     if (heading) perHeading[heading] = (perHeading[heading] || 0) + 1;
     findings.push(pt);
@@ -2563,18 +2588,43 @@ async function analyseRisks(inputs, ctx) {
   const g = gather(inputs.evidence, ctx);
   if (nothingToWorkOn(g)) return finishAi({ findings: [] }, reasons, [NO_EVIDENCE], g);
   const n = numbered(g.items, g.findings);
-  const p = await askAi('analyse_risks', { topic: inputs.topic || 'the question', evidence: n.text }, ctx, needsList('risks'), 1000);
-  const findings = p.risks.slice(0, 8).map((x) => {
-    const f = makePoint(x, n, ctx, reasons, { text: x && x.risk, kind: 'interpretation', extra: { why_it_matters: cut(x && x.why_it_matters, 300) } });
+  // 4 Dec (Sneha): more risks (8 at most before), each under a risk heading
+  const p = await askAi('analyse_risks', { topic: inputs.topic || 'the question', evidence: n.text, risk_headings: RISK_HEADINGS.join(', ') }, ctx, needsList('risks'), AI_RISKS_TOKENS);
+  const perHeading = {};
+  const findings = p.risks.slice(0, RISKS_MAX).map((x) => {
+    const heading = riskHeadingOf(x && (x.heading || x.type || x.category));
+    if (heading && (perHeading[heading] || 0) >= RISKS_PER_HEADING) { count(reasons, `more than ${RISKS_PER_HEADING} risks under one heading`); return null; }
+    const f = makePoint(x, n, ctx, reasons, { text: x && x.risk, kind: 'interpretation', extra: { why_it_matters: cut(x && x.why_it_matters, 300), ...(heading ? { heading } : {}) } });
     if (!f) return null;
+    if (heading) perHeading[heading] = (perHeading[heading] || 0) + 1;
     // the level: the highest impact saved on its signals (never the AI's)
     const levels = f.sources.map((id) => String((ctx.sources.get(id) || {}).impact || '')).map((v) => IMPACT_ORDER.find((l) => l.toLowerCase() === v.toLowerCase())).filter(Boolean);
     const level = IMPACT_ORDER.find((l) => levels.includes(l)) || null;
     return { ...f, kind: weaker(f.kind, 'interpretation'), level };
   }).filter(Boolean);
   const rank = (l) => (l ? IMPACT_ORDER.indexOf(l) : IMPACT_ORDER.length);
-  findings.sort((a, b) => rank(a.level) - rank(b.level));
-  return finishAi({ findings: onlyAboutAsked(findings, ctx, reasons, true) }, reasons, [], g);
+  // the fixed headings in their order, then the ones the AI named (as they came), then by level
+  const named = [...new Set(findings.map((f) => f.heading).filter((h) => h && !RISK_HEADINGS.includes(h)))];
+  const headingRank = (h) => (!h ? -1 : RISK_HEADINGS.includes(h) ? RISK_HEADINGS.indexOf(h) : RISK_HEADINGS.length + named.indexOf(h));
+  findings.sort((a, b) => headingRank(a.heading) - headingRank(b.heading) || rank(a.level) - rank(b.level));
+  const kept = onlyAboutAsked(findings, ctx, reasons, true);
+  // a fixed heading with no risk: said, never shown as an empty heading
+  // (only when the risks came with headings: the prompt asks for them)
+  const quiet = kept.some((f) => f.heading) ? RISK_HEADINGS.filter((h) => !kept.some((f) => f.heading === h)) : [];
+  return finishAi({ findings: kept, ...(quiet.length ? { quiet_headings: quiet } : {}) }, reasons, [], g);
+}
+// The heading of a risk: one of RISK_HEADINGS ("legal" or "Regulatory" is
+// "Regulatory and legal"; "Cyber" is "Technology and cyber"), else the
+// AI's own short name (letters only, at most 40 characters); none = ''
+function riskHeadingOf(raw) {
+  const x = plain(raw);
+  if (!x) return '';
+  const words = x.split(' ').filter((w) => w.length >= 3 && w !== 'and' && w !== 'risk' && w !== 'risks');
+  const fixed = RISK_HEADINGS.find((h) => plain(h) === x)
+    || RISK_HEADINGS.find((h) => { const hw = plain(h).split(' ').filter((w) => w.length >= 3 && w !== 'and'); return words.length > 0 && words.every((w) => hw.includes(w)); });
+  if (fixed) return fixed;
+  const own = cut(String(raw).replace(/[^\p{L}\p{N} &,'-]+/gu, ' ').replace(/\s+/g, ' ').trim(), 40);
+  return own ? own.charAt(0).toUpperCase() + own.slice(1) : '';
 }
 
 // ── validate_evidence (code only, no AI) ─────────────────────────────────
@@ -2627,6 +2677,10 @@ async function validateEvidence(inputs, ctx) {
       const inside = (s) => {
         const d = (ctx.sources.get(s) || {}).date;
         if (!d) return true;
+        // 4 Dec: a 10-K was chosen by its FISCAL year for the period asked
+        // ("the last 4 years" = the 4 latest fiscal years we hold), so its
+        // date (the end of that fiscal year) is never "outside the dates"
+        if ((ctx.sources.get(s) || {}).module === 'sec') return true;
         const wins = (ctx.windows && ctx.windows.get(s)) || null;
         if (wins && wins.length) return wins.some((w) => !(w.from && d < w.from) && !(w.until && d > w.until));
         return !(time && time.from && d < time.from) && !(until && d > until);
@@ -2635,6 +2689,7 @@ async function validateEvidence(inputs, ctx) {
       (real.length >= 2 ? supported : weak).push({ task_id: id, text: cut(pt.text, 200), sources: real });
     }
     for (const h of o.empty_headings || []) limitations.push(`no news found for ${h}`);
+    if ((o.quiet_headings || []).length) limitations.push(`no risks found in your data for: ${o.quiet_headings.join(', ')}`);
     for (const h of o.cut_headings || []) limitations.push(`${h} was not covered (the AI reply was cut off)`);
     for (const sd of o.empty_sides || []) limitations.push(`no news found for ${sd} (comparison side)`);
     // facts about the same thing with different numbers
@@ -2698,6 +2753,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
   // 3 Dec: an SEC company ranking ("top 10 airline companies") runs NEXT TO
   // the jobs, only with DR_SEC_SOURCES=on (off: null, nothing is loaded)
   const secRanking = startSecRanking(understood, ctx);
+  ctx.secIndustry = startSecIndustry(understood, ctx);
 
   async function runOne(id) {
     const t = tasks.get(id);
@@ -2805,7 +2861,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, secMaxFor, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, secMaxFor, riskHeadingOf, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

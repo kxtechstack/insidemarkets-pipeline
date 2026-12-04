@@ -319,12 +319,34 @@ function formatMoney(value, metric) {
 // ═════════════════════════════════════════════════════════════════════════
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 // the period end from the sec.gov link ("el-20240630.htm" -> 2024-06-30)
+// 4 Dec (test dashboard): Ulta's file is "ulta-20250201x10k.htm" (letters
+// after the date), so its year end was unknown and shown as "fiscal year
+// 2025" dated 31 Dec. Letters may now follow the 8 digits; a real month and
+// day only.
 function periodEndOf(url) {
-  const m = String(url || '').match(/-(\d{4})(\d{2})(\d{2})\.htm/i);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  const m = String(url || '').match(/-(\d{4})(\d{2})(\d{2})(?:[a-z][a-z0-9_]*)?\.htm/i);
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12 || Number(m[3]) < 1 || Number(m[3]) > 31) return null;
+  return `${m[1]}-${m[2]}-${m[3]}`;
 }
-// "fiscal year ended June 2024" (or "fiscal year 2024" when the end is unknown)
+// 4 Dec (J&J, DPZ, LDOS ...): a 52/53-week year can end in the FIRST WEEK
+// of January ("jnj-20230101" = J&J's fiscal 2022). Such a year belongs to the
+// year before, as the company names it; it is matched to periods as 31 Dec
+// of that year. Any other end date is kept as it is.
+const EARLY_JANUARY_LAST_DAY = 7;
+function earlyJanuaryEnd(periodEnd) {
+  const m = String(periodEnd || '').match(/^(\d{4})-01-(\d{2})$/);
+  return m && Number(m[2]) <= EARLY_JANUARY_LAST_DAY ? { year: Number(m[1]) - 1, day: Number(m[2]), endYear: Number(m[1]) } : null;
+}
+// the day a fiscal year counts as ending, to match it to a period asked
+function yearEndDay(periodEnd) {
+  const e = earlyJanuaryEnd(periodEnd);
+  return e ? `${e.year}-12-31` : periodEnd || null;
+}
+// "fiscal year ended June 2024" (or "fiscal year 2024" when the end is
+// unknown); "fiscal year 2022 (ended 1 January 2023)" for a first-week end
 function fiscalLabel(year, periodEnd) {
+  const e = earlyJanuaryEnd(periodEnd);
+  if (e) return `fiscal year ${e.year} (ended ${e.day} January ${e.endYear})`;
   if (periodEnd) {
     const [y, mo] = periodEnd.split('-').map(Number);
     if (y && mo >= 1 && mo <= 12) return `fiscal year ended ${MONTHS[mo - 1]} ${y}`;
@@ -472,8 +494,10 @@ async function searchFilingText({ text, wordsText, names, ticker, year, goal, ve
   // 3 Dec: a framework (SWOT / PESTLE / Five Forces) keeps the closest pieces
   // of its usual sections (business, risks, MD&A) from a lower meaning
   const usualIds = new Set(usual.map((h) => String(h.id)));
+  // 4 Dec: a risk analysis too (its usual sections: risk factors, MD&A)
+  const deep = goal === 'framework' || goal === 'risks';
   const minFor = (x) => (x.held ? SEC_WORD_MIN_MEANING
-    : goal === 'framework' && usualIds.has(x.id) ? Math.min(SEC_FRAMEWORK_MIN_MEANING, SEC_MIN_MEANING) : SEC_MIN_MEANING);
+    : deep && usualIds.has(x.id) ? Math.min(SEC_FRAMEWORK_MIN_MEANING, SEC_MIN_MEANING) : SEC_MIN_MEANING);
   for (const r of wordRows) {
     const id = String(r.qdrant_point_id);
     const held = useful.filter((w) => String(r.chunk_text).toLowerCase().includes(w)).length;
@@ -716,6 +740,8 @@ module.exports = {
   latestFilingYear,
   periodEndOf,
   fiscalLabel,
+  yearEndDay,
+  earlyJanuaryEnd,
   searchFilingText,
   asTheCompany,
   searchWordsOf,
