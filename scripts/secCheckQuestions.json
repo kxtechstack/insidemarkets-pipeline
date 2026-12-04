@@ -853,10 +853,10 @@
     {
       "kind": "J. ranking by industry (main business only)",
       "q": "Top beverage companies by revenue",
+      "note": "5 Dec: PEP is not a must: more than half of PepsiCo sales are food (Frito-Lay, Quaker), so the AI may judge its largest business is not beverages (prompt rules 11 and 13); either answer is fine",
       "ranking": true,
       "rankingIncludes": [
-        "KO",
-        "PEP"
+        "KO"
       ],
       "rankingExcludes": [
         "MCD",
