@@ -43,8 +43,8 @@ const {
   SEARCH_MAX_PIECES, EXACT_READ_MAX_ROWS, TAGGED_MAX_SIGNALS, RARE_WORD_MAX_SIGNALS,
   JOB_PROMPT_IDS, AI_ITEM_CHARS, AI_MAX_FINDINGS_IN, CLUSTER_AI_MIN, ANSWER_AI_CALLS, AI_CALL_TIMEOUT_MS,
   REPORTED_LATER_DAYS, MIN_SUPPORTED, ANSWER_TEXT, POINT_SOURCES_CHECK_FROM,
-  CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS,
-  SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI, SEC_PICK_TOKENS,
+  CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS, CUSTOM_JOINED_CHARS,
+  DEEP_NEWS_MAX_TO_AI, SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI, SEC_PICK_TOKENS,
   AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING, SUMMARISE_POINTS_PER_HEADING, SUMMARISE_MAX_POINTS,
   RISK_HEADINGS, RISKS_PER_HEADING, RISKS_MAX, AI_RISKS_TOKENS, COMPARE_SAME_NEWS_SHARE,
 } = require('./chatConfig');
@@ -106,6 +106,13 @@ function realStore() {
     async searchCustom(args) {
       const { searchCustomSources } = require('../customSources/searchCustomSources');
       return searchCustomSources(args, { embed });
+    },
+    // pieces of these documents by number: [{ document_id, piece_no, page_to, text }]
+    async readCustomPieces({ clientId, documentIds, pieceNos }) {
+      const { data, error } = await supabase.from('custom_source_pieces').select('document_id, piece_no, page_to, text')
+        .eq('client_id', clientId).in('document_id', documentIds).in('piece_no', pieceNos);
+      if (error) throw new Error(error.message);
+      return data || [];
     },
     // the first pieces of these documents (their cover): [{ document_id, text }]
     async readCustomCovers({ clientId, documentIds, pieces }) {
@@ -989,6 +996,46 @@ function customToItem(hit) {
   };
 }
 
+// 5 Dec (doccheck #19, "How much money did Reality Labs lose in 2021?"):
+// the pages of the segment table were found, but the table was cut in two
+// pieces and the loss row ("Reality Labs | (10,193)") was the first line of
+// the NEXT piece; the facts step had only the header and the revenue rows,
+// so it found nothing. A kept piece whose text after its last full sentence
+// holds table cells ("a | b | c") is read on into the next piece of the same
+// document (one piece, unless that piece is kept anyway).
+function endsInTable(text) {
+  const tail = String(text || '').trim().split(/[.!?]\s+(?=[A-Z])/).pop();
+  return (tail.match(/\|/g) || []).length >= 2;
+}
+async function readOnInTables(kept, s, ctx, notes) {
+  const keyOf = (docId, no) => `${docId}:${no}`;
+  const have = new Set(kept.filter((it) => it.document).map((it) => keyOf(it.document.document_id, it.document.piece_no)));
+  const want = kept.filter((it) => it.document && it.document.document_id && Number.isInteger(it.document.piece_no)
+    && endsInTable(it.text) && !have.has(keyOf(it.document.document_id, it.document.piece_no + 1)));
+  if (!want.length || typeof s.readCustomPieces !== 'function') return;
+  let rows;
+  try {
+    rows = await s.readCustomPieces({
+      clientId: ctx.clientId,
+      documentIds: [...new Set(want.map((it) => it.document.document_id))],
+      pieceNos: [...new Set(want.map((it) => it.document.piece_no + 1))],
+    });
+  } catch (e) {
+    notes.push(`documents: ${want.length} piece(s) end inside a table, but the next pieces could not be read (${String(e.message).slice(0, 80)})`);
+    return;
+  }
+  let joined = 0;
+  for (const it of want) {
+    const next = (rows || []).find((r) => r.document_id === it.document.document_id && r.piece_no === it.document.piece_no + 1);
+    if (!next || !String(next.text || '').trim()) continue;
+    it.text = cutAtWord(`${it.text} ${next.text}`, CUSTOM_JOINED_CHARS);
+    it.document.read_on = true;
+    if (next.page_to != null && (it.document.page_to == null || next.page_to > it.document.page_to)) it.document.page_to = next.page_to;
+    joined += 1;
+  }
+  if (joined) notes.push(`documents: ${joined} piece(s) ending inside a table read on into the next piece of the document`);
+}
+
 // Does the text name a year of the period (from .. until) as a whole number?
 // (at most 10 years, a longer period checks none)
 function namesYearOf(text, from, until) {
@@ -1101,6 +1148,8 @@ async function withCustomSources(out, inputs, ctx) {
     const why = Object.entries(reasons).map(([k, v]) => `${k} (${v})`).join(', ');
     return { ...out, note: [out.note, ...notes, why ? `no document piece added: ${why}` : null].filter(Boolean).join('; ') };
   }
+
+  await readOnInTables(kept, s, ctx, notes);
 
   // Merge by score: a document piece goes before the first news that is less close
   const items = [...out.items];
@@ -1745,6 +1794,19 @@ function useAi(fn) { aiFn = fn; }
 function usePrompts(fn) { promptFn = fn; }
 const callAi = (messages, opts) => (aiFn || require('../llmClient').callLLM)(messages, opts);
 const readPrompt = async (id) => (promptFn ? promptFn(id) : require('../promptStore').getPrompt(id));
+// 5 Dec (doccheck #19, the facts step returned nothing): a test switch, off
+// unless .env DR_SHOW_AI_INPUT names jobs ("extract_facts,summarise"): what
+// the AI got and wrote is saved in scripts/logs/aiInput_<job>.txt (never committed)
+const showAiInput = (job) => String(process.env.DR_SHOW_AI_INPUT || '').split(',').map((x) => x.trim()).includes(job);
+function saveAiInput(job, messages, reply) {
+  try {
+    const fs = require('fs');
+    const dir = require('path').join(__dirname, '..', '..', 'scripts', 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    const text = `===== ${new Date().toISOString()} ${job}\n${messages.map((m) => `--- ${m.role}\n${m.content}`).join('\n')}\n--- AI reply\n${reply}\n\n`;
+    fs.appendFileSync(require('path').join(dir, `aiInput_${job}.txt`), text, 'utf8');
+  } catch (err) { /* a test aid never breaks the chat */ }
+}
 
 class AiLimitError extends Error {}
 const failNoRetry = (msg) => { const e = new Error(msg); e.noRetry = true; return e; };
@@ -1845,6 +1907,8 @@ function pickWithDocs(lists, max, docMax = CUSTOM_MAX_TO_AI, secMax = SEC_MAX_TO
 
 // 4 Dec: a risk analysis too (isDeepQuestion)
 const secMaxFor = (understood) => (isDeepQuestion(understood) ? SEC_FRAMEWORK_MAX_TO_AI : SEC_MAX_TO_AI);
+// 5 Dec (dbcheck #21): a deep question gives the AI more news items too
+const newsMaxFor = (understood) => (isDeepQuestion(understood) ? DEEP_NEWS_MAX_TO_AI : RUN_LIMITS.max_items_to_ai);
 
 // The inputs of a job -> news items + earlier findings (nothing missing
 // silently: refs that did not finish are listed).
@@ -1860,8 +1924,9 @@ function gather(refs, ctx) {
   }
   // 3 Dec: a framework question (SWOT / PESTLE / Five Forces) gives the AI
   // more 10-K text pieces (no SEC item = exactly as before)
-  const picked = pickWithDocs(lists, RUN_LIMITS.max_items_to_ai, CUSTOM_MAX_TO_AI, secMaxFor(ctx && ctx.understood));
-  return { items: picked.items, left_out: picked.left_out, findings: findings.slice(0, AI_MAX_FINDINGS_IN), findings_left_out: Math.max(0, findings.length - AI_MAX_FINDINGS_IN), missing };
+  const newsMax = newsMaxFor(ctx && ctx.understood);
+  const picked = pickWithDocs(lists, newsMax, CUSTOM_MAX_TO_AI, secMaxFor(ctx && ctx.understood));
+  return { items: picked.items, left_out: picked.left_out, news_max: newsMax, findings: findings.slice(0, AI_MAX_FINDINGS_IN), findings_left_out: Math.max(0, findings.length - AI_MAX_FINDINGS_IN), missing };
 }
 
 // 29 Nov (Sneha: no page numbers anywhere the client reads): the AI gets a
@@ -1874,7 +1939,7 @@ const aiTitleOf = (it) => (it.module === 'custom' && it.document
   ? [it.document.name, it.document.section].filter(Boolean).join(' · ') || it.title
   : it.module === 'sec' && it.sec && it.sec.kind === 'text' ? [it.title, it.sec.section_name].filter(Boolean).join(' · ')
     : it.title);
-const textCharsOf = (it) => (it.module === 'custom' ? CUSTOM_ITEM_CHARS : it.module === 'sec' ? SEC_ITEM_CHARS : AI_ITEM_CHARS);
+const textCharsOf = (it) => (it.module === 'custom' ? (it.document && it.document.read_on ? CUSTOM_JOINED_CHARS : CUSTOM_ITEM_CHARS) : it.module === 'sec' ? SEC_ITEM_CHARS : AI_ITEM_CHARS);
 function itemLine(code, it) {
   const where = it.countries && it.countries.length ? it.countries.join(', ')
     : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? "client's own document" : it.module === 'sec' ? 'SEC filing (US-listed company)' : 'Global');
@@ -1966,6 +2031,7 @@ async function askAi(job, vars, ctx, check, maxTokens) {
     const reply = await callAi(conversation, { temperature: attempt === 0 ? 0 : 0.3, max_tokens: maxTokens, timeout: AI_CALL_TIMEOUT_MS, maxRetries: 2 });
     const r0 = String(reply || '');
     ctx.job.replies.push({ letters: r0.length, end: r0.slice(-160) });
+    if (showAiInput(job)) saveAiInput(job, conversation, r0);
     // 25 Nov (third real report): "Compare Lancôme and Estée Lauder" came
     // back empty: a reply cut off at its end was "repaired" by closing the
     // brackets, which turned the half-written last row into a row with no
@@ -2223,7 +2289,7 @@ function finishAi(base, reasons, notes, g) {
   // 25 Nov (final real run): the AI wrote points but every one was removed;
   // the limit said "found nothing: 15 more news items …", which hid why.
   if (Array.isArray(base.findings) && !base.findings.length && c > 0) notes.unshift(NOTHING_PASSED);
-  if (g && g.left_out) notes.push(`${g.left_out} more news items than the ${RUN_LIMITS.max_items_to_ai} one AI job may read (the best of each search were given)`);
+  if (g && g.left_out) notes.push(`${g.left_out} more news items than the ${g.news_max || RUN_LIMITS.max_items_to_ai} one AI job may read (the best of each search were given)`);
   if (g && g.findings_left_out) notes.push(`${g.findings_left_out} earlier findings left out (at most ${AI_MAX_FINDINGS_IN})`);
   return { ...base, removed: { count: c, reasons }, note: [...new Set(notes)].join('; ') };
 }
@@ -2427,23 +2493,51 @@ async function compare(inputs, ctx) {
   const reasons = {};
   const notes = [];
   const letters = ['A', 'B', 'C', 'D'];
-  let sides = [].concat(inputs.sides || []).slice(0, 4).map((sd, k) => {
+  const raw = [].concat(inputs.sides || []).slice(0, 4).map((sd) => {
     const r = resultOf(sd.ref, ctx);
     const all = r && Array.isArray(r.output.items) ? r.output.items : [];
-    const picked = pickWithDocs([all], Math.floor(RUN_LIMITS.max_items_to_ai / Math.max(2, (inputs.sides || []).length)), Math.floor(CUSTOM_MAX_TO_AI / Math.max(2, (inputs.sides || []).length)));
     // how many news items the side's search found in the data: the ones it
     // kept and the ones over its limit (26 Nov: "Which competitor is the
     // busiest?" — the AI said Lancôme, 8 news items, while Estée Lauder had
     // 62; the AI cannot count, code does)
     const overLimit = r && r.output && r.output.removed && r.output.removed.reasons
       ? Object.entries(r.output.removed.reasons).filter(([why]) => /^more than \d+ \(the best \d+ kept\)$/.test(why)).reduce((a, [, v]) => a + v, 0) : 0;
-    return { label: sd.label, letter: letters[k], items: picked.items, left_out: picked.left_out, found: all.length + overLimit, all };
+    return { label: sd.label, own: all, overLimit };
+  });
+  // 5 Dec (Sneha, "What did L'Oréal do with NVIDIA?": the L'Oréal column said
+  // "no news found" for the partnership, because the partnership news came
+  // from the NVIDIA side's search only): when every side is a company the
+  // question names, a news item naming ALL the sides belongs to every side,
+  // and comes first (it is the most on topic). Places, channels and other
+  // sides are not touched.
+  const askedCompanies = (ctx.understood && ctx.understood.companies) || [];
+  const shareJoint = raw.length >= 2 && raw.every((x) => askedCompanies.some((c) => sameCompany(c, x.label)));
+  const namesSide = (it, label) => (it.companies || []).some((c) => sameCompany(label, c))
+    || namesWordRun(`${it.title || ''} ${it.text || ''}`, label) || hasWords(`${it.title || ''} ${it.text || ''}`, companyCore(label));
+  let sharedCount = 0;
+  const sideLists = raw.map((x) => {
+    if (!shareJoint) return x.own;
+    const joint = (it) => raw.every((y) => namesSide(it, y.label));
+    const seen = new Set(x.own.map((it) => it.source_id));
+    const fromOthers = [];
+    for (const y of raw) {
+      if (y === x) continue;
+      for (const it of y.own) if (!seen.has(it.source_id) && joint(it)) { seen.add(it.source_id); fromOthers.push(it); }
+    }
+    sharedCount += fromOthers.length;
+    return [...x.own.filter(joint), ...fromOthers, ...x.own.filter((it) => !joint(it))];
+  });
+  if (sharedCount) notes.push(`${sharedCount} news item(s) naming ${raw.map((x) => x.label).join(' and ')} together given to every side`);
+  let sides = raw.map((x, k) => {
+    const all = sideLists[k];
+    const picked = pickWithDocs([all], Math.floor(RUN_LIMITS.max_items_to_ai / Math.max(2, raw.length)), Math.floor(CUSTOM_MAX_TO_AI / Math.max(2, raw.length)));
+    return { label: x.label, letter: letters[k], items: picked.items, left_out: picked.left_out, found: x.own.length + x.overLimit, all, own: x.own };
   });
   // 4 Dec (Sneha, "estee lauder revenue vs net income": the row "news items
   // found: 104 / 102" was shown): the count says something only when the
   // sides found DIFFERENT news (companies, places); sides that found mostly
   // the same news (two numbers of one company) get no count row
-  const idsOf = (sd) => new Set(sd.all.map((it) => it.source_id));
+  const idsOf = (sd) => new Set(sd.own.map((it) => it.source_id));
   const sameNews = sides.length >= 2 && sides.every((a, i) => sides.every((b, j) => {
     if (j <= i) return true;
     const A = idsOf(a);
@@ -2456,7 +2550,7 @@ async function compare(inputs, ctx) {
     // made by code, never the AI: how many news items each side's search
     // found (with the side's best news as its sources); Step 10 shows it as
     // a row of the table and gives it to the short answer
-    found: sameNews ? [] : sides.map((sd) => ({ label: sd.label, count: sd.found, sources: sd.all.slice(0, 3).map((it) => it.source_id) })),
+    found: sameNews ? [] : sides.map((sd) => ({ label: sd.label, count: sd.found, sources: sd.own.slice(0, 3).map((it) => it.source_id) })),
     rows, differences, empty_sides: sides.filter((sd) => !sd.items.length).map((sd) => sd.label),
     ...(ownNotCompared ? { own_not_compared: ownNotCompared } : {}),
   });
@@ -2483,7 +2577,8 @@ async function compare(inputs, ctx) {
       count(reasons, `news on the ${ownName} side that does not name ${ownName}`, sd.items.length - ours.length);
       sd.items = ours;
       sd.all = sd.all.filter(namesUs);
-      sd.found = sd.all.length;
+      sd.own = sd.own.filter(namesUs);
+      sd.found = sd.own.length;
     }
   }
   const ownEmpty = ownName ? sides.filter((sd) => !sd.items.length && sameCompany(ownName, sd.label)) : [];
@@ -2960,8 +3055,8 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, companiesInTurn, secMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
-  newestShare, isCommonWord, searchTextOf, withoutCodes, itemLine, typedShortNames,
+  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, companiesInTurn, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
   readReplyText: (text) => { const o = strictReply(text); return o !== undefined ? o : readReply(text); },

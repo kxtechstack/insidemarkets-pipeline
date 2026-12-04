@@ -174,6 +174,8 @@ module.exports = {
     compare_count_point: 'news items found in your data',
     // one side of a comparison is the client itself and the data has no news about it
     own_not_compared: 'Your data holds news about the market, not about {name} itself, so {name} is not compared; the other side is shown',
+    // 5 Dec: a comparison where no point had news on both sides is not shown
+    compare_one_sided: 'No comparison table is shown: the news gave both sides on too few points',
     // 4 Dec (test dashboard, "top cosmetic companies"): the main points
     // can rest on 10-K filings or documents too, not only news
     confidence: {
@@ -238,11 +240,21 @@ module.exports = {
   // (so news never loses a place to a document, and a page found always
   // reaches the AI: doccheck 29 Nov, NIQ page 8 was found but ranked 20th)
   CUSTOM_MAX_TO_AI: 8,
+  // 5 Dec (dbcheck #21 "What risks is YSL Beauty facing?": the YSL risk news,
+  // 13th-14th in the YSL searches, lost their places to a general market
+  // search; Sneha: reports must be rich): a risk analysis or a SWOT / PESTLE
+  // / Five Forces gives one AI job this many news items (others: 25)
+  DEEP_NEWS_MAX_TO_AI: 40,
   // A document piece is already cut to at most 200 words (customSources),
   // so the checks and the AI read it whole, up to this many letters (news:
   // ITEM_TEXT_CHARS / AI_ITEM_CHARS 600, as before). doccheck 29 Nov #19:
   // "We expect 2022 capital expenditures ..." was after letter 600.
   CUSTOM_ITEM_CHARS: 2500,
+  // 5 Dec (doccheck #19, "How much money did Reality Labs lose in 2021?"):
+  // a piece that ends inside a table is read on into the next piece of the
+  // same document (the loss row was the first line of the next piece); the
+  // two together are read up to this many letters
+  CUSTOM_JOINED_CHARS: 4000,
 
   // ── SEC 10-K filings in the chat (Layer 2, design: claude/secSourceDesign.md) ──
   // Off unless .env says DR_SEC_SOURCES=on. Off = the chat works exactly as
@@ -276,6 +288,10 @@ module.exports = {
   // 4 Dec: two compare sides that found mostly the same news (this share of
   // the smaller side or more) get no "news items found" row
   COMPARE_SAME_NEWS_SHARE: 0.5,
+  // 5 Dec (Sneha, "What did L'Oréal do with NVIDIA?"): a comparison table is
+  // shown only when at least this share of its rows have news on two sides
+  // (else it is left out when other parts answer; said in the limits)
+  COMPARE_MIN_TWO_SIDED_SHARE: 0.5,
   RISKS_MAX: 20,
   AI_RISKS_TOKENS: 3000,
   // 4 Dec (Sneha): a framework / risk analysis of an INDUSTRY (no company

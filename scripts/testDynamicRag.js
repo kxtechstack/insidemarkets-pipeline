@@ -4971,6 +4971,11 @@ function fakeStep9Store(opts = {}) {
     piece('competitor', 'x1', 0.58), piece('competitor', 'x2', 0.57),
     piece('policy', 'zz-low', 0.12),
   ];
+  // 5 Dec: one news naming two companies (tagged with only one of them)
+  if (opts.joint) {
+    rows.market_dynamics_signals.push({ id: 'm3', client_id: C1, article_id: 'b3', signal_title: 'Lancôme and Estée Lauder open a joint pop-up in Dubai', summary: 'Joint retail move.', organization: 'Lancôme', country: 'United Arab Emirates', published_date: '2025-03-22T08:00:00Z', insight_id: 'card1' });
+    pieces.push(piece('market', 'b3', 0.75));
+  }
   // many NEWER Kuwait signals with closer pieces, so the UAE one is only on a later page
   for (let k = 0; k < (opts.filler || 0); k++) {
     const day = String(10 + (k % 18)).padStart(2, '0');
@@ -5504,6 +5509,27 @@ async function testSecInChat() {
       && eq(oneOut, one.map((it) => it.source_id)) && turned.slice(0, 4).join(' ') === 'sec:JNJ:t0 sec:LLY:t0 sec:MRK:t0 sec:JNJ:t1' && turned.length === 24)
       || { fw: fw.map((it) => it.source_id), oneOut, turned: turned.slice(0, 6) };
   });
+  await check('5 Dec (Sneha: "dbcheck q21 q58" ran only q21): every question number typed is run ("q21 q58", ranges "q60-62", "q90-"); none typed = all; other words are not numbers (must not change: one number or one range as before)', async () => {
+    const w = (args, ks) => ks.filter(checkQuestionsWanted(args));
+    const ks = [1, 8, 21, 58, 60, 61, 62, 63, 90, 104];
+    const two = w(['dbcheck', 'q21', 'q58', 'steps'], ks).join();
+    const mix = w(['seccheck', 'q8', 'q60-62', 'q90-'], ks).join();
+    const one = w(['q21'], ks).join();
+    const all = w(['dbcheck', 'steps'], ks).length;
+    return (two === '21,58' && mix === '8,60,61,62,90,104' && one === '21' && all === ks.length) || { two, mix, one, all };
+  });
+  await check('dbcheck #21 (5 Dec, "What risks is YSL Beauty facing?": the ostrich-feather news, 14th in the YSL searches, lost its place to a general market search): a risk analysis or a framework gives one AI job 40 news items; must not change: every other question keeps 25', async () => {
+    const n = (k, list) => ({ source_id: `competitor:${list}${k}`, module: 'competitor', title: `${list} ${k}` });
+    const ysl = Array.from({ length: 20 }, (_, k) => n(k, 'ysl'));
+    const market = Array.from({ length: 20 }, (_, k) => n(k, 'market'));
+    const lists = [ysl, ysl, market];
+    const has13 = (r) => r.items.some((it) => it.source_id === 'competitor:ysl13');
+    const risks = runner.pickWithDocs(lists, runner.newsMaxFor({ primary_goal: 'risks' }));
+    const fact = runner.pickWithDocs(lists, runner.newsMaxFor({ primary_goal: 'fact_lookup' }));
+    const fw = runner.newsMaxFor({ primary_goal: 'summary', question_text: 'SWOT analysis of Estée Lauder' });
+    return (risks.items.length === 40 && has13(risks) && fact.items.length === 25 && !has13(fact) && fw === 40 && runner.newsMaxFor(null) === 25)
+      || { risks: risks.items.length, risk13: has13(risks), fact: fact.items.length, fact13: has13(fact), fw };
+  });
   await check('seccheck #22 / #23 (3 Dec; 4 Dec: 15, and a risk analysis too): a framework question (SWOT / PESTLE / Five Forces) or a risk analysis gives the AI up to 15 SEC text pieces; every other goal keeps 4 (must not change)', async () => {
     const n = (k) => ({ source_id: `sec:t${k}`, module: 'sec', sec: { kind: 'text' } });
     const secText = Array.from({ length: 20 }, (_, k) => n(k));
@@ -5757,10 +5783,13 @@ async function testCustomInChat() {
   const hit = (n, extra = {}) => ({ score: 0.03, meaningScore: 0.7, wordPlace: null, sourceId: 'src-1', documentId: 'doc-1', sourceName: 'NIQ State of Beauty', title: 'NIQ State of Beauty', heading: `Part ${n}`, sheet: null, pageFrom: n, pageTo: n, pieceNo: n, pieceId: `piece-${n}`, sourceType: 'pdf', fileType: 'pdf', text: `Document text number ${n} about cosmetics rules.`, url: null, publishedAt: '2025-03-01T00:00:00Z', readAt: null, ...extra });
   let calls = [];
   let coverCalls = [];
-  const go = async ({ on, hits = [], fail = false, inputs = {}, covers = null, coverFail = false, byQuestion = null, storeOpts = {}, tasks: moreTasks = null, u = understood }) => {
+  let pieceCalls = [];
+  const go = async ({ on, hits = [], fail = false, inputs = {}, covers = null, coverFail = false, byQuestion = null, storeOpts = {}, tasks: moreTasks = null, u = understood, pieces = [], piecesFail = false }) => {
     const st = fakeStep9Store(storeOpts);
     calls = [];
     coverCalls = [];
+    pieceCalls = [];
+    st.readCustomPieces = async (args) => { pieceCalls.push(args); if (piecesFail) throw new Error('db down'); return pieces.filter((r) => args.documentIds.includes(r.document_id) && args.pieceNos.includes(r.piece_no)); };
     st.searchCustom = async (args) => {
       calls.push(args);
       if (fail === true || (fail === 'question' && args.question === u.question_text)) throw new Error('Qdrant is down');
@@ -5789,6 +5818,36 @@ async function testCustomInChat() {
     return (d.length === 2 && d[0].source_id === 'custom:piece-1' && d[0].document.page_from === 1 && d[0].title === 'NIQ State of Beauty · Part 1 · page 1' &&
       d.map((it) => it.document.piece_no).join() === '1,3' && o.removed.reasons['documents: not close enough to the question'] === 1 &&
       /2 pieces of the client's own documents added \(NIQ State of Beauty\)/.test(o.note) && calls.every((c) => c.clientId === 'client-1') && calls.some((c) => c.question === 'cosmetics rules') && calls.some((c) => c.question === 'test question')) || { d, o: o.note, r: o.removed, calls };
+  });
+  // 5 Dec (doccheck #19, "How much money did Reality Labs lose in 2021?"): the real texts of the run
+  const segHead = 'Indirect costs are allocated to segments based on a reasonable allocation methodology. The following table sets forth our segment information of revenue and income (loss) from operations (in millions). For comparative purposes, amounts in prior periods have been recast: Year Ended December 31, 2021 | 2020 | 2019 Revenue: Family of Apps | $ 115,655 $ | 84,826 $ | 70,196 Reality Labs | 2,274 | 1,139 | 501 Total revenue | $ 117,929 $ | 85,965 $ | 70,697 Income (loss) from operations: Family of Apps | $ 56,946 $ | 39,294 $ | 28,489';
+  const segRest = 'Reality Labs | (10,193) | (6,623) | (4,503) Total income from operations | $ 46,753 $ | 32,671 $ | 23,986';
+  const rlText = 'Reality Labs RL revenue increased $1.14 billion, or 100%, from 2020 to 2021. The increases in both periods were mostly driven by increases in the volume of our consumer hardware products sold.';
+  await check('doccheck #19 (5 Dec): a piece whose text after its last full sentence holds table cells ends inside a table (the segment table, the table header of page 52); a piece ending in a sentence does not; a sentence after a whole table does not (must not change)', async () => {
+    const t = runner.endsInTable;
+    const header = 'Family of Apps | Reality Labs | Total Year Ended | Year Ended | Year Ended Year-over- | 2021 | 2020 | % Change (dollars in millions)';
+    return (t(segHead) && t(header) && !t(rlText) && !t('Revenue | 2021 | 2020 Total | 5 | 4. The table above shows our revenue.') && !t('') && !t(null)) || 'wrong';
+  });
+  await check('doccheck #19 (5 Dec): a kept piece ending inside a table is read on into the NEXT piece of the same document (the loss row "Reality Labs | (10,193)" was there): the AI line holds it, the last page is the next piece\'s, a note says so; ONE read for all pieces', async () => {
+    const seg = hit(110, { sourceName: '2021-Annual-Report', heading: 'Note 15. Segment and Geographical Information', text: segHead, pieceNo: 110, pageFrom: 110, pageTo: 110 });
+    const out = await go({ on: true, hits: [seg], pieces: [{ document_id: 'doc-1', piece_no: 111, page_to: 111, text: segRest }, { document_id: 'doc-1', piece_no: 112, page_to: 112, text: 'not wanted' }] });
+    const d = docs(out);
+    const line = d[0] && runner.itemLine('S1', d[0]);
+    return (d.length === 1 && /Reality Labs \| \(10,193\)/.test(line) && !/not wanted/.test(line) && d[0].document.page_to === 111 && d[0].document.page_from === 110
+      && pieceCalls.length === 1 && pieceCalls[0].pieceNos.join() === '111' && pieceCalls[0].clientId === 'client-1'
+      && /1 piece\(s\) ending inside a table read on into the next piece/.test(out.results.T1.output.note)) || { line, pieceCalls, note: out.results.T1.output.note };
+  });
+  await check('doccheck #19 (5 Dec, must not change): a piece ending in a sentence is NOT read on (no read at all, text and pages as before); a table piece whose next piece is kept anyway is not read twice; a failed read keeps the piece as it was, with a note', async () => {
+    const plain = await go({ on: true, hits: [hit(1, { text: rlText })], pieces: [{ document_id: 'doc-1', piece_no: 2, page_to: 2, text: 'next' }] });
+    const plainCalls = pieceCalls.length;
+    const p = docs(plain)[0];
+    const both = await go({ on: true, hits: [hit(1, { text: segHead }), hit(2, { text: `${segRest}. We report two segments.` })], pieces: [{ document_id: 'doc-1', piece_no: 2, page_to: 2, text: segRest }] });
+    const bothCalls = pieceCalls.length;
+    const failed = await go({ on: true, hits: [hit(1, { text: segHead })], piecesFail: true });
+    const f = docs(failed)[0];
+    return (plainCalls === 0 && p.text === rlText && p.document.page_to === 1 && !p.document.read_on
+      && bothCalls === 0 && docs(both).length === 2 && !/10,193.*10,193/.test(runner.itemLine('S1', docs(both)[0]))
+      && f && f.text === segHead && !f.document.read_on && /end inside a table, but the next pieces could not be read \(db down\)/.test(failed.results.T1.output.note)) || { plainCalls, bothCalls, f, note: failed.results.T1.output.note };
   });
   await check('29 Nov (Sneha: no page numbers for the client): the AI reads a document piece as "name · section" without its page (an answer had "The finding is in NIQ-State-of-Beauty-2026, page 10"); the page stays in the run log title and in document.pages; news lines are unchanged', async () => {
     const it = runner.customToItem(hit(10, { heading: 'The New Beauty Counter is Algorithmic' }));
@@ -6482,6 +6541,37 @@ async function testStep9Ai() {
       job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Kuwait', ref: 'T2.output' }] }, ['T1', 'T2'])])).results.T3.output;
     return ((same.found || []).length === 0 && (diff.found || []).length === 2) || { same: same.found, diff: diff.found };
   });
+  await check('Compare (5 Dec, Sneha: "What did L\'Oréal do with NVIDIA?" — the L\'Oréal column said "no news found" for the partnership, found only by the NVIDIA search): when every side is a company the question names, a news item naming ALL the sides is given to every side, first; must not change: the "news items found" counts, and sides that are not asked companies', async () => {
+    const prompts = [];
+    replies = { [P('compare')]: (t) => { prompts.push(t); return J({ rows: [], differences: [] }); } };
+    const two = { ...understood, companies: ['Estée Lauder', 'Lancôme'] };
+    const tasks = (labels) => [search('T1', { companies: ['Estée Lauder'], countries: ['Saudi Arabia'] }), search('T2', { companies: ['Lancôme'], countries: ['United Arab Emirates'] }),
+      job('T3', 'compare', { sides: [{ label: labels[0], ref: 'T1.output' }, { label: labels[1], ref: 'T2.output' }] }, ['T1', 'T2'])];
+    const shared = await go(tasks(['Estée Lauder', 'Lancôme']), { storeOpts: { joint: true }, u: two });
+    const sideA = (t) => (t.split('SIDE B')[0] || '');
+    const aShared = prompts[0] || '';
+    prompts.length = 0;
+    const notAsked = await go(tasks(['Estée Lauder', 'Lancôme']), { storeOpts: { joint: true } });
+    const aNotAsked = prompts[0] || '';
+    const o = shared.results.T3.output;
+    const t1 = shared.results.T1.output.items.map((it) => it.title);
+    const firstA = (sideA(aShared).split('\n').find((l) => /^\[A\d+\]/.test(l)) || '');
+    return (!t1.some((x) => /joint pop-up/.test(x)) && /joint pop-up/.test(sideA(aShared)) && /joint pop-up/.test(firstA)
+      && (o.found || []).find((f) => f.label === 'Estée Lauder').count === t1.length
+      && /naming Estée Lauder and Lancôme together given to every side/.test(JSON.stringify(shared.results.T3))
+      && !/joint pop-up/.test(sideA(aNotAsked)))
+      || { t1, sideA: sideA(aShared).slice(0, 600), firstA, found: o.found, notes: shared.results.T3.notes, notAsked: sideA(aNotAsked).slice(0, 300) };
+  });
+  await check('dbcheck #21 (5 Dec): the risks step of a risk question really reads up to 40 news items (two searches holding more than 25); must not change: the same step for a fact question reads 25', async () => {
+    let seen = 0;
+    replies = { [P('analyse_risks')]: (t) => { seen = t.split('\n').filter((l) => /^\[[A-Z]\d+\]/.test(l)).length; return J({ risks: [] }); } };
+    const tasks = [search('T1', { countries: ['Kuwait'] }), search('T2', { countries: ['Kenya'] }), job('T3', 'analyse_risks', { evidence: ['T1.output', 'T2.output'] }, ['T1', 'T2'])];
+    await go(tasks, { storeOpts: { filler: 30, deep: 30 }, u: { ...understood, primary_goal: 'risks' } });
+    const deep = seen;
+    seen = 0;
+    await go(tasks, { storeOpts: { filler: 30, deep: 30 }, u: { ...understood, primary_goal: 'fact_lookup' } });
+    return (deep > 25 && deep <= 40 && seen === 25) || { deep, fact: seen };
+  });
   await check('Conflict only when two facts say the SAME thing with different numbers ("covers 3" vs "covers 5"); two different launches ("4 new products: …" vs "2 new products: …") are not a conflict', async () => {
     replies = { [P('extract_facts')]: (t) => J({ facts: [
       { about: 'launches', text: 'Lancome launched 4 new products: lip blur and highlighter', sources: [code(t, 'UAE bans parabens')] },
@@ -6562,6 +6652,29 @@ async function testStep10() {
     const next = Array.isArray(list) ? list.shift() : list;
     if (next === undefined) throw new Error(`fake AI: no reply for ${id}`);
     return typeof next === 'function' ? next(text) : next;
+  });
+  await check('Comparison (5 Dec, Sneha: "What did L\'Oréal do with NVIDIA?" — 8 of 9 rows had news on ONE side, the other said "no news found"): a table with less than half its rows on both sides is not shown when another part answers, and the limits say why; must not change: half the rows on both sides is shown, and a one-sided table that is the only answer stays', async () => {
+    const answerer = require('../modules/dynamicRag/generateAnswer');
+    const src = (id, title) => [id, { source_id: id, module: 'outlook', title, text: title, date: '2026-07-29' }];
+    const sources = Object.fromEntries([src('outlook:1', "L'Oréal partners with NVIDIA for AI formulation"), src('outlook:2', 'Gucci and L\'Oréal sign a licensing deal')]);
+    const cell = (text, id) => ({ text, sources: id ? [id] : [] });
+    const cmp = (rows) => ({ capability: 'compare', status: 'done', output: { sides: [{ label: "L'Oréal", letter: 'A' }, { label: 'NVIDIA', letter: 'B' }], rows, differences: [], found: [] } });
+    const oneSided = [{ point: 'Direct collaboration', cells: { "L'Oréal": cell(''), NVIDIA: cell("L'Oréal embeds ALCHEMI for virtual testing.", 'outlook:1') } },
+      { point: 'Other deals', cells: { "L'Oréal": cell('Gucci licensing deal.', 'outlook:2'), NVIDIA: cell('') } },
+      // round 2 (5 Dec): one row of 3 on both sides is still too few
+      { point: 'Other AI partners', cells: { "L'Oréal": cell('OpenAI partnership.', 'outlook:2'), NVIDIA: cell('Noli with NVIDIA.', 'outlook:1') } }];
+    // half the rows on both sides: shown
+    const both = [{ point: 'Partnership', cells: { "L'Oréal": cell('Works with NVIDIA on formulation.', 'outlook:1'), NVIDIA: cell('Gives L\'Oréal its ALCHEMI tools.', 'outlook:1') } },
+      { point: 'Other deals', cells: { "L'Oréal": cell('Gucci licensing deal.', 'outlook:2'), NVIDIA: cell('') } }];
+    const summary = { capability: 'summarise', status: 'done', output: { findings: [{ text: "L'Oréal embeds NVIDIA ALCHEMI to test skincare formulas virtually.", kind: 'fact', sources: ['outlook:1'] }] } };
+    const ask = async (results) => answerer.generateAnswer({ results, sources, ai: { budget: 10, used: 0 } }, { tasks: Object.keys(results).map((id) => ({ id, capability: results[id].capability })) }, { question_text: "What did L'Oréal do with NVIDIA?" }, {}, { aiCalls: 0, save: false });
+    const left = await ask({ T5: cmp(oneSided), T6: summary });
+    const kept = await ask({ T5: cmp(both), T6: summary });
+    const alone = await ask({ T5: cmp(oneSided) });
+    const table = (a) => (a.sections || []).some((x) => x.kind === 'table');
+    const said = (a) => JSON.stringify(a).includes('No comparison table is shown');
+    return (!table(left) && said(left) && (left.sections || []).some((x) => x.kind === 'points') && table(kept) && !said(kept) && table(alone) && !said(alone))
+      || { left: [table(left), said(left), (left.sections || []).map((x) => x.kind)], kept: [table(kept), said(kept)], alone: [table(alone), said(alone)] };
   });
   await check('Comparison of two stored 10-K numbers (4 Dec, Sneha: "estee lauder revenue vs net income" got AI rows of filing dates): the table is made by code, one row per fiscal year (newest first), a column per number, each cell its stored value and 10-K; must not change: two companies / no stored number / one number twice -> null (the AI table as before)', async () => {
     const EL = 'Estée Lauder Companies';
@@ -7881,6 +7994,13 @@ const STEP9_REAL_QUESTIONS = [
 // must hold, or that the data has no answer (nothing_found). The full chat
 // runs on the server with the real AI. A failed question prints what each
 // search looked for and found, so the cause can be traced.
+// the question numbers typed ("q12", "q63-69", "q63-"), any number of them;
+// none typed = every question
+function checkQuestionsWanted(args) {
+  const ranges = args.map((a) => String(a).toLowerCase().match(/^q(\d+)(?:-(\d*))?$/)).filter(Boolean)
+    .map((m) => [Number(m[1]), m[2] === undefined ? Number(m[1]) : m[2] === '' ? Infinity : Number(m[2])]);
+  return (k) => !ranges.length || ranges.some(([lo, hi]) => k >= lo && k <= hi);
+}
 async function testDbCheck(file = 'dbCheckQuestions.json') {
   console.log(file === 'dbCheckQuestions.json'
     ? '\nDB CHECK — questions whose answer is in the client data (full chat, real AI; takes about 20–30 minutes)'
@@ -7893,14 +8013,13 @@ async function testDbCheck(file = 'dbCheckQuestions.json') {
   const lines = [];
   const out = (t = '') => { lines.push(t); };
   const byKind = {};
-  // only some questions: "q63-69", "q63-" (from 63 on), "q12"
-  const pick = process.argv.slice(2).map((a) => a.toLowerCase()).map((a) => a.match(/^q(\d+)(?:-(\d*))?$/)).find(Boolean);
-  const lo = pick ? Number(pick[1]) : 1;
-  const hi = !pick ? Infinity : pick[2] === undefined ? Number(pick[1]) : pick[2] === '' ? Infinity : Number(pick[2]);
+  // only some questions: "q63-69", "q63-" (from 63 on), "q12"; 5 Dec: several
+  // at once ("q21 q58", "q8 q60-65"), before only the first one typed was run
+  const wantedQ = checkQuestionsWanted(process.argv.slice(2));
   let k = 0;
   for (const t of bank.questions) {
     k += 1;
-    if (k < lo || k > hi) continue;
+    if (!wantedQ(k)) continue;
     const r = await good(t.q);
     const j = r.json || {};
     const det = j.answer_details || {};

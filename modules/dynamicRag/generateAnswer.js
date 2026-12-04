@@ -41,7 +41,7 @@
  * }
  */
 
-const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, SEC_TEXT, STRONG_NEWS_MIN_SCORE, STRONG_NEWS_BELOW_BEST, STRONG_NEWS_MAX } = require('./chatConfig');
+const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, SEC_TEXT, STRONG_NEWS_MIN_SCORE, STRONG_NEWS_BELOW_BEST, STRONG_NEWS_MAX, COMPARE_MIN_TWO_SIDED_SHARE } = require('./chatConfig');
 const workflowTools = require('./runWorkflow');
 
 const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME };
@@ -327,6 +327,19 @@ function chartsOf(run, book, ranking, question) {
   return charts.filter((c) => countNumbers(c) >= (c.kind === 'scatter' ? SCATTER_MIN_POINTS : CHART_MIN_NUMBERS)).slice(0, CHART_MAX);
 }
 
+// 5 Dec: a comparison of 2+ sides in which too few rows have news on two
+// sides (L'Oréal + NVIDIA: 1 row of 8; Estée Lauder vs Shiseido prices: 4 of 6)
+function comparesNothing(o) {
+  if (!o || !Array.isArray(o.rows) || !o.rows.length || (o.sides || []).length < 2) return false;
+  const twoSided = o.rows.filter((row) => Object.values(row.cells || {}).filter((c) => c && c.text).length >= 2).length;
+  return twoSided / o.rows.length < COMPARE_MIN_TWO_SIDED_SHARE;
+}
+// ... and it is left out only when another part of the run answers
+function comparisonLeftOut(run, r) {
+  if (!r || r.capability !== 'compare' || r.status !== 'done' || !comparesNothing(r.output)) return false;
+  return Object.values(run.results || {}).some((x) => x !== r && x.status === 'done' && x.output && !SEARCHES.includes(x.capability)
+    && ['findings', 'patterns', 'groups'].some((k) => (x.output[k] || []).length > 0));
+}
 function buildSections(run, workflow, book) {
   const sections = [];
   const refs = resultRefs(run, workflow);
@@ -335,8 +348,12 @@ function buildSections(run, workflow, book) {
   // (built and dropped later, the Key Signals began at [4])
   const outOf = (id) => (run.results[id] && run.results[id].output) || {};
   const oneSide = (id) => Array.isArray(outOf(id).rows) && (outOf(id).sides || []).length < 2;
+  // 5 Dec (Sneha, "What did L'Oréal do with NVIDIA?": 8 of 9 rows had news
+  // on ONE side only, the other said "no news found"): a table in which less
+  // than COMPARE_MIN_TWO_SIDED_SHARE of the rows compare is not shown when
+  // other parts answer the question (said in the limits)
   const hasAny = (id) => ['findings', 'patterns', 'groups', 'items'].some((k) => (outOf(id)[k] || []).length > 0) || (Array.isArray(outOf(id).rows) && !oneSide(id) && outOf(id).rows.length > 0);
-  const skipTable = new Set(refs.some(hasAny) ? refs.filter(oneSide) : []);
+  const skipTable = new Set([...(refs.some(hasAny) ? refs.filter(oneSide) : []), ...refs.filter((id) => comparisonLeftOut(run, run.results[id]))]);
   for (const id of refs) {
     if (skipTable.has(id)) continue;
     const r = run.results[id];
@@ -587,6 +604,7 @@ function limitsOf(run, evidence) {
   for (const r of Object.values(run.results || {})) {
     if (r.capability === 'compare' && r.status === 'done' && r.output && r.output.made_by === 'code') out.push(ANSWER_TEXT.compare_by_code);
     if (r.capability === 'compare' && r.status === 'done' && r.output && r.output.own_not_compared) out.push(ANSWER_TEXT.own_not_compared.split('{name}').join(r.output.own_not_compared));   // every {name} (27 Nov: the second stayed)
+    if (comparisonLeftOut(run, r)) out.push(ANSWER_TEXT.compare_one_sided);
   }
   out.push(...secLimits(run));
   return [...new Set(out)];
@@ -1220,4 +1238,5 @@ async function saveAnswer(request, status, content, payload) {
   }
 }
 
-module.exports = { generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable };
+module.exports = {
+  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable };
