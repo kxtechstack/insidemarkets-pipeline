@@ -12,6 +12,7 @@ const POLICY_MODULE_ID          = '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960';
 const MARKET_DYNAMICS_MODULE_ID = '55c5ee19-bfca-468b-81b3-b89ca4f303c8';
 const FORWARD_OUTLOOK_MODULE_ID = '2eb989fd-0ea0-4320-b73a-f7eb8b970473';
 const SUSTAINABILITY_MODULE_ID  = 'ab5dc719-9d19-4e17-af80-5f7179d4e827';   // NEW: Sustainability Intelligence
+const COMPETITIVE_MODULE_ID     = '5e953748-931d-4212-99e9-08c9a050cfef';   // NEW: Competitive Intelligence
 
 const MODULE_CONFIG = {
   [POLICY_MODULE_ID]: {
@@ -43,6 +44,41 @@ const MODULE_CONFIG = {
     tagField: 'category',
     dateField: 'source_published_date',
   },
+  // NEW: Competitive Intelligence. One row = one competitor change card, read from the
+  // same view the CI tab shows (only verified cards), dated like the tab (last signal).
+  [COMPETITIVE_MODULE_ID]: {
+    label: 'Competitive Intelligence',
+    table: 'competitor_changes_live',
+    tagField: 'category',
+    dateField: 'last_signal_at',
+  },
+};
+
+// ── Sentences ──────────────────────────────────────────────────────────
+// A dot ends a sentence only when the next word starts with a capital letter
+// (or a quote / bracket) and the word before the dot is not a short form.
+// Before: "...issued Announcement No. 113 on..." was cut after "No." and the
+// rest of the sentence was lost on the landing page.
+const SHORT_FORMS = new Set(['no', 'nos', 'vs', 'v', 'mr', 'mrs', 'ms', 'dr', 'prof', 'st', 'co', 'corp', 'inc', 'ltd',
+  'plc', 'llc', 'jr', 'sr', 'dept', 'govt', 'approx', 'est', 'fig', 'art', 'sec', 'para', 'jan', 'feb', 'mar', 'apr',
+  'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'e.g', 'i.e', 'etc', 'u.s', 'u.k', 'u.a.e', 'e.u']);
+const splitSentences = (text) => {
+  const out = [];
+  let start = 0;
+  const re = /[.!?]+["”')\]]?\s+/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const end = m.index + m[0].length;
+    const next = text.slice(end, end + 1);
+    const before = text.slice(start, m.index).split(/\s+/).pop() || '';
+    const word = before.replace(/^[("'“]+/, '').toLowerCase();
+    const shortForm = m[0][0] === '.' && (SHORT_FORMS.has(word) || /^[a-z]$/.test(word) || /^([a-z]\.)+[a-z]$/.test(word));
+    if (shortForm || !/[A-Z0-9"“'(\[]/.test(next) || (m[0][0] === '.' && /[0-9]/.test(next) && SHORT_FORMS.has(word))) continue;
+    out.push(text.slice(start, end).trim());
+    start = end;
+  }
+  if (start < text.length) out.push(text.slice(start).trim());
+  return out.filter(Boolean);
 };
 
 const MAX_SIGNALS = 15;
@@ -68,6 +104,7 @@ const FIELD_LABELS = {
   impact_level: 'Impact',
   country: 'Country',
   organization: 'Organization',
+  importance: 'Importance',
   sector: 'Sector',
   horizon_estimate: 'Time horizon',
   summary: 'Summary',
@@ -108,8 +145,7 @@ const cleanHighlightText = (raw) => {
     .map(p => p.trim())
     .filter(Boolean)
     .map(p =>
-      p
-        .split(/(?<=[.!?])\s+/)
+      splitSentences(p)
         .filter(s => !BAD_SENTENCE.test(s))
         .slice(0, MAX_SENTENCES_PER_PARAGRAPH)
         .join(' ')
@@ -137,8 +173,7 @@ const removeUnsupportedSentences = (text, badNumbers) => {
   return text
     .split(/\n\s*\n/)
     .map(paragraph =>
-      paragraph
-        .split(/(?<=[.!?])\s+/)
+      splitSentences(paragraph)
         .filter(sentence => ![...extractNumbers(sentence)].some(n => bad.has(n)))
         .join(' ')
         .trim()
@@ -170,6 +205,33 @@ const loadPromptTemplate = async () => {
 
 // `industry` is kept so the pipeline call does not change, but it is no
 // longer sent to the AI (it made the AI force links to that industry).
+/**
+ * Keep only the signals a user can open in the tab (the same rule as the DI chat
+ * and the Similar section): not a duplicate; Market Dynamics on a card;
+ * Forward Outlook in an ACTIVE trend (never a candidate trend).
+ */
+const keepVisible = async (moduleId, rows) => {
+  let kept = rows.filter(r => r.is_duplicate !== true);
+  if (moduleId === MARKET_DYNAMICS_MODULE_ID) kept = kept.filter(r => r.insight_id);
+  if (moduleId === FORWARD_OUTLOOK_MODULE_ID && kept.length) {
+    const inActive = new Set();
+    const ids = kept.map(r => r.id);
+    for (let k = 0; k < ids.length; k += 100) {
+      const { data: m, error } = await supabase.from('trend_membership').select('trend_id, signal_id').in('signal_id', ids.slice(k, k + 100));
+      if (error) throw new Error(`trend_membership: ${error.message}`);
+      const trendIds = [...new Set((m || []).map(x => x.trend_id))];
+      if (!trendIds.length) continue;
+      const { data: t, error: tErr } = await supabase.from('trend_clusters').select('id, status').in('id', trendIds);
+      if (tErr) throw new Error(`trend_clusters: ${tErr.message}`);
+      const active = new Set((t || []).filter(x => x.status === 'active').map(x => x.id));
+      (m || []).forEach(x => { if (active.has(x.trend_id)) inActive.add(x.signal_id); });
+    }
+    kept = kept.filter(r => inActive.has(r.id));
+  }
+  return kept;
+};
+const VISIBLE_LOOK_BACK = 400;   // newest signals read to find the newest day that has visible ones
+
 const generateHighlight = async (clientId, moduleId, industry = '') => {
   const config = MODULE_CONFIG[moduleId];
   if (!config) {
@@ -179,35 +241,33 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
   const tag = `[HighlightGen] ${config.label}`;
 
   try {
-    // 1. Find the newest signal DATE (the same date the module page uses)
-    const { data: newest, error: newestErr } = await supabase
+    // 1. The newest signals the user can open, and their newest DATE
+    //    (the same date the module page uses)
+    const { data: recent, error: recentErr } = await supabase
       .from(config.table)
-      .select(config.dateField)
+      .select('*')
       .eq('client_id', clientId)
       .not(config.dateField, 'is', null)
       .order(config.dateField, { ascending: false })
-      .limit(1);
-    if (newestErr) throw new Error(`Newest signal query failed: ${newestErr.message}`);
+      .limit(VISIBLE_LOOK_BACK);
+    if (recentErr) throw new Error(`Newest signals query failed: ${recentErr.message}`);
+    const visible = await keepVisible(moduleId, recent || []);
 
-    if (!newest || newest.length === 0) {
-      console.log(`${tag}: no signals yet, nothing to do (old highlight is kept).`);
+    if (visible.length === 0) {
+      console.log(`${tag}: no signals a user can open yet, nothing to do (old highlight is kept).`);
       return { success: true, skipped: true, reason: 'no signals' };
     }
 
-    // 2. Take the signals of that latest day only (1 signal is fine, max 15)
-    const latestDay = String(newest[0][config.dateField]).slice(0, 10);
-    const nextDay = new Date(new Date(`${latestDay}T00:00:00Z`).getTime() + 24 * 60 * 60 * 1000)
-      .toISOString().slice(0, 10);
+    // 2. Take the visible signals of that latest day only (1 signal is fine, max 15 for the text)
+    const latestDay = String(visible[0][config.dateField]).slice(0, 10);
     const signalDate = latestDay;
-    const { data: allSignals, error: signalsErr } = await supabase
-      .from(config.table)
-      .select(config.columns)
-      .eq('client_id', clientId)
-      .gte(config.dateField, latestDay)
-      .lt(config.dateField, nextDay)
-      .order('created_at', { ascending: false })
-      .limit(MAX_SIGNALS_TO_SHOW);
-    if (signalsErr) throw new Error(`Signals query failed: ${signalsErr.message}`);
+    const allSignals = visible
+      .filter(r => String(r[config.dateField]).slice(0, 10) === latestDay)
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+      .slice(0, MAX_SIGNALS_TO_SHOW);
+    if ((recent || []).length - visible.length > 0) {
+      console.log(`${tag}: ${(recent || []).length - visible.length} signal(s) left out (duplicate, not on a card, or not in an active trend)`);
+    }
 
     // The text is written from the newest MAX_SIGNALS. The page shows all of them.
     const signals = (allSignals || []).slice(0, MAX_SIGNALS);
@@ -306,11 +366,9 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
 // Intro + conclusion for the landing page.
 // Written ONLY from the module highlights above (never from raw signals).
 // ───────────────────────────────────────────────────────────────────────
-const MODULE_ORDER = [MARKET_DYNAMICS_MODULE_ID, POLICY_MODULE_ID, FORWARD_OUTLOOK_MODULE_ID, SUSTAINABILITY_MODULE_ID];   // CHANGED: + Sustainability
+const MODULE_ORDER = [MARKET_DYNAMICS_MODULE_ID, POLICY_MODULE_ID, FORWARD_OUTLOOK_MODULE_ID, SUSTAINABILITY_MODULE_ID, COMPETITIVE_MODULE_ID];   // CHANGED: + Sustainability, + Competitive Intelligence
 const CONCLUSION_CLOSING = 'Use Ask Decision Intelligence below to explore any of these developments in more detail.';
 
-const splitSentences = (text) =>
-  text.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
 
 const cleanFrameText = (raw) =>
   (raw || '')
@@ -333,6 +391,21 @@ const loadPromptById = async (promptId) => {
   return data.prompt_template;
 };
 
+// the opening and closing are an overview of the news: a sentence that names a tab
+// ("in Market Dynamics ...") is dropped
+const namesATab = (x) => Object.values(MODULE_CONFIG).some(c => x.toLowerCase().includes(c.label.toLowerCase()))
+  || /policy (&|and) risk|forward outlook|competitive (intelligence|radar)|sustainability intelligence|market dynamics/i.test(x);
+
+// x copies m when most of x's main words are m's words, in a sentence of the same size
+const frameWords = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .split(/[^a-z0-9]+/).filter(w => w.length > 3);
+const copies = (x, m) => {
+  const a = frameWords(x); const b = new Set(frameWords(m));
+  if (a.length < 6) return false;
+  const same = a.filter(w => b.has(w)).length;
+  return same / a.length >= 0.7;
+};
+
 const writeFrameText = async ({ promptId, sourceBlock, sourceText, maxParagraphs, maxSentencesPerParagraph, maxTokens, tag }) => {
   const template = await loadPromptById(promptId);
   const finalPrompt = `${template}\n\nMODULE HIGHLIGHTS:\n\n${sourceBlock}`;
@@ -350,12 +423,16 @@ const writeFrameText = async ({ promptId, sourceBlock, sourceText, maxParagraphs
       text = cleanFrameText(removeUnsupportedSentences(text, unsupported));
     }
 
+    // a sentence that copies a module highlight sentence is dropped: the opening and
+    // the closing speak about ALL tabs together, they never repeat one tab's paragraph
+    const moduleSentences = splitSentences(sourceText.replace(/\n+/g, ' '));
     text = text
       .split(/\n\s*\n/)
       .map(p => p.trim())
       .filter(Boolean)
       .slice(0, maxParagraphs)
-      .map(p => splitSentences(p).slice(0, maxSentencesPerParagraph).join(' '))
+      .map(p => splitSentences(p).filter(x => !moduleSentences.some(m => copies(x, m)) && !namesATab(x)).slice(0, maxSentencesPerParagraph).join(' '))
+      .filter(Boolean)
       .join('\n\n');
 
     if (text.length >= 40) return text;
@@ -408,7 +485,7 @@ const generateBriefingFrame = async (clientId) => {
     const sourceText = available.map(id => latest[id].highlight_text).join('\n');
 
     const intro = await writeFrameText({
-      promptId: 'daily_highlight_intro_v1', sourceBlock, sourceText, maxParagraphs: 2, maxSentencesPerParagraph: 3, maxTokens: 450, tag,
+      promptId: 'daily_highlight_intro_v1', sourceBlock, sourceText, maxParagraphs: 1, maxSentencesPerParagraph: 3, maxTokens: 300, tag,
     });
     if (intro) await saveFrameRow(clientId, 'intro', intro);
     else console.error(`${tag}: intro failed, old intro is kept.`);
@@ -428,4 +505,35 @@ const generateBriefingFrame = async (clientId) => {
   }
 };
 
-module.exports = { generateHighlight, generateBriefingFrame };
+// ───────────────────────────────────────────────────────────────────────
+// After a run: refresh the highlights ONCE, when the client's runs are quiet.
+// A scheduled run starts many jobs together (5 Market Dynamics prompts, 4 Policy,
+// CI ...). Before, every finished job rewrote its tab AND the intro + conclusion
+// (up to 15 times, 2-5 AI calls each). Now each finished job only marks its tab;
+// HIGHLIGHT_QUIET_MS after the LAST job of that client finished, every marked tab
+// is rewritten once, then the intro + conclusion once (they see all tabs).
+// ───────────────────────────────────────────────────────────────────────
+const HIGHLIGHT_QUIET_MS = Number(process.env.HIGHLIGHT_QUIET_MS) || 3 * 60 * 1000;
+const pending = new Map();   // clientId -> { modules: Set, timer }
+
+const refreshHighlightsSoon = (clientId, moduleId) => {
+  if (!clientId || !MODULE_CONFIG[moduleId]) return;
+  const p = pending.get(clientId) || { modules: new Set(), timer: null };
+  p.modules.add(moduleId);
+  if (p.timer) clearTimeout(p.timer);
+  p.timer = setTimeout(async () => {
+    pending.delete(clientId);
+    const modules = MODULE_ORDER.filter(id => p.modules.has(id));
+    console.log(`[HighlightGen] runs quiet for client ${clientId}: refreshing ${modules.map(id => MODULE_CONFIG[id].label).join(', ')} + intro/conclusion`);
+    try {
+      for (const id of modules) await generateHighlight(clientId, id);
+      await generateBriefingFrame(clientId);
+    } catch (err) {
+      console.error(`[HighlightGen] refresh failed for ${clientId}: ${err.message}`);
+    }
+  }, HIGHLIGHT_QUIET_MS);
+  pending.set(clientId, p);
+  console.log(`[HighlightGen] ${MODULE_CONFIG[moduleId].label} marked for refresh (client ${clientId}); runs in ${Math.round(HIGHLIGHT_QUIET_MS / 1000)}s if no other run finishes`);
+};
+
+module.exports = { generateHighlight, generateBriefingFrame, refreshHighlightsSoon, MODULE_ORDER, COMPETITIVE_MODULE_ID };

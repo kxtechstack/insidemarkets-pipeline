@@ -586,6 +586,12 @@ async function runPagesForClient(clientId, opts = {}) {
     }
     // page changes can add cards too -> update "who is moving where"
     if (!opts.dryRun) await require('./activity').refreshActivitySafe(clientId);
+    // landing page highlights: the Competitive Intelligence part (+ intro/conclusion) is
+    // rewritten once this client's runs are quiet (see modules/highlightGenerator.js)
+    if (!opts.dryRun) {
+      try { const hg = require('../highlightGenerator'); hg.refreshHighlightsSoon(clientId, hg.COMPETITIVE_MODULE_ID); }
+      catch (e) { console.error(`[CI] highlight refresh could not be planned: ${e.message}`); }
+    }
     return { clientId, client: client.company_name, competitors: out };
   } finally {
     running.delete(clientId);
@@ -621,4 +627,4 @@ module.exports = {
   lastSnapshot,
   runPagesForClient, runPagesForCompetitor, comparePage, readPage, pageText, diffLines, fingerprint, detectPageType,
   checkPageAnswer, MIN_PAGE_CHARS,
-};
+};

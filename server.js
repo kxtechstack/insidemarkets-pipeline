@@ -998,7 +998,7 @@ app.get('/daily-snapshot-latest/:clientId', async (req, res) => {
   }
 });
 
-// Latest highlights for the landing page: 3 module texts + intro + conclusion
+// Latest highlights for the landing page: module texts (MD, Policy, FO, Sustainability, CI) + intro + conclusion
 app.get('/daily-highlights/:clientId', async (req, res) => {
   try {
     const { clientId } = req.params;
@@ -1095,9 +1095,10 @@ app.get('/daily-highlight-cards/:clientId', async (req, res) => {
       } else if (moduleId === FO_MODULE_ID) {
         const members = await selectInChunks('trend_membership', 'trend_id, signal_id', 'signal_id', signals.map(s => s.id));
         const trendIds = [...new Set(members.map(m => m.trend_id))];
-        const trends = await selectInChunks('trend_clusters', 'id, name, sector', 'id', trendIds);
+        const trends = await selectInChunks('trend_clusters', 'id, name, sector, status', 'id', trendIds);
         for (const t of trends) {
-          if (t.name) cardInfo[t.id] = { id: t.id, title: t.name, tag: t.sector || null };
+          // only ACTIVE trends are cards (a signal can also sit in a candidate trend)
+          if (t.name && t.status === 'active') cardInfo[t.id] = { id: t.id, title: t.name, tag: t.sector || null };
         }
         for (const m of members) {
           if (cardInfo[m.trend_id] && !cardOf[m.signal_id]) cardOf[m.signal_id] = m.trend_id;

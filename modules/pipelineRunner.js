@@ -178,13 +178,12 @@ const runPipeline = async (jobId, clientId, promptText, industry, moduleId, subm
       return; // do NOT markFullyCompleted
     }
 
-    // Daily highlight text for the landing page — runs for ALL 3 modules
+    // Landing page highlights: mark this tab; they are rewritten ONCE when this
+    // client's runs are quiet (tab text + intro + conclusion), see highlightGenerator.js
     try {
-      const { generateHighlight, generateBriefingFrame } = require('./highlightGenerator');
-      await generateHighlight(clientId, moduleId, industry);
-      await generateBriefingFrame(clientId);
+      require('./highlightGenerator').refreshHighlightsSoon(clientId, moduleId);
     } catch (hlErr) {
-      console.error(`[Pipeline] Daily highlight generation failed (non-fatal): ${hlErr.message}`);
+      console.error(`[Pipeline] Daily highlight refresh could not be planned (non-fatal): ${hlErr.message}`);
     }
     await updateJobStage(jobId, 'llm_processing', {
       afterLlm: llmResult.relevant,

@@ -385,6 +385,12 @@ async function runNewsForClient(clientId, opts = {}) {
     }
     // "who is moving where": worked out here at the end of the run and saved (the screen only reads it)
     if (!opts.dryRun) await require('./activity').refreshActivitySafe(clientId);
+    // landing page highlights: the Competitive Intelligence part (+ intro/conclusion) is
+    // rewritten once this client's runs are quiet (see modules/highlightGenerator.js)
+    if (!opts.dryRun) {
+      try { const hg = require('../highlightGenerator'); hg.refreshHighlightsSoon(clientId, hg.COMPETITIVE_MODULE_ID); }
+      catch (e) { console.error(`[CI] highlight refresh could not be planned: ${e.message}`); }
+    }
     return { clientId, client: client.company_name, competitors: out };
   } finally {
     running.delete(clientId);
@@ -413,4 +419,4 @@ function summarise(res) {
   });
 }
 
-module.exports = { runNewsForCompetitor, runNewsForClient, closeStuckRuns, isRunning, summarise, urlKey, loadClient };
+module.exports = { runNewsForCompetitor, runNewsForClient, closeStuckRuns, isRunning, summarise, urlKey, loadClient };
