@@ -506,34 +506,51 @@ const generateBriefingFrame = async (clientId) => {
 };
 
 // ───────────────────────────────────────────────────────────────────────
-// After a run: refresh the highlights ONCE, when the client's runs are quiet.
-// A scheduled run starts many jobs together (5 Market Dynamics prompts, 4 Policy,
-// CI ...). Before, every finished job rewrote its tab AND the intro + conclusion
-// (up to 15 times, 2-5 AI calls each). Now each finished job only marks its tab;
-// HIGHLIGHT_QUIET_MS after the LAST job of that client finished, every marked tab
-// is rewritten once, then the intro + conclusion once (they see all tabs).
+// After a run:
+//  - the TAB text is rewritten right away when its job finishes.
+//    (If that tab is already being rewritten for this client, it is rewritten once
+//    more after that, so the newest news is always used; never 2 at the same time.)
+//  - the intro + conclusion read ALL tabs, so they wait until this client's tabs
+//    have been quiet for HIGHLIGHT_FRAME_QUIET_MS (default 60 s), then run once.
+//    A scheduled run finishes many jobs close together (5 Market Dynamics prompts,
+//    4 Policy, CI ...); this stops the intro + conclusion being rewritten 10+ times.
 // ───────────────────────────────────────────────────────────────────────
-const HIGHLIGHT_QUIET_MS = Number(process.env.HIGHLIGHT_QUIET_MS) || 3 * 60 * 1000;
-const pending = new Map();   // clientId -> { modules: Set, timer }
+const HIGHLIGHT_FRAME_QUIET_MS = Number(process.env.HIGHLIGHT_FRAME_QUIET_MS) || 60 * 1000;
+const tabState = new Map();     // `${clientId}|${moduleId}` -> { running, again }
+const frameTimers = new Map();  // clientId -> timer
+
+const planFrame = (clientId) => {
+  if (frameTimers.has(clientId)) clearTimeout(frameTimers.get(clientId));
+  frameTimers.set(clientId, setTimeout(async () => {
+    frameTimers.delete(clientId);
+    // a tab still being rewritten -> wait for it (it plans the frame again when done)
+    for (const [key, st] of tabState) if (key.startsWith(`${clientId}|`) && st.running) return;
+    try { await generateBriefingFrame(clientId); }
+    catch (err) { console.error(`[HighlightGen] intro/conclusion failed for ${clientId}: ${err.message}`); }
+  }, HIGHLIGHT_FRAME_QUIET_MS));
+};
 
 const refreshHighlightsSoon = (clientId, moduleId) => {
   if (!clientId || !MODULE_CONFIG[moduleId]) return;
-  const p = pending.get(clientId) || { modules: new Set(), timer: null };
-  p.modules.add(moduleId);
-  if (p.timer) clearTimeout(p.timer);
-  p.timer = setTimeout(async () => {
-    pending.delete(clientId);
-    const modules = MODULE_ORDER.filter(id => p.modules.has(id));
-    console.log(`[HighlightGen] runs quiet for client ${clientId}: refreshing ${modules.map(id => MODULE_CONFIG[id].label).join(', ')} + intro/conclusion`);
+  const key = `${clientId}|${moduleId}`;
+  const st = tabState.get(key) || { running: false, again: false };
+  tabState.set(key, st);
+  if (st.running) { st.again = true; return; }   // will be redone right after the current one
+  st.running = true;
+  (async () => {
     try {
-      for (const id of modules) await generateHighlight(clientId, id);
-      await generateBriefingFrame(clientId);
+      do {
+        st.again = false;
+        await generateHighlight(clientId, moduleId);
+      } while (st.again);
     } catch (err) {
-      console.error(`[HighlightGen] refresh failed for ${clientId}: ${err.message}`);
+      console.error(`[HighlightGen] ${MODULE_CONFIG[moduleId].label} refresh failed for ${clientId}: ${err.message}`);
+    } finally {
+      st.running = false;
+      tabState.delete(key);
+      planFrame(clientId);
     }
-  }, HIGHLIGHT_QUIET_MS);
-  pending.set(clientId, p);
-  console.log(`[HighlightGen] ${MODULE_CONFIG[moduleId].label} marked for refresh (client ${clientId}); runs in ${Math.round(HIGHLIGHT_QUIET_MS / 1000)}s if no other run finishes`);
+  })();
 };
 
 module.exports = { generateHighlight, generateBriefingFrame, refreshHighlightsSoon, MODULE_ORDER, COMPETITIVE_MODULE_ID };
