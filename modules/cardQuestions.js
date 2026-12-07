@@ -45,8 +45,8 @@ const PROMPT_ID = 'card_questions_v1';
 const NEWS_COLLECTION = process.env.POLICY_QDRANT_COLLECTION || 'policy_articles';
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const CARD_Q_SHOW = 2;                                              // questions on screen
-const CARD_Q_MIN_SCORE = num(process.env.CARD_Q_MIN_SCORE, 0.5);    // how close a news item must be to the question
-const CARD_Q_MIN_NEWS = num(process.env.CARD_Q_MIN_NEWS, 2);        // how many such news items are needed
+const CARD_Q_MIN_SCORE = num(process.env.CARD_Q_MIN_SCORE, 0.6);    // how close a news item must be to the question (0.5 let in general news of the same industry)
+const CARD_Q_MIN_NEWS = num(process.env.CARD_Q_MIN_NEWS, 2);        // how many such news items are needed, NOT counting the card's own news
 const CARD_Q_MIN_ABOUT = num(process.env.CARD_Q_MIN_ABOUT, 0.4);    // how close the question must be to the CARD itself (2nd check: 0.4 keeps on-topic, drops drift)
 const SUMMARY_CHARS = 1500;                                         // card text given to the AI
 const Q_MIN_CHARS = 15;
@@ -71,6 +71,33 @@ const firstOf = (row, cols) => { for (const c of cols) if (row && row[c]) return
 const plain = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const stampOf = (title, summary) => crypto.createHash('sha1').update(`${title}\n${summary}`).digest('hex').slice(0, 16);
 
+/**
+ * The news the card itself is made of. A question must be answered by OTHER
+ * news too, so the DI chat has more to say than the card already says.
+ * (ids as the search index has them: article_id, or the point id for Competitive Radar)
+ */
+async function ownArticlesOf(tab, row) {
+  const own = new Set();
+  try {
+    if (tab === 'policy' || tab === 'sustainability') {
+      if (row.article_id) own.add(String(row.article_id));
+    } else if (tab === 'competitor') {
+      own.add(String(row.id));
+    } else if (tab === 'market') {
+      const { data } = await supabase.from('market_dynamics_signals').select('article_id').eq('insight_id', row.id).limit(500);
+      (data || []).forEach((r) => r.article_id && own.add(String(r.article_id)));
+    } else if (tab === 'outlook') {
+      const { data: m } = await supabase.from('trend_membership').select('signal_id').eq('trend_id', row.id).limit(500);
+      const ids = (m || []).map((r) => r.signal_id);
+      for (let k = 0; k < ids.length; k += 100) {
+        const { data } = await supabase.from('trend_signals').select('article_id').in('id', ids.slice(k, k + 100));
+        (data || []).forEach((r) => r.article_id && own.add(String(r.article_id)));
+      }
+    }
+  } catch (e) { /* not known: nothing is left out of the count */ }
+  return own;
+}
+
 /** The open card as the AI and the stamp see it. */
 async function readCard(tab, id) {
   const { data: row, error } = await supabase.from(TABLES[tab]).select('*').eq('id', id).maybeSingle();
@@ -80,6 +107,7 @@ async function readCard(tab, id) {
   const summary = firstOf(row, ['summary', 'writeup', 'description', 'insight_text', 'chat_text']).trim();
   return {
     clientId: String(row.client_id),
+    ownArticles: await ownArticlesOf(tab, row),
     title,
     summary,
     country: firstOf(row, ['country', 'region']),
@@ -165,7 +193,7 @@ async function embed(text) {
 const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };   // vectors are normalised -> closeness
 
 /** How many different news items of this client are close to the question (its vector). */
-async function newsFor(vector, clientId) {
+async function newsFor(vector, clientId, ownArticles = new Set()) {
   const hits = await qdrant.search(NEWS_COLLECTION, {
     vector, limit: 30, with_payload: true,
     filter: { must: [
@@ -177,7 +205,9 @@ async function newsFor(vector, clientId) {
   let best = 0;
   for (const h of hits) {
     if (h.score < CARD_Q_MIN_SCORE) continue;
-    close.add(String((h.payload && h.payload.article_id) || h.id));
+    const key = String((h.payload && h.payload.article_id) || h.id);
+    if (ownArticles.has(key)) continue;   // the card's own news does not count
+    close.add(key);
     best = Math.max(best, h.score);
   }
   return { count: close.size, best };
@@ -204,9 +234,9 @@ async function makeQuestions(tab, card) {
     const about = Math.max(dot(qVec, cardVec), dot(qVec, titleVec));
     if (about < CARD_Q_MIN_ABOUT) { checked.push({ q, kept: false, why: 'not about this card', about }); continue; }
     // 2nd check: the client's news must hold the answer
-    const news = await newsFor(qVec, card.clientId);
+    const news = await newsFor(qVec, card.clientId, card.ownArticles);
     if (news.count < CARD_Q_MIN_NEWS) {
-      checked.push({ q, kept: false, why: `only ${news.count} close news item(s) in the data`, about, ...news });
+      checked.push({ q, kept: false, why: `only ${news.count} other close news item(s) in the data`, about, ...news });
       continue;
     }
     passed.push({ q, about, ...news });
