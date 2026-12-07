@@ -1172,10 +1172,13 @@ registerVoiceOfMarketRoute(app);
 registerCustomSourcesRoute(app);
 const { registerUserAccessRoute } = require('./modules/userAccess/route');
 registerUserAccessRoute(app);
+// "Similar ..." section of every tab (Policy, Sustainability, Market Dynamics, Forward Outlook, Competitive Radar)
+const { registerSimilarItemsRoute } = require('./modules/similarItems');
+registerSimilarItemsRoute(app);
 
 app.listen(PORT, () => {
   console.log(`KX Pipeline server running on port ${PORT}`);
   startStaleJobWatcher(5);
   startRateLimitResumeWatcher(5); // every 5min, checks for paused jobs ready to resume
   startScheduler();
-});
+});
