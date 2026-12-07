@@ -1175,6 +1175,9 @@ registerUserAccessRoute(app);
 // "Similar ..." section of every tab (Policy, Sustainability, Market Dynamics, Forward Outlook, Competitive Radar)
 const { registerSimilarItemsRoute } = require('./modules/similarItems');
 registerSimilarItemsRoute(app);
+// "Explore Decision Intelligence" questions made from each card (checked against the client's news)
+const { registerCardQuestionsRoute } = require('./modules/cardQuestions');
+registerCardQuestionsRoute(app);
 
 app.listen(PORT, () => {
   console.log(`KX Pipeline server running on port ${PORT}`);
