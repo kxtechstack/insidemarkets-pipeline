@@ -115,8 +115,46 @@ const extractDateFromHtml = async (url) => {
 // Each search returns at most EXA_NUM_RESULTS articles, so one 180-day search would give only that
 // many for the whole period (mostly the newest); two windows give twice as many, spread over the period.
 const EXA_WINDOW_DAYS = Number(process.env.EXA_WINDOW_DAYS) || 90;
-// articles asked from Exa per search (per window). .env EXA_NUM_RESULTS, default 40, at most 100
-const EXA_NUM_RESULTS = Math.min(100, Number(process.env.EXA_NUM_RESULTS) || 40);
+// articles asked from Exa per search (per window). .env EXA_NUM_RESULTS, default 100 (Exa's limit)
+const EXA_NUM_RESULTS = Math.min(100, Number(process.env.EXA_NUM_RESULTS) || 100);
+// Many prompts start at the same scheduled minute. Before, every prompt called Exa at once
+// (2 calls each on a first run), Exa answered "rate limit", and those jobs failed at the fetch step.
+// Now at most EXA_MAX_PARALLEL Exa searches run at the same time (default 2); the rest wait their
+// turn. A rate-limit or server error is tried again (4 times, waiting 5 s, 15 s, 30 s, 60 s).
+const EXA_MAX_PARALLEL = Math.max(1, Number(process.env.EXA_MAX_PARALLEL) || 2);
+let exaActive = 0;
+const exaWaiting = [];
+const exaSlot = () => new Promise((resolve) => {
+  if (exaActive < EXA_MAX_PARALLEL) { exaActive++; resolve(); } else exaWaiting.push(resolve);
+});
+const exaFree = () => {
+  const next = exaWaiting.shift();
+  if (next) next(); else exaActive--;
+};
+const EXA_RETRY_WAITS_MS = [5000, 15000, 30000, 60000];
+const isRetryableExaError = (e) => {
+  const code = Number(e && (e.statusCode || e.status || (e.response && e.response.status)));
+  const msg = String((e && e.message) || '');
+  return code === 429 || code >= 500 || /rate.?limit|too many requests|timeout|timed out|ECONNRESET|ETIMEDOUT|socket hang up|fetch failed/i.test(msg);
+};
+const exaSearchWithRetry = async (promptText, options) => {
+  await exaSlot();
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await exa.searchAndContents(promptText, options);
+      } catch (e) {
+        if (attempt >= EXA_RETRY_WAITS_MS.length || !isRetryableExaError(e)) throw e;
+        const wait = EXA_RETRY_WAITS_MS[attempt];
+        console.log(`[Exa] ${e.message} - trying again in ${wait / 1000}s (attempt ${attempt + 2}/${EXA_RETRY_WAITS_MS.length + 1})`);
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  } finally {
+    exaFree();
+  }
+};
+
 const fetchFromExa = async (promptText, lookbackDays = 90) => {
   const windows = [];
   for (let from = 0; from < lookbackDays; from += EXA_WINDOW_DAYS) {
@@ -127,7 +165,7 @@ const fetchFromExa = async (promptText, lookbackDays = 90) => {
   for (const w of windows) {
     const options = { numResults: EXA_NUM_RESULTS, type: 'auto', category: 'news', startPublishedDate: daysAgoISO(w.start) };
     if (w.end > 0) options.endPublishedDate = daysAgoISO(w.end);
-    const response = await exa.searchAndContents(promptText, options);
+    const response = await exaSearchWithRetry(promptText, options);
     let added = 0;
     for (const a of response.results || []) {
       if (!a.url || seen.has(a.url)) continue;

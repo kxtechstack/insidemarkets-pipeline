@@ -94,7 +94,10 @@ const checkAndRunSchedules = async () => {
     .select('*, clients:client_id ( industry, status, enabled_modules )')
     .eq('is_active', true)
     .eq('schedule_time', currentTime)
-    .eq('status', 'Running');
+    // every scheduled prompt runs unless it is switched off (Paused). The status column also
+    // holds the result of the last run (e.g. 'Completed', 'Failed'), and a prompt that finished
+    // a run used to be skipped by the schedule because it was no longer 'Running'.
+    .or('status.is.null,status.neq.Paused');
 
   if (error) {
     console.error('[Scheduler] Error fetching schedules:', error.message);
@@ -108,13 +111,16 @@ const checkAndRunSchedules = async () => {
   // Competitive Intelligence time: a client with its OWN CI schedule row (admin console, module = Competitive Intelligence)
   // runs CI only at that time. A client without one runs CI at its other schedule time (as before).
   const { data: ciRows } = await supabase.schema('admin').from('prompts')
-    .select('client_id').eq('module_id', CI_MODULE_ID).eq('is_active', true).eq('status', 'Running');
+    .select('client_id').eq('module_id', CI_MODULE_ID).eq('is_active', true).or('status.is.null,status.neq.Paused');
   const hasOwnCiTime = new Set((ciRows || []).map((r) => r.client_id));
 
   const ciClients = new Map(); // clients whose CI time is now -> run CI once for each
 
   for (const s of schedules) {
-    if (s.frequency?.toLowerCase() !== 'daily') continue;
+    if (String(s.frequency || 'daily').toLowerCase() !== 'daily') {
+      console.log(`[Scheduler] Skipping — client: ${s.client_id}, submodule: ${s.submodule_id}: frequency is '${s.frequency}', not daily`);
+      continue;
+    }
 
     if (s.clients?.status && s.clients.status.toLowerCase() !== 'active') {
       console.log(`[Scheduler] Skipping — client: ${s.client_id} is ${s.clients.status}, not active`);
@@ -153,4 +159,4 @@ const startScheduler = () => {
   cron.schedule('* * * * *', checkAndRunSchedules, { timezone: 'Asia/Kolkata' });
 };
 
-module.exports = { startScheduler };
+module.exports = { startScheduler };
