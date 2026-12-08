@@ -15,6 +15,27 @@ const { acquireLLMSlot, releaseLLMSlot } = require('./concurrencyLimiter');
 // CHANGED: runPipeline now takes moduleId, threads it through dedup calls
 // and processQueueInBatches. Also tracks currentStage so a crash logs the
 // REAL stage it failed at, instead of the hardcoded 'unknown' from before.
+// FIRST run of a prompt (this client + submodule never completed a run): look back
+// FIRST_RUN_LOOKBACK_DAYS (default 180) so a new client's tabs are full when the user first logs in.
+// Later runs use the look-back they are given (the schedule uses 1 day).
+const FIRST_RUN_LOOKBACK_DAYS = Math.min(365, Number(process.env.FIRST_RUN_LOOKBACK_DAYS) || 180);
+const firstRunLookback = async (clientId, submoduleId, lookbackDays) => {
+  if (lookbackDays >= FIRST_RUN_LOOKBACK_DAYS) return lookbackDays;
+  try {
+    const { createClient } = require('@supabase/supabase-js');
+    const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
+    const { data, error } = await supabase.from('pipeline_job_status').select('status')
+      .eq('client_id', clientId).eq('submodule_id', submoduleId).eq('status', 'completed').limit(1);
+    if (error) throw new Error(error.message);
+    if ((data || []).length) return lookbackDays;
+    console.log(`[Pipeline] first run of this prompt for client ${clientId}: looking back ${FIRST_RUN_LOOKBACK_DAYS} days (asked ${lookbackDays})`);
+    return FIRST_RUN_LOOKBACK_DAYS;
+  } catch (e) {
+    console.error(`[Pipeline] first-run check failed (${e.message}), using ${lookbackDays} days`);
+    return lookbackDays;
+  }
+};
+
 const runPipeline = async (jobId, clientId, promptText, industry, moduleId, submoduleId, source, lookbackDays = 90) => {
 
   let currentStage = 'starting'; // CHANGED: new — tracks real stage for failJobTracking
@@ -32,6 +53,7 @@ const runPipeline = async (jobId, clientId, promptText, industry, moduleId, subm
     currentStage = 'fetching'; // CHANGED
 
     // Step 1 - Fetch from selected source
+    lookbackDays = await firstRunLookback(clientId, submoduleId, Number(lookbackDays) || 90);
     const articles = await fetchArticles(source, promptText, lookbackDays);
     console.log(`\n========== PROMPT SENT TO ${source.toUpperCase()} ==========\n`);
     console.log(promptText);
@@ -95,7 +117,7 @@ const runPipeline = async (jobId, clientId, promptText, industry, moduleId, subm
       message: 'Running quality filter (length, language, freshness, date)...'
     });
     currentStage = 'quality_filter';
-    const goodArticles = await filterLowQualityArticles(allCleanArticles);
+    const goodArticles = await filterLowQualityArticles(allCleanArticles, { lookbackDays });
 
     // Level 3 - Topic dedup (only on articles good enough to keep)
     await setStatus(jobId, {

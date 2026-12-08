@@ -193,7 +193,7 @@ async function runNewsForCompetitor(competitorId, opts = {}) {
     const lb = opts.days ? { days: Number(opts.days), first: false } : await lookbackDays(comp.id, section);
     const since = new Date(Date.now() - lb.days * 864e5).toISOString();
     // how many articles the AI may read in this section: long look-back (first run / --days 60, 90) reads more
-    const longLookBack = lb.days > LIMITS.NEWS_FIRST_RUN_DAYS;
+    const longLookBack = lb.days > 30;   // a first run of 90 or 180 days reads more articles (CI_BACKFILL_READS)
     const maxReads = longLookBack ? Math.max(LIMITS.MAX_AI_READS_FIRST_RUN, Number(process.env.CI_BACKFILL_READS) || 60)
       : lb.first || lb.days > LIMITS.NEWS_MAX_DAYS ? LIMITS.MAX_AI_READS_FIRST_RUN
       : Math.max(LIMITS.MAX_AI_READS_PER_SECTION, Number(process.env.CI_DAILY_READS) || 30);

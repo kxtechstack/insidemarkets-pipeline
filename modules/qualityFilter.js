@@ -105,7 +105,9 @@ const checkLanguage = (article, config) => {
   return { passed, reason: passed ? null : `non-English content detected (${detected})` };
 };
 
-const checkFreshness = (article, config) => {
+// freshnessDays: the window of THIS run. A first run that looks back 180 days must keep
+// 180-day-old news; a daily run keeps the configured freshness_days (whichever is longer).
+const checkFreshness = (article, config, freshnessDays = config.freshness_days) => {
   if (!article.publishedDate) {
     // CHANGED: no date (not from the search API, not from the page itself) -> rejected.
     // Before, it passed and was saved with TODAY's date in Supabase (and no date in
@@ -114,9 +116,9 @@ const checkFreshness = (article, config) => {
   }
 
   const publishedTs = new Date(article.publishedDate).getTime();
-  const cutoffTs = Date.now() - config.freshness_days * 24 * 60 * 60 * 1000;
+  const cutoffTs = Date.now() - freshnessDays * 24 * 60 * 60 * 1000;
   const passed = publishedTs >= cutoffTs;
-  return { passed, reason: passed ? null : `too old (published before ${config.freshness_days}-day window)` };
+  return { passed, reason: passed ? null : `too old (published before ${freshnessDays}-day window)` };
 };
 
 // NEW: how-to guides and explainers are not news in any module
@@ -133,17 +135,19 @@ const checkNotGuide = (article) => {
  * @param {Array} articles - articles that already passed dedup checks
  * @returns {Array} articles that passed all quality rules
  */
-const filterLowQualityArticles = async (articles) => {
+const filterLowQualityArticles = async (articles, opts = {}) => {
   if (!articles || articles.length === 0) return [];
 
   const config = await loadConfig();
+  // the run's own look-back (+1 day margin) wins when it is longer than the configured freshness
+  const freshnessDays = Math.max(config.freshness_days, Number(opts.lookbackDays) > 0 ? Number(opts.lookbackDays) + 1 : 0);
   const passedArticles = [];
 
   for (const article of articles) {
     const checks = [
       checkMinLength(article, config),
       checkLanguage(article, config),
-      checkFreshness(article, config),
+      checkFreshness(article, config, freshnessDays),
       checkNotGuide(article),
     ];
 
@@ -161,7 +165,21 @@ const filterLowQualityArticles = async (articles) => {
   return passedArticles;
 };
 
+// NEW (Find Opportunities): the SAME checks for one article, returning the reason it fails (or null).
+// Lets a run write WHY each link was dropped (Article Log). filterLowQualityArticles above is not changed.
+const checkArticleQuality = async (article) => {
+  const config = await loadConfig();
+  const failed = [
+    checkMinLength(article, config),
+    checkLanguage(article, config),
+    checkFreshness(article, config),
+    checkNotGuide(article),
+  ].find((c) => !c.passed);
+  return failed ? failed.reason : null;
+};
+
 module.exports = {
   filterLowQualityArticles,
+  checkArticleQuality,
   checkNotGuide,   // exported for tests
 };

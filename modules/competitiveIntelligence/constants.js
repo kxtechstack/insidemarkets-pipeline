@@ -18,7 +18,9 @@ const LIMITS = {
   STUCK_FINDING_MINUTES: 15,   // a 'finding' status older than this is treated as stuck
 
   // ---- daily news run (news / own website / press) ----
-  NEWS_FIRST_RUN_DAYS: 30,     // first run for a competitor looks back 30 days, so the tab is not empty
+  // first run for a competitor: looks back this many days so the tab is not empty
+  // (.env CI_FIRST_RUN_DAYS, e.g. 180 for a new client; default 30, at most 180)
+  NEWS_FIRST_RUN_DAYS: Math.min(180, Number(process.env.CI_FIRST_RUN_DAYS) || 30),
   NEWS_MIN_DAYS: 2,            // normal daily run looks back at least 2 days (overlap is safe: links are checked)
   NEWS_MAX_DAYS: 7,            // ...and at most 7 days, even if the server was off for longer
   NEWS_RESULTS_PER_SEARCH: 20, // links asked from Exa per search
@@ -96,4 +98,4 @@ const COUNTRY_CODES = new Set(('us uk gb au in ca sg my ae sa eu de fr es it pt 
 // 2-letter endings used as normal brand websites, not countries
 const GENERIC_TLDS = new Set(['io', 'co', 'ai', 'me', 'tv', 'app', 'xyz', 'gg', 'ly', 'to', 'fm']);
 
-module.exports = { CI_MODULE_ID, LIMITS, PROMPTS, QDRANT, NEWS_SKIP_HOSTS, SKIP_HOSTS, PRESS_PATHS, COUNTRY_PROFILES, DEFAULT_COUNTRY, COUNTRY_CODES, GENERIC_TLDS };
+module.exports = { CI_MODULE_ID, LIMITS, PROMPTS, QDRANT, NEWS_SKIP_HOSTS, SKIP_HOSTS, PRESS_PATHS, COUNTRY_PROFILES, DEFAULT_COUNTRY, COUNTRY_CODES, GENERIC_TLDS };

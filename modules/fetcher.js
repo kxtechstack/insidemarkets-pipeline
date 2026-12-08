@@ -111,18 +111,32 @@ const extractDateFromHtml = async (url) => {
 
 
 // ---------- EXA ----------
+// A long look-back is asked in windows of EXA_WINDOW_DAYS (default 90): 180 days = 0-90 + 90-180.
+// One search returns at most 25 articles, so one 180-day search would give only 25 for the
+// whole period (mostly the newest); two windows give up to 50, spread over the period.
+const EXA_WINDOW_DAYS = Number(process.env.EXA_WINDOW_DAYS) || 90;
 const fetchFromExa = async (promptText, lookbackDays = 90) => {
-  console.log(`[TEST] fetchFromExa called with lookbackDays = ${lookbackDays}`);
-  const response = await exa.searchAndContents(promptText, {
-    numResults:25,
-    type: 'auto',
-    category: 'news',
-    startPublishedDate: daysAgoISO(lookbackDays)
-  });
+  const windows = [];
+  for (let from = 0; from < lookbackDays; from += EXA_WINDOW_DAYS) {
+    windows.push({ end: from, start: Math.min(lookbackDays, from + EXA_WINDOW_DAYS) });
+  }
+  const seen = new Set();
+  const results = [];
+  for (const w of windows) {
+    const options = { numResults: 25, type: 'auto', category: 'news', startPublishedDate: daysAgoISO(w.start) };
+    if (w.end > 0) options.endPublishedDate = daysAgoISO(w.end);
+    const response = await exa.searchAndContents(promptText, options);
+    let added = 0;
+    for (const a of response.results || []) {
+      if (!a.url || seen.has(a.url)) continue;
+      seen.add(a.url);
+      results.push(a);
+      added++;
+    }
+    console.log(`Fetched ${added} articles from Exa (${w.end}-${w.start} days ago)`);
+  }
 
-  console.log(`Fetched ${response.results.length} articles from Exa`);
-
-  return response.results.map(article => ({
+  return results.map(article => ({
     title: article.title,
     url: article.url,
     publishedDate: article.publishedDate,

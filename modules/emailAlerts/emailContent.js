@@ -5,13 +5,15 @@
  * from the SAME data the landing page shows under "Today's Highlights":
  *
  *   public.daily_highlights
- *     kind = 'intro'   -> "Today in brief" (each sentence on its own short line)
+ *     kind = 'intro'      -> "Today in brief" (a short overview paragraph)
+ *     kind = 'conclusion' -> "The big picture" (closing paragraph, before the button)
  *     kind = 'module'  -> signal_date + signals_used (the list of signals behind each module)
  *   the signal tables  -> the one-line summary of each of those signals
  *     Market Dynamics  -> market_dynamics_signals
  *     Policy & Risk    -> policy_signals
  *     Forward Outlook  -> trend_signals
  *     Sustainability   -> sustainability_signals
+ *     Competitive Int. -> competitor_changes_live (one row = one competitor card)
  *
  * No AI here. Nothing is re-written - only shortened (first sentence of each summary).
  */
@@ -28,6 +30,9 @@ const MODULES = [
   { id: '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960', label: 'Policy & Risk Monitor', table: 'policy_signals', org: 'country' },
   { id: '2eb989fd-0ea0-4320-b73a-f7eb8b970473', label: 'Forward Outlook', table: 'trend_signals', org: 'organization' },
   { id: 'ab5dc719-9d19-4e17-af80-5f7179d4e827', label: 'Sustainability Intelligence', table: 'sustainability_signals', org: 'country' },   // NEW
+  { id: '5e953748-931d-4212-99e9-08c9a050cfef', label: 'Competitive Intelligence', table: 'competitor_changes_live', org: 'organization' },   // NEW
+  // Voice of Market: expert posts. The first sentence is already saved with each post (signals_used.line)
+  { id: 'aadd18e1-7401-4e84-ac3c-9e9cfcc538f4', label: 'Voice of Market', table: null, org: null },   // NEW
 ];
 const MAX_LINE_CHARS = 600;
 
@@ -93,7 +98,7 @@ async function loadHighlights(clientId, tpl = resolveTemplate({})) {
     // one-line summary + organisation / country for each signal, from the module's own table
     const ids = top.map((s) => s.id).filter(Boolean);
     const extra = new Map();
-    if (ids.length) {
+    if (ids.length && m.table) {
       const { data: sig, error: sErr } = await supabase.from(m.table).select('id, summary').in('id', ids);
       if (sErr) console.log(`[EmailAlerts] could not read ${m.table}: ${sErr.message}`);
       for (const s of sig || []) extra.set(s.id, s);
@@ -106,16 +111,20 @@ async function loadHighlights(clientId, tpl = resolveTemplate({})) {
       signals: top.map((s) => {
         const x = extra.get(s.id) || {};
         // the bold title already says who it is about, so no name in front of the line
-        return { title: oneSpace(s.title), tag: s.tag || null, who: null, line: firstLine(x.summary) };
+        return { title: oneSpace(s.title), tag: s.tag || null, who: null, line: firstLine(x.summary || s.line) };
       }),
     });
   }
   if (!modules.length) return null;
 
+  // opening + closing: the same overview paragraphs the landing page shows
   const intro = latest('intro');
-  const brief = sentences(intro ? intro.highlight_text : '').filter((s) => !PAGE_ONLY.test(s)).slice(0, tpl.max_takeaways);
-  const newestAt = [...modules.map((m) => m.createdAt), intro && intro.created_at].filter(Boolean).sort().pop();
-  return { client, brief, modules, newestAt };
+  const conclusion = latest('conclusion');
+  const brief = sentences(intro ? intro.highlight_text : '').filter((s) => !PAGE_ONLY.test(s)).slice(0, tpl.max_takeaways).join(' ');
+  const closing = oneSpace(conclusion ? conclusion.highlight_text : '').replace(/^in conclusion,\s*/i, '');
+  const bigPicture = closing ? closing.charAt(0).toUpperCase() + closing.slice(1) : '';
+  const newestAt = [...modules.map((m) => m.createdAt), intro && intro.created_at, conclusion && conclusion.created_at].filter(Boolean).sort().pop();
+  return { client, brief, bigPicture, modules, newestAt };
 }
 
 /**
@@ -188,8 +197,8 @@ function buildEmail(data, user, appUrl, tpl = resolveTemplate({})) {
 
   const glance = data.modules.map((m, i) => `
               <td width="${Math.floor(100 / data.modules.length)}%" align="center" valign="top" style="${F}padding:16px 8px;${i ? `border-left:1px solid ${LINE};` : ''}">
-                <div style="font-size:26px;font-weight:bold;color:${NAVY};line-height:1;">${m.total}</div>
-                <div style="font-size:12px;color:${MUTED};margin-top:6px;line-height:1.3;">${esc(m.label)}</div>
+                <div style="font-size:${data.modules.length > 4 ? 22 : 26}px;font-weight:bold;color:${NAVY};line-height:1;">${m.total}</div>
+                <div style="font-size:${data.modules.length > 4 ? 11 : 12}px;color:${MUTED};margin-top:6px;line-height:1.3;">${esc(m.label)}</div>
               </td>`).join('');
 
   const sections = data.modules.map((m) => `
@@ -247,20 +256,25 @@ ${LOGO_URL ? `        <tr><td style="background:${HEADER_BG};padding:28px 40px;"
           </tr></table>
         </td></tr>
 
-        ${data.brief.length ? `
-        <!-- key takeaways -->
+        ${data.brief ? `
+        <!-- today in brief (the landing page opening) -->
         <tr><td style="padding:30px 40px 0 40px;">
-          <div style="${F}font-size:12px;font-weight:bold;letter-spacing:1.2px;text-transform:uppercase;color:${ACCENT};padding-bottom:10px;border-bottom:2px solid ${NAVY};">Key takeaways</div>
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:6px;">
-            ${data.brief.map((s) => `
-            <tr>
-              <td width="18" valign="top" style="${F}padding:10px 0 0 0;font-size:14px;color:${ACCENT};">&#9632;</td>
-              <td style="${F}padding:8px 0 0 0;font-size:14px;line-height:1.6;color:${TEXT};">${esc(s)}</td>
-            </tr>`).join('')}
-          </table>
+          <div style="${F}font-size:12px;font-weight:bold;letter-spacing:1.2px;text-transform:uppercase;color:${ACCENT};padding-bottom:10px;border-bottom:2px solid ${NAVY};">Today in brief</div>
+          <div style="${F}padding-top:12px;font-size:14px;line-height:1.65;color:${TEXT};">${esc(data.brief)}</div>
         </td></tr>` : ''}
 
         ${sections}
+
+        ${data.bigPicture ? `
+        <!-- the big picture (the landing page closing) -->
+        <tr><td style="padding:32px 40px 0 40px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${TINT};border-radius:6px;"><tr>
+            <td style="${F}padding:18px 20px;">
+              <div style="font-size:12px;font-weight:bold;letter-spacing:1.2px;text-transform:uppercase;color:${ACCENT};">The big picture</div>
+              <div style="font-size:14px;line-height:1.65;color:${TEXT};margin-top:8px;">${esc(data.bigPicture)}</div>
+            </td>
+          </tr></table>
+        </td></tr>` : ''}
 
         ${link ? `
         <!-- button -->
@@ -292,13 +306,14 @@ ${LOGO_URL ? `        <tr><td style="background:${HEADER_BG};padding:28px 40px;"
     '',
     ...data.modules.map((m) => `${m.label}: ${m.total}`),
     '',
-    ...(data.brief.length ? ['KEY TAKEAWAYS', ...data.brief.map((s) => `- ${s}`), ''] : []),
+    ...(data.brief ? ['TODAY IN BRIEF', data.brief, ''] : []),
     ...data.modules.flatMap((m) => [
       `${m.label.toUpperCase()} (${dayDate(m.signalDate || m.createdAt)})`,
       ...m.signals.map((s) => `- ${s.title}${s.line ? `\n  ${s.line}` : ''}`),
       ...(link ? [`View all ${m.total} updates: ${link}`] : []),
       '',
     ]),
+    ...(data.bigPicture ? ['THE BIG PICTURE', data.bigPicture, ''] : []),
     link ? `${tpl.button_text}: ${link}` : '',
     '',
     tpl.footer_brand,
@@ -311,4 +326,4 @@ ${LOGO_URL ? `        <tr><td style="background:${HEADER_BG};padding:28px 40px;"
   return { subject, html, text, attachments, fromName: tpl.sender_name };
 }
 
-module.exports = { loadHighlights, buildEmail, MODULES };
+module.exports = { loadHighlights, buildEmail, MODULES };

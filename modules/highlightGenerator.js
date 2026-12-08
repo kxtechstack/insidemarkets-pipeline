@@ -13,6 +13,7 @@ const MARKET_DYNAMICS_MODULE_ID = '55c5ee19-bfca-468b-81b3-b89ca4f303c8';
 const FORWARD_OUTLOOK_MODULE_ID = '2eb989fd-0ea0-4320-b73a-f7eb8b970473';
 const SUSTAINABILITY_MODULE_ID  = 'ab5dc719-9d19-4e17-af80-5f7179d4e827';   // NEW: Sustainability Intelligence
 const COMPETITIVE_MODULE_ID     = '5e953748-931d-4212-99e9-08c9a050cfef';   // NEW: Competitive Intelligence
+const VOICE_OF_MARKET_MODULE_ID = 'aadd18e1-7401-4e84-ac3c-9e9cfcc538f4';   // NEW: Voice of Market (expert posts)
 
 const MODULE_CONFIG = {
   [POLICY_MODULE_ID]: {
@@ -51,6 +52,18 @@ const MODULE_CONFIG = {
     table: 'competitor_changes_live',
     tagField: 'category',
     dateField: 'last_signal_at',
+  },
+  // NEW: Voice of Market. One row = one PUBLISHED expert post. No AI text for this tab:
+  // the experts' own words are kept; the page and the email show the posts themselves
+  // (title + category + first sentence). The posts of the newest publish day are used.
+  [VOICE_OF_MARKET_MODULE_ID]: {
+    label: 'Voice of Market',
+    table: 'vom_posts',
+    titleField: 'title',
+    tagField: 'category_name',
+    dateField: 'published_at',
+    onlyStatus: 'published',
+    noAiText: true,
   },
 };
 
@@ -232,6 +245,44 @@ const keepVisible = async (moduleId, rows) => {
 };
 const VISIBLE_LOOK_BACK = 400;   // newest signals read to find the newest day that has visible ones
 
+// Save one tab's row (new one first, then remove the older ones)
+const saveModuleRow = async (clientId, moduleId, highlightText, signalDate, signalsUsed, tag) => {
+  const { data: inserted, error: insertErr } = await supabase
+    .from('daily_highlights')
+    .insert({ client_id: clientId, module_id: moduleId, highlight_text: highlightText, signal_date: signalDate, signals_used: signalsUsed })
+    .select('id')
+    .single();
+  if (insertErr) throw new Error(`Insert failed: ${insertErr.message}`);
+
+  const { error: cleanupErr } = await supabase
+    .from('daily_highlights')
+    .delete()
+    .eq('client_id', clientId)
+    .eq('module_id', moduleId)
+    .neq('id', inserted.id);
+  if (cleanupErr) console.error(`${tag}: could not remove old highlights: ${cleanupErr.message}`);
+
+  console.log(`${tag}: highlight saved.`);
+  return { success: true, id: inserted.id, signalCount: (signalsUsed || []).length };
+};
+
+// Voice of Market helpers
+const oneLine = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+const htmlToText = (html) => oneLine(String(html || '')
+  .replace(/<h[1-6][^>]*>[\s\S]*?<\/h[1-6]>/gi, ' ')   // headings are not the opening sentence
+  .replace(/<\/(p|h[1-6]|li|tr|blockquote)>/gi, '. ').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ' ')
+  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'"))
+  .replace(/\.\s*\./g, '.').replace(/^[.\s]+/, '');
+const firstSentenceOf = (text) => {
+  const s = splitSentences(text)[0] || '';
+  return s.length <= 400 ? s : `${s.slice(0, 400).replace(/\s+\S*$/, '')}...`;
+};
+const vomCategoryNames = async () => {
+  const { data, error } = await supabase.schema('admin').from('vom_categories').select('id, name');
+  if (error) console.error(`[HighlightGen] Voice of Market categories: ${error.message}`);
+  return new Map((data || []).map(c => [c.id, c.name]));
+};
+
 const generateHighlight = async (clientId, moduleId, industry = '') => {
   const config = MODULE_CONFIG[moduleId];
   if (!config) {
@@ -247,12 +298,19 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
       .from(config.table)
       .select('*')
       .eq('client_id', clientId)
+      .match(config.onlyStatus ? { status: config.onlyStatus } : {})
       .not(config.dateField, 'is', null)
       .order(config.dateField, { ascending: false })
       .limit(VISIBLE_LOOK_BACK);
     if (recentErr) throw new Error(`Newest signals query failed: ${recentErr.message}`);
     const visible = await keepVisible(moduleId, recent || []);
 
+    if (visible.length === 0 && config.noAiText) {
+      // every post was unpublished or deleted -> the section must go too
+      await supabase.from('daily_highlights').delete().eq('client_id', clientId).eq('module_id', moduleId);
+      console.log(`${tag}: no published posts, section removed.`);
+      return { success: true, skipped: true, reason: 'no posts' };
+    }
     if (visible.length === 0) {
       console.log(`${tag}: no signals a user can open yet, nothing to do (old highlight is kept).`);
       return { success: true, skipped: true, reason: 'no signals' };
@@ -277,6 +335,18 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
       return { success: true, skipped: true, reason: 'no signals in window' };
     }
     console.log(`${tag}: using ${signals.length} signals from ${latestDay}`);
+
+    // Voice of Market: no AI. Save the posts (title, category, first sentence) as they are.
+    if (config.noAiText) {
+      const names = await vomCategoryNames();
+      const postsUsed = allSignals.map(p => ({
+        id: p.id,
+        title: oneLine(p.title),
+        tag: names.get(p.category_id) || null,
+        line: firstSentenceOf(htmlToText(p.body)) || firstSentenceOf(htmlToText(String(p.body || '').replace(/<\/?h[1-6][^>]*>/gi, ' '))),   // a post with only headings: use them
+      }));
+      return await saveModuleRow(clientId, moduleId, '', signalDate, postsUsed, tag);
+    }
     
     // Count signals per category, so the AI knows which theme is biggest
     const tagCounts = {};
@@ -298,7 +368,7 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
     const signalsUsed = allSignals.map(s => ({
       id: s.id,
       insight_id: s.insight_id || null,
-      title: s.signal_title,
+      title: s[config.titleField || 'signal_title'],
       tag: s[config.tagField] || null,
     }));
 
@@ -338,23 +408,7 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
     }
 
     // 5. Save the new one first, then remove the older ones
-    const { data: inserted, error: insertErr } = await supabase
-      .from('daily_highlights')
-      .insert({ client_id: clientId, module_id: moduleId, highlight_text: highlightText, signal_date: signalDate, signals_used: signalsUsed })
-      .select('id')
-      .single();
-    if (insertErr) throw new Error(`Insert failed: ${insertErr.message}`);
-
-    const { error: cleanupErr } = await supabase
-      .from('daily_highlights')
-      .delete()
-      .eq('client_id', clientId)
-      .eq('module_id', moduleId)
-      .neq('id', inserted.id);
-    if (cleanupErr) console.error(`${tag}: could not remove old highlights: ${cleanupErr.message}`);
-
-    console.log(`${tag}: highlight saved.`);
-    return { success: true, id: inserted.id, signalCount: signals.length };
+    return await saveModuleRow(clientId, moduleId, highlightText, signalDate, signalsUsed, tag);
 
   } catch (err) {
     console.error(`${tag}: failed: ${err.message}`);
@@ -366,7 +420,7 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
 // Intro + conclusion for the landing page.
 // Written ONLY from the module highlights above (never from raw signals).
 // ───────────────────────────────────────────────────────────────────────
-const MODULE_ORDER = [MARKET_DYNAMICS_MODULE_ID, POLICY_MODULE_ID, FORWARD_OUTLOOK_MODULE_ID, SUSTAINABILITY_MODULE_ID, COMPETITIVE_MODULE_ID];   // CHANGED: + Sustainability, + Competitive Intelligence
+const MODULE_ORDER = [MARKET_DYNAMICS_MODULE_ID, POLICY_MODULE_ID, FORWARD_OUTLOOK_MODULE_ID, SUSTAINABILITY_MODULE_ID, COMPETITIVE_MODULE_ID, VOICE_OF_MARKET_MODULE_ID];   // CHANGED: + Sustainability, + Competitive Intelligence
 const CONCLUSION_CLOSING = 'Use Ask Decision Intelligence below to explore any of these developments in more detail.';
 
 
@@ -463,7 +517,7 @@ const generateBriefingFrame = async (clientId) => {
   try {
     const { data: rows, error } = await supabase
       .from('daily_highlights')
-      .select('module_id, highlight_text, created_at')
+      .select('module_id, highlight_text, signals_used, created_at')
       .eq('client_id', clientId)
       .eq('kind', 'module')
       .order('created_at', { ascending: false });
@@ -473,7 +527,14 @@ const generateBriefingFrame = async (clientId) => {
     for (const r of rows || []) {
       if (r.module_id && !latest[r.module_id]) latest[r.module_id] = r;
     }
-    const available = MODULE_ORDER.filter(id => latest[id]);
+    // Voice of Market has no AI text: its posts (title + first sentence) are the text
+    for (const r of Object.values(latest)) {
+      if (MODULE_CONFIG[r.module_id] && MODULE_CONFIG[r.module_id].noAiText) {
+        r.highlight_text = (Array.isArray(r.signals_used) ? r.signals_used : [])
+          .map(p => `Expert post "${p.title}": ${p.line || ''}`.trim()).join('\n');
+      }
+    }
+    const available = MODULE_ORDER.filter(id => latest[id] && String(latest[id].highlight_text || '').trim());
     if (available.length === 0) {
       console.log(`${tag}: no module highlights yet, nothing to do.`);
       return { success: true, skipped: true };
@@ -553,4 +614,4 @@ const refreshHighlightsSoon = (clientId, moduleId) => {
   })();
 };
 
-module.exports = { generateHighlight, generateBriefingFrame, refreshHighlightsSoon, MODULE_ORDER, COMPETITIVE_MODULE_ID };
+module.exports = { generateHighlight, generateBriefingFrame, refreshHighlightsSoon, MODULE_ORDER, COMPETITIVE_MODULE_ID, VOICE_OF_MARKET_MODULE_ID };

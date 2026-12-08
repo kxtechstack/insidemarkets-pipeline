@@ -380,7 +380,7 @@ function registerCompetitiveRadarRoute(app) {
     if (b.competitorId && !UUID.test(b.competitorId)) return bad(res, 'bad competitorId');
     const sections = Array.isArray(b.sections) ? b.sections.filter((x) => ['press', 'blog', 'own_site', 'news'].includes(x)) : undefined;
     const days = b.days !== undefined ? Number(b.days) : undefined;
-    if (days !== undefined && !(days >= 1 && days <= 60)) return bad(res, 'days must be 1 to 60');
+    if (days !== undefined && !(days >= 1 && days <= 180)) return bad(res, 'days must be 1 to 180');
     const opts = { competitorId: b.competitorId, sections, days, dryRun: !!b.dryRun, triggeredBy: 'manual' };
 
     if (newsIsRunning(clientId)) return res.status(409).json({ ok: false, error: 'News run already going for this client. Please wait.' });
@@ -620,4 +620,4 @@ function registerCompetitiveRadarRoute(app) {
   console.log('[CI] Competitive Radar routes registered');
 }
 
-module.exports = { registerCompetitiveRadarRoute };
+module.exports = { registerCompetitiveRadarRoute };

@@ -68,8 +68,25 @@ async function exaPost(endpoint, body, counter) {
   return JSON.parse(raw);
 }
 
+// A search going back more than EXA_WINDOW_DAYS (default 90, e.g. a 180-day first run) is asked
+// in windows (0-90, 90-180 ...), each with the same numResults, so older news is not crowded out.
 async function exaSearch(query, opts = {}, counter) {
+  const windowDays = Number(process.env.EXA_WINDOW_DAYS) || 90;
+  const startMs = opts.startPublishedDate ? new Date(opts.startPublishedDate).getTime() : NaN;
+  const spanDays = Number.isFinite(startMs) ? Math.round((Date.now() - startMs) / 864e5) : 0;
+  if (!opts.endPublishedDate && spanDays > windowDays + 1) {
+    const seen = new Set();
+    const all = [];
+    for (let from = 0; from < spanDays; from += windowDays) {
+      const start = new Date(Math.max(startMs, Date.now() - (from + windowDays) * 864e5)).toISOString();
+      const end = from > 0 ? new Date(Date.now() - from * 864e5).toISOString() : undefined;
+      const part = await exaSearch(query, { ...opts, startPublishedDate: start, endPublishedDate: end }, counter);
+      for (const r of part) if (r.url && !seen.has(r.url)) { seen.add(r.url); all.push(r); }
+    }
+    return all;
+  }
   const body = { query, numResults: opts.numResults || 10 };
+  if (opts.endPublishedDate) body.endPublishedDate = opts.endPublishedDate;
   if (opts.includeDomains) body.includeDomains = opts.includeDomains;
   if (opts.startPublishedDate) body.startPublishedDate = opts.startPublishedDate;
   if (opts.category) body.category = opts.category;
@@ -302,4 +319,4 @@ module.exports = {
   exaSearch, exaRead, exaContents,
   fetchDirect, fetchFirecrawl, fetchPage, looksBlocked,
   DATE_RE, countDates, looksSingleProduct, readPriceFromHtml,
-};
+};

@@ -51,6 +51,17 @@ function hasText(html) {
   return sanitizeHtml(String(html || ''), { allowedTags: [], allowedAttributes: {} }).trim().length > 0;
 }
 
+// Landing page + email highlights: the Voice of Market section (and the intro +
+// conclusion) are rewritten when a post is published, unpublished, changed or deleted.
+function refreshHighlights(clientId) {
+  try {
+    const hg = require('../highlightGenerator');
+    hg.refreshHighlightsSoon(clientId, hg.VOICE_OF_MARKET_MODULE_ID);
+  } catch (e) {
+    console.error(`[VoiceOfMarket] highlight refresh could not be planned: ${e.message}`);
+  }
+}
+
 // ---------- categories ----------
 
 async function loadCategories() {
@@ -134,7 +145,9 @@ async function updatePost(postId, { title, body, categoryId } = {}) {
   const { data, error } = await supabase.from('vom_posts').update(change).eq('id', postId).select('id');
   check(error);
   if (!data || !data.length) throw fail('Post not found', 404);
-  return getPost(postId);
+  const post = await getPost(postId);
+  if (post.status === 'published') refreshHighlights(post.client_id);   // a live post was edited
+  return post;
 }
 
 // Publish or move back to draft
@@ -152,6 +165,7 @@ async function setStatus(postId, status) {
   };
   const { error } = await supabase.from('vom_posts').update(change).eq('id', postId);
   check(error);
+  if (status === 'published' || post.status === 'published') refreshHighlights(post.client_id);
   return getPost(postId);
 }
 
@@ -161,6 +175,7 @@ async function deletePost(postId) {
   const { error } = await supabase.from('vom_posts').delete().eq('id', postId);
   check(error);
   await removeStoredFiles(post.attachments);
+  if (post.status === 'published') refreshHighlights(post.client_id);
   return { deleted: true, id: postId };
 }
 
@@ -273,4 +288,4 @@ module.exports = {
   removeAttachment,
   reorderAttachments,
   listPublishedForClient,
-};
+};
