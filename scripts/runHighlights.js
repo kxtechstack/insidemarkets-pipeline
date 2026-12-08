@@ -21,6 +21,7 @@ const MODULES = {
   'Forward Outlook': '2eb989fd-0ea0-4320-b73a-f7eb8b970473',
   'Sustainability Intelligence': 'ab5dc719-9d19-4e17-af80-5f7179d4e827',
   'Competitive Intelligence': '5e953748-931d-4212-99e9-08c9a050cfef',
+  'Voice of Market': 'aadd18e1-7401-4e84-ac3c-9e9cfcc538f4',
 };
 
 (async () => {

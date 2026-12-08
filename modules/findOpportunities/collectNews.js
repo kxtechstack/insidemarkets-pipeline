@@ -1,0 +1,248 @@
+/**
+ * modules/findOpportunities/collectNews.js
+ *
+ * PHASE 3 of Find Opportunities (OPP): COLLECT THE NEWS.
+ * Nothing is saved to the database in this file. It only reads the client's profile and asks for news through the shared fetcher.
+ *
+ *   1. readClientProfile(clientId)   who buys from the client, regions, ticked OPP types, the client + its competitors
+ *   2. buildSearches(profile)        one search per (ticked type x "who buys" industry), all regions in one sentence
+ *                                    e.g. "hotels, resorts and travel companies in Singapore, Malaysia, India or
+ *                                          United Kingdom raise new funding or investment"
+ *   3. collectNews(clientId, opts)   runs the searches with the SAME fetcher the other modules use
+ *                                    (modules/fetcher.js fetchArticles: Exa / Tavily / Parallel, same date rules),
+ *                                    then removes:
+ *                                      - social media / shop / video links (same list CI uses)
+ *                                      - the same link found by two searches (kept once, both searches noted)
+ *
+ * Built for every client: nothing here is about one client or one industry. Everything comes from the profile.
+ * Where the profile comes from:
+ *   admin.clients                      company name, enabled_modules
+ *   admin.client_icp.context_json      target_customer_industries (who buys), geographic_focus (regions), competitors
+ *   admin.client_signals + signals     the OPP types the client ticked in Monitoring Scope
+ *   admin.competitors                  active competitors (never shown as opportunities - used in a later step)
+ */
+
+const { createClient } = require('@supabase/supabase-js');
+const { OPP_MODULE_NAME, LIMITS, INDUSTRIES, TYPE_SEARCH_WORDS } = require('./constants');
+const { NEWS_SKIP_HOSTS } = require('../competitiveIntelligence/constants');
+const { hostOf, clean } = require('../competitiveIntelligence/webTools');
+const { standardPlaces } = require('../placeNames');
+const { fetchArticles } = require('../fetcher');   // the shared fetcher (Policy, Market Dynamics, Forward Outlook use it too)
+
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
+const admin = () => supabase.schema('admin');
+
+// ---------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------
+const NOT_A_NAME = /^(unknown|n\/a|none|na|-|tbd)$/i;
+
+// a list in the profile can be saved as ["a","b"] or as "a, b" -> always a clean array
+const toList = (v) => (Array.isArray(v) ? v : String(v || '').split(','))
+  .map((x) => String(x || '').trim())
+  .filter((x) => x && !NOT_A_NAME.test(x));
+
+// "a, b, c or d"
+const joinOr = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`);
+
+// same page written two ways = one link: no "#part", no tracking codes, no "www.", no last "/"
+function sameLinkKey(url) {
+  try {
+    const u = new URL(url);
+    for (const p of [...u.searchParams.keys()]) if (/^(utm_|fbclid|gclid|mc_|ref$|cmp$)/i.test(p)) u.searchParams.delete(p);
+    const query = u.searchParams.toString();
+    return `${u.hostname.replace(/^www\./, '').toLowerCase()}${u.pathname.replace(/\/+$/, '')}${query ? `?${query}` : ''}`;
+  } catch (e) {
+    return String(url || '').trim().toLowerCase();
+  }
+}
+
+const isSkippedNewsHost = (host) => NEWS_SKIP_HOSTS.some((s) => host === s || host.endsWith(`.${s}`));
+
+let oppModuleIdCache = null;
+async function getOppModuleId() {
+  if (oppModuleIdCache) return oppModuleIdCache;
+  const { data, error } = await admin().from('modules').select('id').eq('module_name', OPP_MODULE_NAME).maybeSingle();
+  if (error) throw new Error(`could not read admin.modules: ${error.message}`);
+  if (!data) throw new Error(`module "${OPP_MODULE_NAME}" not found in admin.modules`);
+  oppModuleIdCache = data.id;
+  return data.id;
+}
+
+// ---------------------------------------------------------------------
+// 1. The client's profile
+// ---------------------------------------------------------------------
+/**
+ * Returns { clientId, companyName, moduleId, enabled, targetIndustries, unknownIndustries, regions,
+ *           types: [{ signalId, name, meaning, groupId, groupName }], competitors, problems, warnings }
+ * problems = the run must NOT go ahead (shown to the admin, never hidden).
+ * warnings = the run can go ahead, but something should be fixed.
+ */
+async function readClientProfile(clientId) {
+  const problems = [];
+  const warnings = [];
+  const moduleId = await getOppModuleId();
+
+  const { data: client, error: cErr } = await admin().from('clients')
+    .select('id, company_name, enabled_modules').eq('id', clientId).maybeSingle();
+  if (cErr) throw new Error(`could not read the client: ${cErr.message}`);
+  if (!client) throw new Error(`client ${clientId} not found in admin.clients`);
+
+  const enabled = Array.isArray(client.enabled_modules) && client.enabled_modules.includes(moduleId);
+  if (!enabled) problems.push('Find Opportunities is switched OFF for this client (Monitoring Scope).');
+
+  const { data: icp, error: iErr } = await admin().from('client_icp')
+    .select('context_json').eq('client_id', clientId).maybeSingle();
+  if (iErr) throw new Error(`could not read admin.client_icp: ${iErr.message}`);
+  const ctx = (icp && icp.context_json) || {};
+
+  // who buys from the client: only names from the fixed list are used
+  const wanted = toList(ctx.target_customer_industries);
+  const targetIndustries = wanted.filter((n) => INDUSTRIES[n]);
+  const unknownIndustries = wanted.filter((n) => !INDUSTRIES[n]);
+  if (!wanted.length) problems.push('"Who buys from this client" (target_customer_industries) is empty.');
+  else if (!targetIndustries.length) problems.push(`"Who buys from this client" has no name from the fixed industry list: ${unknownIndustries.join(', ')}`);
+  if (unknownIndustries.length && targetIndustries.length) warnings.push(`Not in the fixed industry list, so not searched: ${unknownIndustries.join(', ')}`);
+
+  // regions: codes like SG / UK -> standard names (same file all modules use)
+  const regions = standardPlaces(toList(ctx.geographic_focus));
+  if (!regions.length) warnings.push('No target regions (geographic_focus) - news is searched worldwide.');
+
+  // ticked OPP types (Monitoring Scope)
+  const { data: groups, error: gErr } = await admin().from('submodules')
+    .select('id, submodule_name').eq('module_id', moduleId);
+  if (gErr) throw new Error(`could not read admin.submodules: ${gErr.message}`);
+  const groupName = new Map((groups || []).map((g) => [g.id, g.submodule_name]));
+
+  const { data: ticks, error: tErr } = await admin().from('client_signals')
+    .select('signal_id, signals!inner(id, signal_name, signal_definition, submodule_id, module_id)')
+    .eq('client_id', clientId)
+    .eq('is_enabled', true)
+    .eq('signals.module_id', moduleId);
+  if (tErr) throw new Error(`could not read the ticked types: ${tErr.message}`);
+  const types = (ticks || []).map((t) => ({
+    signalId: t.signals.id,
+    name: t.signals.signal_name,
+    meaning: t.signals.signal_definition || null,
+    groupId: t.signals.submodule_id,
+    groupName: groupName.get(t.signals.submodule_id) || null,
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  if (!types.length) problems.push('No Find Opportunities types are ticked for this client (Monitoring Scope).');
+
+  // the client's competitors (from Basic Information + the CI table) - never an opportunity
+  const competitors = [...toList(ctx.competitors)];
+  const { data: comps } = await admin().from('competitors').select('name').eq('client_id', clientId).eq('is_active', true);
+  for (const c of comps || []) if (c.name && !competitors.some((x) => x.toLowerCase() === c.name.toLowerCase())) competitors.push(c.name);
+
+  return {
+    clientId,
+    companyName: client.company_name,
+    moduleId,
+    enabled,
+    targetIndustries,
+    unknownIndustries,
+    regions,
+    types,
+    competitors,
+    problems,
+    warnings,
+  };
+}
+
+// ---------------------------------------------------------------------
+// 2. The searches
+// ---------------------------------------------------------------------
+/** One search per (ticked type x "who buys" industry). All regions go into the same sentence. */
+function buildSearches(profile) {
+  const where = profile.regions.length ? ` in ${joinOr(profile.regions)}` : '';
+  const searches = [];
+  for (const type of profile.types) {
+    const action = TYPE_SEARCH_WORDS[type.name] || `news about ${type.name.toLowerCase()}`;
+    for (const industry of profile.targetIndustries) {
+      searches.push({
+        id: searches.length + 1,
+        type: type.name,
+        signalId: type.signalId,
+        industry,
+        query: `${INDUSTRIES[industry].searchWords}${where} ${action}`,
+      });
+    }
+  }
+  return searches;
+}
+
+// ---------------------------------------------------------------------
+// 3. Collect
+// ---------------------------------------------------------------------
+/**
+ * @param {string} clientId
+ * @param {object} opts  days (how far back), source ('Exa' default, or 'Tavily' / 'Parallel' - same names as the
+ *                       admin console's source dropdown), dryRun (true = build the searches, no search call)
+ * @returns { profile, searches, items, dropped, counts, searchCalls }
+ *   items   = links kept for the next step (the AI reading). Each: url, title, text, publishedDate, host, foundBy[]
+ *   dropped = links removed here, each with the reason
+ */
+async function collectNews(clientId, opts = {}) {
+  const days = Number(opts.days) || LIMITS.DAILY_RUN_DAYS;
+  const source = opts.source || 'Exa';
+  const profile = await readClientProfile(clientId);
+  const counts = { searches: 0, searchesFailed: 0, found: 0, droppedSocial: 0, droppedNoLink: 0, repeats: 0, kept: 0 };
+  const result = { profile, searches: [], items: [], dropped: [], counts, searchCalls: 0, days, source };
+
+  if (profile.problems.length) return result;          // never run on a broken profile
+
+  let searches = buildSearches(profile);
+  if (searches.length > LIMITS.MAX_SEARCHES_PER_RUN) {
+    profile.warnings.push(`${searches.length} searches needed, only the first ${LIMITS.MAX_SEARCHES_PER_RUN} were run (cost limit). Tick fewer types or industries.`);
+    searches = searches.slice(0, LIMITS.MAX_SEARCHES_PER_RUN);
+  }
+  result.searches = searches;
+  if (opts.dryRun) return result;
+
+  const byLink = new Map();                              // link key -> kept item
+
+  for (const s of searches) {
+    counts.searches++;
+    let res = [];
+    try {
+      result.searchCalls++;
+      res = await fetchArticles(source, s.query, days);   // dates already cleaned by fetcher.js (and read from the page when missing)
+    } catch (e) {
+      counts.searchesFailed++;
+      s.error = clean(e.message, 300);
+      continue;                                           // one search failing must not stop the others
+    }
+    s.found = res.length;
+    counts.found += res.length;
+
+    for (const r of res) {
+      const url = String(r.url || '').trim();
+      const title = clean(r.title, 300);
+      if (!/^https?:\/\//i.test(url)) { counts.droppedNoLink++; result.dropped.push({ url, title, reason: 'no proper link', search: s.id }); continue; }
+      const host = hostOf(url);
+      if (isSkippedNewsHost(host)) { counts.droppedSocial++; result.dropped.push({ url, title, reason: `not a news site (${host})`, search: s.id }); continue; }
+
+      const key = sameLinkKey(url);
+      const known = byLink.get(key);
+      if (known) {                                        // same article found by another search: keep once
+        counts.repeats++;
+        if (!known.foundBy.includes(s.id)) known.foundBy.push(s.id);
+        continue;
+      }
+      byLink.set(key, {
+        url,
+        title,
+        host,
+        publishedDate: r.publishedDate || null,
+        text: String(r.text || '').replace(/\s+/g, ' ').trim(),
+        foundBy: [s.id],
+      });
+    }
+  }
+
+  result.items = [...byLink.values()];
+  counts.kept = result.items.length;
+  return result;
+}
+
+module.exports = { readClientProfile, buildSearches, collectNews, sameLinkKey };

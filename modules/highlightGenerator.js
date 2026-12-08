@@ -480,14 +480,19 @@ const writeFrameText = async ({ promptId, sourceBlock, sourceText, maxParagraphs
     // a sentence that copies a module highlight sentence is dropped: the opening and
     // the closing speak about ALL tabs together, they never repeat one tab's paragraph
     const moduleSentences = splitSentences(sourceText.replace(/\n+/g, ' '));
-    text = text
+    const shape = (keep) => text
       .split(/\n\s*\n/)
       .map(p => p.trim())
       .filter(Boolean)
       .slice(0, maxParagraphs)
-      .map(p => splitSentences(p).filter(x => !moduleSentences.some(m => copies(x, m)) && !namesATab(x)).slice(0, maxSentencesPerParagraph).join(' '))
+      .map(p => splitSentences(p).filter(keep).slice(0, maxSentencesPerParagraph).join(' '))
       .filter(Boolean)
       .join('\n\n');
+    const noTab = (x) => !namesATab(x);
+    // with very little news (e.g. a new client with one item) any opening has to retell it;
+    // then the copy rule would remove everything, so only the tab-name rule is applied
+    const strict = shape(x => noTab(x) && !moduleSentences.some(m => copies(x, m)));
+    text = strict.length >= 40 ? strict : shape(noTab);
 
     if (text.length >= 40) return text;
     console.log(`${tag}: attempt ${attempt}/${MAX_ATTEMPTS} was too short, trying again`);
