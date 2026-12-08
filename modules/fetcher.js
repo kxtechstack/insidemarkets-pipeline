@@ -112,9 +112,11 @@ const extractDateFromHtml = async (url) => {
 
 // ---------- EXA ----------
 // A long look-back is asked in windows of EXA_WINDOW_DAYS (default 90): 180 days = 0-90 + 90-180.
-// One search returns at most 25 articles, so one 180-day search would give only 25 for the
-// whole period (mostly the newest); two windows give up to 50, spread over the period.
+// Each search returns at most EXA_NUM_RESULTS articles, so one 180-day search would give only that
+// many for the whole period (mostly the newest); two windows give twice as many, spread over the period.
 const EXA_WINDOW_DAYS = Number(process.env.EXA_WINDOW_DAYS) || 90;
+// articles asked from Exa per search (per window). .env EXA_NUM_RESULTS, default 40, at most 100
+const EXA_NUM_RESULTS = Math.min(100, Number(process.env.EXA_NUM_RESULTS) || 40);
 const fetchFromExa = async (promptText, lookbackDays = 90) => {
   const windows = [];
   for (let from = 0; from < lookbackDays; from += EXA_WINDOW_DAYS) {
@@ -123,7 +125,7 @@ const fetchFromExa = async (promptText, lookbackDays = 90) => {
   const seen = new Set();
   const results = [];
   for (const w of windows) {
-    const options = { numResults: 25, type: 'auto', category: 'news', startPublishedDate: daysAgoISO(w.start) };
+    const options = { numResults: EXA_NUM_RESULTS, type: 'auto', category: 'news', startPublishedDate: daysAgoISO(w.start) };
     if (w.end > 0) options.endPublishedDate = daysAgoISO(w.end);
     const response = await exa.searchAndContents(promptText, options);
     let added = 0;
