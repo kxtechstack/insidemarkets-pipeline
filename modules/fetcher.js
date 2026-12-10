@@ -59,6 +59,20 @@ const sanitizePublishedDate = (rawDate, source, url) => {
   return parsed.toISOString();
 };
 
+// ---------- Dates that are really the day the page was read ----------
+// When a news page shows no date of its own, the search tool often reports the day it
+// read the page instead. Old news then looks like today's news: it beats the repeat
+// check, it is treated as a fresh event, and it sits at the top of the dashboard.
+// So a date within CONFIRM_DATE_DAYS of now is not trusted on its own - the page itself
+// is read, and if the page gives its own publish date, that date wins.
+// Real new articles carry today's date on the page as well, so nothing changes for them.
+const CONFIRM_DATE_DAYS = Number(process.env.FETCH_CONFIRM_DATE_DAYS) || 2;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const looksLikeFetchDay = (isoDate) => {
+  const t = new Date(isoDate).getTime();
+  return Number.isFinite(t) && Date.now() - t <= CONFIRM_DATE_DAYS * DAY_MS;
+};
+
 const cheerio = require('cheerio');
 
 const extractDateFromHtml = async (url) => {
@@ -294,6 +308,14 @@ const fetchArticles = async (source, promptText, lookbackDays = 90) => {
         if (publishedDate) {
           console.log(`[DateFallback] Recovered date for ${article.url} via HTML: ${publishedDate}`);
         }
+      }
+    } else if (looksLikeFetchDay(publishedDate)) {
+      // may be the day the page was read, not the day it was published -- ask the page
+      const htmlDate = await extractDateFromHtml(article.url);
+      const fromPage = htmlDate ? sanitizePublishedDate(htmlDate, `${source}+html-check`, article.url) : null;
+      if (fromPage && Math.abs(new Date(fromPage).getTime() - new Date(publishedDate).getTime()) > DAY_MS) {
+        console.log(`[DateCheck] ${source} said ${publishedDate.slice(0, 10)} for ${article.url}, the page says ${fromPage.slice(0, 10)} -- using the page`);
+        publishedDate = fromPage;
       }
     }
 
