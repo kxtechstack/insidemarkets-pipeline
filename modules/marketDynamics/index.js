@@ -12,7 +12,7 @@
  *
  * Everything else stays shared with the other modules: fetch, repeat checks, industry check,
  * the article rewrite and its text for the chat.
- * Tables: md_cards, md_signals, md_card_versions, md_signal_tags. Prompts: md_pick_dimension_v1,
+ * Tables: see ./tables.js (market_insights, market_dynamics_signals, md_card_versions, md_signal_tags). Prompts: md_pick_dimension_v1,
  * md_pick_signal_v1, md_card_fit_v1, md_card_write_v1.
  */
 

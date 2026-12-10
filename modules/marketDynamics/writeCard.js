@@ -79,7 +79,7 @@ function factsText(f) {
 }
 
 /**
- * @param card    the md_cards row as it is now, or null for a new card
+ * @param card    the card row as it is now, or null for a new card
  * @param signals ALL signals on the card INCLUDING the new one: [{ signal_title, summary, organization, companies, country, published_date }]
  */
 async function writeCard({ industry, dimensionName, signalName, card, signals }) {

@@ -9,7 +9,7 @@
  *      It also names a second choice, tried only when no signal of the first dimension fits.
  *   2. Then the signal inside that dimension: the AI reads only that dimension's signals with their
  *      definitions (EXCLUDE rules included) and picks one, or 0 = none. In the same answer it writes
- *      the signal's title and summary and picks ONE tag from the fixed list (table md_signal_tags).
+ *      the signal's title and summary and picks ONE tag from the fixed list (the signal tags table).
  *
  * Nothing is ever forced into a signal: no dimension, no signal, or a tag outside the fixed list
  * = the news is skipped. (Old version: a wrong number was "rescued" into the nearest signal, which is
@@ -28,6 +28,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const { getPrompt, fillPrompt } = require('../promptStore');
 const { askJson } = require('./aiJson');
+const T = require('./tables');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 
@@ -64,10 +65,10 @@ async function loadClientDimensions(clientId, moduleId) {
   });
 }
 
-/** The fixed tag list for individual signals (table md_signal_tags, active only). */
+/** The fixed tag list for individual signals (signal tags table, active only). */
 async function loadTags() {
   return cached('tags', async () => {
-    const { data, error } = await supabase.from('md_signal_tags').select('name').eq('is_active', true).order('name');
+    const { data, error } = await supabase.from(T.TAGS).select('name').eq('is_active', true).order('name');
     if (error) throw new Error(`signal tags: ${error.message}`);
     return (data || []).map((r) => r.name);
   });
@@ -91,7 +92,7 @@ async function pickSignal(article, { clientId, moduleId, industry }) {
   const dims = await loadClientDimensions(clientId, moduleId);
   if (!dims.length) return skip('client has no Market Dynamics signals switched on');
   const tags = await loadTags();
-  if (!tags.length) return skip('no active tags in md_signal_tags', true);
+  if (!tags.length) return skip(`no active tags in ${T.TAGS}`, true);
 
   // ── 1. dimension ─────────────────────────────────────────────────────────
   const dimTpl = await getPrompt('md_pick_dimension_v1');

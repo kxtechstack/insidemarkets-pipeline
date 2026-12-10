@@ -3,7 +3,7 @@
  *
  * Step 2 of the new Market Dynamics (MD_V2): does a new signal join an existing card, or start a new one?
  *
- * ONE RIGID RULE. Every card is anchored to its FIRST signal (the "seed", md_cards.seed_signal_id).
+ * ONE RIGID RULE. Every card is anchored to its FIRST signal (the "seed", the cards table seed_signal_id).
  * A new signal is compared with the SEED, never with the card's title (a title gets broader every time
  * the card grows, so comparing with it let one card drift to 9 unrelated leadership changes).
  *
@@ -27,7 +27,7 @@
  *
  *   const { findCard } = require('./matchCard');
  *   const { card, match, reason } = await findCard(signal, { clientId, signalId });
- *   // card = md_cards row or null; match = 'same_story' (company already on the card) | 'same_theme' | 'new'
+ *   // card = cards-table row or null; match = 'same_story' (company already on the card) | 'same_theme' | 'new'
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -36,6 +36,7 @@ const { embedText } = require('../customSources/embedText');
 const { askJson } = require('./aiJson');
 const { companyKey } = require('./writeCard');
 const { standardPlaces } = require('../placeNames');
+const T = require('./tables');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 
@@ -84,7 +85,7 @@ async function findCard(signal, { clientId, signalId }) {
   const to = new Date(when + STORY_DAYS * DAY_MS).toISOString();
 
   // a. cards under the same signal, close enough in time to be possible at all
-  const { data: cards, error } = await supabase.from('md_cards')
+  const { data: cards, error } = await supabase.from(T.CARDS)
     .select('*')
     .eq('client_id', clientId).eq('signal_id', signalId)
     .in('status', ['active', 'fading'])
@@ -94,7 +95,7 @@ async function findCard(signal, { clientId, signalId }) {
   if (!cards || !cards.length) return newCard('no card under this signal near this date');
 
   // the signals on those cards (seed + companies)
-  const { data: members, error: mErr } = await supabase.from('md_signals')
+  const { data: members, error: mErr } = await supabase.from(T.SIGNALS)
     .select('id, insight_id, signal_title, organization, companies, country, published_date, event_action, event_object, created_at')
     .in('insight_id', cards.map((c) => c.id));
   if (mErr) return newCard(`card signals lookup failed (${mErr.message})`);

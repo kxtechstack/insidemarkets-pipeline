@@ -8,17 +8,17 @@
  *      (another website telling the same news, within SAME_EVENT_DAYS) -> 'duplicate', not saved twice.
  *   2. writeCard (writeCard.js)  -> the whole card is written again from ALL its signals (new one included)
  *   3. save:
- *        md_signals        the signal (its tag from the fixed list, its card)
- *        md_cards          the card (category = the admin-console dimension, status, version, news dates,
+ *        signals table     the signal (its tag from the fixed list, its card)
+ *        cards table       the card (category = the admin-console dimension, status, version, news dates,
  *                          last_enriched_at = now = the "Last Updated" date on the dashboard)
- *        md_card_versions  a full copy of the card after this step (created / enriched), with its signal ids
+ *        versions table    a full copy of the card after this step (created / enriched), with its signal ids
  *
  * Safe when several searches of the same client run at the same time: a card is only updated when its
  * version is still the one we read. If another search changed it first, the whole step is done once more
  * with the fresh card.
  * Nothing half-saved: if a step fails, what was saved in this step is taken back and the article is
  * retried on a later run. The same news link twice for a client is refused by the database
- * (index md_signals_one_url) and reported as 'duplicate'.
+ * (the one-link-per-client index) and reported as 'duplicate'.
  *
  *   const { saveSignal } = require('./saveCard');
  *   const r = await saveSignal({ clientId, moduleId, industry, articleId, article, pick });
@@ -28,14 +28,14 @@
 const { createClient } = require('@supabase/supabase-js');
 const { findCard } = require('./matchCard');
 const { writeCard, companyKey } = require('./writeCard');
-const { compareHeadlines } = require('../topicDedup');
 const { getPrompt, fillPrompt } = require('../promptStore');
 const { askJson } = require('./aiJson');
+const T = require('./tables');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 const MAX_TRIES = 2;   // a card changed by another search at the same moment -> one more try
-const SAME_EVENT_DAYS = Number(process.env.MD2_SAME_EVENT_DAYS) || 10;
-const SAME_EVENT_MAX_AI = 2;   // AI questions per new signal, at most
+const SAME_EVENT_DAYS = Number(process.env.MD2_SAME_EVENT_DAYS) || 45;
+const SAME_EVENT_MAX_AI = 3;   // AI questions per new signal, at most
 
 const isDuplicateKey = (error) => error && (error.code === '23505' || /duplicate key/i.test(error.message || ''));
 
@@ -51,7 +51,7 @@ async function decideImportance(clientId, writeup) {
 }
 
 async function signalsOfCard(cardId) {
-  const { data, error } = await supabase.from('md_signals')
+  const { data, error } = await supabase.from(T.SIGNALS)
     .select('id, signal_title, summary, organization, companies, country, published_date')
     .eq('insight_id', cardId);
   if (error) throw new Error(`card signals: ${error.message}`);
@@ -59,27 +59,30 @@ async function signalsOfCard(cardId) {
 }
 
 /**
- * Is the same event already on this card? Only signals published within SAME_EVENT_DAYS are looked at,
- * and only those about the same company or with alike headlines; the AI (prompt same_event_check_v1,
- * shared with the other modules) gives the final yes/no. Not sure or AI failed -> not the same (kept).
+ * Is the same news already on this card? Only signals of the SAME company within SAME_EVENT_DAYS are
+ * looked at, and the AI is asked about the EVENT KEYS, not the whole articles (prompt md_same_event_v1):
+ * two websites report one appointment in very different words ("names Amy Wirtz finance chief" and
+ * "appoints Amy Wirtz CFO"), so comparing article text missed them. A later step of the same deal
+ * (agreed -> approved -> completed) is NOT the same news and stays as its own signal on the card.
+ * No prompt or no answer -> not the same (kept), so nothing is lost by a failure.
  */
-async function sameEventOnCard(signal, onCard, industry) {
-  const industryWords = new Set(String(industry || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).flatMap((w) => [w, w.replace(/s$/, '')]));
+async function sameEventOnCard(signal, onCard) {
+  const tpl = await getPrompt('md_same_event_v1');
+  if (!tpl) return null;
   const keysOf = (x) => new Set([x.organization, ...(Array.isArray(x.companies) ? x.companies : [])].map(companyKey).filter((k) => k && k !== 'unknown'));
   const mine = keysOf(signal);
-  const tpl = await getPrompt('same_event_check_v1');
-  if (!tpl) return null;
   let asked = 0;
   for (const s of onCard) {
     const gap = Math.abs(new Date(s.published_date).getTime() - new Date(signal.published_date).getTime()) / 864e5;
     if (!Number.isFinite(gap) || gap > SAME_EVENT_DAYS) continue;
-    const sameCompany = [...keysOf(s)].some((k) => mine.has(k));   // a company taking part in both
-    if (!sameCompany && !compareHeadlines(signal.signal_title, s.signal_title, industryWords, { strict: true }).same) continue;
+    if (![...keysOf(s)].some((k) => mine.has(k))) continue;
     if (asked >= SAME_EVENT_MAX_AI) break;
     asked++;
     const a = await askJson(fillPrompt(tpl, {
-      title_a: signal.signal_title, summary_a: String(signal.summary || '').slice(0, 600),
-      title_b: s.signal_title, summary_b: String(s.summary || '').slice(0, 600),
+      a_date: String(s.published_date).slice(0, 10), a_org: s.organization || 'Unknown',
+      a_action: s.event_action || '', a_object: s.event_object || '', a_title: String(s.signal_title || '').slice(0, 200),
+      b_date: String(signal.published_date).slice(0, 10), b_org: signal.organization || 'Unknown',
+      b_action: signal.event_action || '', b_object: signal.event_object || '', b_title: String(signal.signal_title || '').slice(0, 200),
     }), { max_tokens: 80 });
     if (a && (a.same === true || String(a.same).toLowerCase() === 'true')) return s;
   }
@@ -87,7 +90,7 @@ async function sameEventOnCard(signal, onCard, industry) {
 }
 
 async function saveVersion(card, reason, addedSignalId, signalIds) {
-  const { error } = await supabase.from('md_card_versions').insert({
+  const { error } = await supabase.from(T.VERSIONS).insert({
     card_id: card.id,
     version: card.version,
     reason,
@@ -116,7 +119,7 @@ async function saveSignalOnce({ clientId, moduleId, industry, articleId, article
 
   // 2. write the card from all its signals (the same event already on the card is not added again)
   const onCard = card ? await signalsOfCard(card.id) : [];
-  const copyOf = card ? await sameEventOnCard(signal, onCard, industry) : null;
+  const copyOf = card ? await sameEventOnCard(signal, onCard) : null;
   if (copyOf) return { status: 'duplicate', reason: `same event as "${copyOf.signal_title}" already on card "${card.title}"` };
   const writeup = await writeCard({
     industry, dimensionName: pick.dimension.name, signalName: pick.signal.name, card, signals: [...onCard, signal],
@@ -160,19 +163,19 @@ async function saveSignalOnce({ clientId, moduleId, industry, articleId, article
 
   // 3a. new card
   if (!card) {
-    const { data: created, error } = await supabase.from('md_cards').insert({
+    const { data: created, error } = await supabase.from(T.CARDS).insert({
       ...cardFields, client_id: clientId, module_id: moduleId, submodule_id: pick.dimension.id, signal_id: pick.signal.id, version: 1,
 
     }).select().single();
     if (error || !created) return { status: 'error', reason: `card insert: ${error ? error.message : 'no row'}` };
-    const { data: sig, error: sErr } = await supabase.from('md_signals').insert(signalRow(created.id)).select('id').single();
+    const { data: sig, error: sErr } = await supabase.from(T.SIGNALS).insert(signalRow(created.id)).select('id').single();
     if (sErr || !sig) {
-      await supabase.from('md_cards').delete().eq('id', created.id);
+      await supabase.from(T.CARDS).delete().eq('id', created.id);
       if (isDuplicateKey(sErr)) return { status: 'duplicate', reason: 'this news link is already saved for the client' };
       return { status: 'error', reason: `signal insert: ${sErr ? sErr.message : 'no row'}` };
     }
     // the first signal is the card's SEED: every later signal is compared with it (matchCard.js)
-    const { error: seedErr } = await supabase.from('md_cards').update({ seed_signal_id: sig.id }).eq('id', created.id);
+    const { error: seedErr } = await supabase.from(T.CARDS).update({ seed_signal_id: sig.id }).eq('id', created.id);
     if (seedErr) console.log(`  [MD2] seed not saved on card (${seedErr.message}) - the oldest signal is used as seed`);
     created.seed_signal_id = sig.id;
     await saveVersion(created, 'created', sig.id, [sig.id]);
@@ -181,17 +184,17 @@ async function saveSignalOnce({ clientId, moduleId, industry, articleId, article
   }
 
   // 3b. existing card: signal first (the database refuses a repeated link), then the card
-  const { data: sig, error: sErr } = await supabase.from('md_signals').insert(signalRow(card.id)).select('id').single();
+  const { data: sig, error: sErr } = await supabase.from(T.SIGNALS).insert(signalRow(card.id)).select('id').single();
   if (sErr || !sig) {
     if (isDuplicateKey(sErr)) return { status: 'duplicate', reason: 'this news link is already saved for the client' };
     return { status: 'error', reason: `signal insert: ${sErr ? sErr.message : 'no row'}` };
   }
-  const { data: updated, error: uErr } = await supabase.from('md_cards')
+  const { data: updated, error: uErr } = await supabase.from(T.CARDS)
     .update({ ...cardFields, version: card.version + 1 })
     .eq('id', card.id).eq('version', card.version)     // only if nobody changed the card meanwhile
     .select();
   if (uErr || !updated || !updated.length) {
-    await supabase.from('md_signals').delete().eq('id', sig.id);
+    await supabase.from(T.SIGNALS).delete().eq('id', sig.id);
     if (uErr) return { status: 'error', reason: `card update: ${uErr.message}` };
     return { status: 'busy', reason: 'card was changed by another search at the same moment' };
   }

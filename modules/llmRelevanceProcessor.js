@@ -1416,7 +1416,7 @@ const SIGNAL_TABLES = {
   [FORWARD_OUTLOOK_MODULE_ID]: { table: 'trend_signals', dateCol: 'source_published_date', globalCounts: true, noCountry: true },
 };
 async function findSameEventSignal(classification, clientId, moduleId, industry, article = {}) {
-  const where = md2On(moduleId) ? { ...SIGNAL_TABLES[moduleId], table: 'md_signals' } : SIGNAL_TABLES[moduleId];   // NEW: MD_V2 signals live in md_signals
+  const where = md2On(moduleId) ? { ...SIGNAL_TABLES[moduleId], table: require('./marketDynamics/tables').SIGNALS } : SIGNAL_TABLES[moduleId];   // NEW: MD_V2 signals table comes from modules/marketDynamics/tables.js
   if (!where) return null;
   const title = String(classification.signal_title || '').trim();
   let myPlaces = standardPlaces(classification.country).filter((p) => p !== 'Unknown' && p !== 'Global');
@@ -1559,7 +1559,7 @@ const storeRelevantArticle = async (article, classification, clientId, industry,
   // source), then creates/enriches the market_insights card, then links
   // the two together.
   if (moduleId === MARKET_DYNAMICS_MODULE_ID && md2On(moduleId)) {
-    // NEW: MD_V2 saves the signal on a card in md_signals / md_cards / md_card_versions (modules/marketDynamics/saveCard.js)
+    // NEW: MD_V2 saves the signal on a card (tables in modules/marketDynamics/tables.js) (modules/marketDynamics/saveCard.js)
     const md2 = await require('./marketDynamics').save({ article, classification, clientId, moduleId, industry, articleId });
     if (md2.status === 'created' || md2.status === 'enriched') return { stored: true, chunks: chunks.length };
     await undoSave(articleId);
