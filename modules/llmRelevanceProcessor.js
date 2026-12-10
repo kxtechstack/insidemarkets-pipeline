@@ -47,6 +47,8 @@ const FORWARD_OUTLOOK_MODULE_ID = '2eb989fd-0ea0-4320-b73a-f7eb8b970473';
 const MARKET_DYNAMICS_MODULE_ID = '55c5ee19-bfca-468b-81b3-b89ca4f303c8';
 const POLICY_MODULE_ID = '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960';
 const SUSTAINABILITY_MODULE_ID = 'ab5dc719-9d19-4e17-af80-5f7179d4e827';   // NEW: Sustainability Intelligence
+// NEW: the new Market Dynamics (modules/marketDynamics), only when MD_V2=on in .env. Off = the current Market Dynamics, unchanged.
+const md2On = (moduleId) => moduleId === MARKET_DYNAMICS_MODULE_ID && require('./marketDynamics').isOn();
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 
 // ── Log each article's processing result to Supabase ────────────────────────
@@ -1414,7 +1416,7 @@ const SIGNAL_TABLES = {
   [FORWARD_OUTLOOK_MODULE_ID]: { table: 'trend_signals', dateCol: 'source_published_date', globalCounts: true, noCountry: true },
 };
 async function findSameEventSignal(classification, clientId, moduleId, industry, article = {}) {
-  const where = SIGNAL_TABLES[moduleId];
+  const where = md2On(moduleId) ? { ...SIGNAL_TABLES[moduleId], table: 'md_signals' } : SIGNAL_TABLES[moduleId];   // NEW: MD_V2 signals live in md_signals
   if (!where) return null;
   const title = String(classification.signal_title || '').trim();
   let myPlaces = standardPlaces(classification.country).filter((p) => p !== 'Unknown' && p !== 'Global');
@@ -1556,6 +1558,14 @@ const storeRelevantArticle = async (article, classification, clientId, industry,
   // market_dynamics_signals row (full audit trail — title, org, date,
   // source), then creates/enriches the market_insights card, then links
   // the two together.
+  if (moduleId === MARKET_DYNAMICS_MODULE_ID && md2On(moduleId)) {
+    // NEW: MD_V2 saves the signal on a card in md_signals / md_cards / md_card_versions (modules/marketDynamics/saveCard.js)
+    const md2 = await require('./marketDynamics').save({ article, classification, clientId, moduleId, industry, articleId });
+    if (md2.status === 'created' || md2.status === 'enriched') return { stored: true, chunks: chunks.length };
+    await undoSave(articleId);
+    if (md2.status === 'duplicate') return { skipped: true, duplicateOf: 'the same news link (already saved)', synthesizedTitle };
+    throw new Error(`save failed (market dynamics v2): ${md2.reason}`);
+  }
   if (moduleId === MARKET_DYNAMICS_MODULE_ID) {
     // CHANGED: a failed signal row or card is no longer "saved anyway" (that left signals with no card
     // and cards without their article). Any failure undoes the whole article and it is retried next run.
@@ -1787,10 +1797,12 @@ const processArticlesForRelevance = async (articles, clientId, industry, jobId, 
 
       try {
         let classification = await withTimeout(
-          classifyArticle(
-            promptTemplate, industry, article, clientContext, moduleId,
-            moduleId === MARKET_DYNAMICS_MODULE_ID ? formatScopeForPrompt(enabledSignals) : null
-          ),
+          md2On(moduleId)
+            ? require('./marketDynamics').classify(article, { clientId, moduleId, industry })   // NEW: MD_V2 picks dimension, then signal
+            : classifyArticle(
+              promptTemplate, industry, article, clientContext, moduleId,
+              moduleId === MARKET_DYNAMICS_MODULE_ID ? formatScopeForPrompt(enabledSignals) : null
+            ),
           PER_ARTICLE_TIMEOUT_MS,
           `classify "${(article.title || '').slice(0, 60)}"`
         );
@@ -1810,7 +1822,7 @@ const processArticlesForRelevance = async (articles, clientId, industry, jobId, 
           }
         }
 
-        if (moduleId === MARKET_DYNAMICS_MODULE_ID) {
+        if (moduleId === MARKET_DYNAMICS_MODULE_ID && !md2On(moduleId)) {   // MD_V2 checks its own pick (no rescue)
           classification = await applyMonitoringScopeValidation(classification, enabledSignals);
           classification = applySignalCategoryValidation(classification);
         }

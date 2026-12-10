@@ -39,7 +39,18 @@ const QDRANT_API_KEY = process.env.QDRANT_API_KEY;
 
 const DEDUP_COLLECTION = 'dedup_titles';
 const VECTOR_SIZE = 384;
-const RECENCY_WINDOW_DAYS = 60;
+// FIXED: "same news?" is now checked against articles published NEAR THIS ARTICLE'S OWN DATE
+// (TOPIC_SAME_NEWS_DAYS before or after it), not "the last 60 days from today".
+// Real run (Asian Paints, first run 180 days back): every article older than 60 days was saved
+// but never compared again, so the same Jun-Oct story was saved 2-7 times (TiO2 duty, AkzoNobel...).
+// Copies of one story come out within days or weeks of each other, so the window follows the article.
+const SAME_NEWS_DAYS = Number(process.env.TOPIC_SAME_NEWS_DAYS) || 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const publishedRange = (article) => {
+  const t = new Date(article && article.publishedDate).getTime();
+  const ts = Number.isFinite(t) ? t : Date.now();
+  return { gte: ts - SAME_NEWS_DAYS * DAY_MS, lte: ts + SAME_NEWS_DAYS * DAY_MS };
+};
 
 // ── When are two articles "the same news"? ───────────────────────────────
 // A real run showed that the meaning score alone cannot decide: real copies of one
@@ -296,7 +307,6 @@ const removeSameTopicArticles = async (articles, clientId, moduleId) => {
 
   await setupDedupCollection();
 
-  const cutoffTs = Date.now() - RECENCY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
   const uniqueArticles = [];
 
   // ── WITHIN-BATCH state (new) ──────────────────────────────────────────
@@ -341,7 +351,7 @@ const removeSameTopicArticles = async (articles, clientId, moduleId) => {
           { key: 'client_id', match: { value: clientId } },
           { key: 'module_id', match: { value: moduleId } },
           { key: 'normalized_title', match: { value: normalizedTitle } },
-          { key: 'published_date_ts', range: { gte: cutoffTs } },
+          { key: 'published_date_ts', range: publishedRange(article) },
         ],
       },
       limit: 1,
@@ -360,7 +370,7 @@ const removeSameTopicArticles = async (articles, clientId, moduleId) => {
         must: [
           { key: 'client_id', match: { value: clientId } },
           { key: 'module_id', match: { value: moduleId } },
-          { key: 'published_date_ts', range: { gte: cutoffTs } },
+          { key: 'published_date_ts', range: publishedRange(article) },
         ],
       },
       with_payload: true,
@@ -481,11 +491,10 @@ const claimArticle = async (article, clientId, moduleId) => {
 
   // 2. saved since this run started (another sub-search finished it first)
   try {
-    const cutoffTs = Date.now() - RECENCY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
     const must = [
       { key: 'client_id', match: { value: clientId } },
       { key: 'module_id', match: { value: moduleId } },
-      { key: 'published_date_ts', range: { gte: cutoffTs } },
+      { key: 'published_date_ts', range: publishedRange(article) },
     ];
     const exact = normalizedTitle ? await qdrant.scroll(DEDUP_COLLECTION, {
       filter: { must: [...must, { key: 'normalized_title', match: { value: normalizedTitle } }] }, limit: 1,
