@@ -45,6 +45,28 @@ module.exports = {
     'Could you tell me a little more about what you need? For example: a market or industry, ' +
     'a company, competitors, trends or opportunities.',
 
+  // ── Step 4 (followUp.js): follow-up questions ─────────────────────────
+  // 11 Dec: "What is Berger doing?" then "and Kansai?" -> "What is Kansai
+  // Nerolac doing?". OFF unless the .env has DR_FOLLOW_UPS=on: then the
+  // chat is exactly as before (Step 4 is never called, nothing extra saved).
+  FOLLOW_UPS_ON: /^(on|true|1|yes)$/i.test(String(process.env.DR_FOLLOW_UPS || '').trim()),
+  // Which row of the prompts table holds the Step 4 instruction for the AI.
+  FOLLOW_UP_PROMPT_ID: 'dynamic_rag_follow_up_v1',
+  // How many earlier questions of the same chat Step 4 reads. Each saved
+  // turn already holds what it kept from the turn before, so 3 covers long
+  // chains; more old turns = more text for the AI and more chance it picks
+  // an old topic by mistake.
+  FOLLOW_UP_TURNS: 3,
+  // How much of an earlier answer Step 4 gives the AI: its first sentences
+  // (the top paragraph), never the whole answer.
+  FOLLOW_UP_REPLY_CHARS: 500,
+  // One AI call: its time limit (a slow AI = the message is used as typed).
+  FOLLOW_UP_TIMEOUT_MS: 20000,
+  // What the user sees when the message points back but it is not clear to
+  // what, and the AI wrote no usable question back.
+  FOLLOW_UP_UNCLEAR_MESSAGE:
+    'Which one do you mean? Please write the name of the company, place or topic.',
+
   // ── Step 5 (understandQuery.js) ────────────────────────────────────────
   // Which row of the prompts table holds the Step 5 instruction for the AI.
   UNDERSTAND_PROMPT_ID: 'dynamic_rag_understand_query_v1',

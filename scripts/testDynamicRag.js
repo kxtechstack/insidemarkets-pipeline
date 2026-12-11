@@ -917,6 +917,186 @@ const STEP5_QUESTIONS = [
   { q: 'growth', clarify: true },
 ];
 
+// ═════════════════════════════════════════════════════════════════════════
+// STEP 4 — followUp.js (11 Dec): a follow-up written as one full question
+// ═════════════════════════════════════════════════════════════════════════
+// Fake chat store and fake AI: no database, no AI, no server.
+async function testStep4() {
+  console.log('\nSTEP 4 — followUp.js  (follow-up questions, DR_FOLLOW_UPS)');
+  const fu = require('../modules/dynamicRag/followUp');
+  const cfg = require('../modules/dynamicRag/chatConfig');
+  const REQ = { request_id: 'r-now', conversation_id: 'c1', client_id: 'cl1', user_id: 'u1', is_new_conversation: false, original_query: '' };
+  // one earlier turn = two rows (newest first, as the table gives them)
+  let n = 0;
+  const turnRows = (typed, reply, status = 'answered', turn = null) => {
+    const id = `r${++n}`;
+    return [{ request_id: id, role: 'assistant', content: reply, status, summary: status === 'answered' ? reply : null, turn },
+      { request_id: id, role: 'user', content: typed }];
+  };
+  const newestFirst = (...turns) => turns.reverse().flat();
+  const fake = (rows) => { const f = { calls: [], async earlierMessages(...a) { f.calls.push(a); return rows; } }; return f; };
+  const aiSays = (obj) => { const f = { calls: [], fn: async (m) => { f.calls.push(m); return typeof obj === 'string' ? obj : JSON.stringify(obj); } }; return f; };
+  const deps = (ai) => ({ askAI: ai.fn, getPrompt: async () => 'PROMPT TEXT' });
+  const ask = async (typed, rows, aiObj, extra = {}) => {
+    const store = fake(rows);
+    const ai = aiSays(aiObj);
+    fu.useFollowUpStore(store);
+    const cleaned = { preprocessed_query: typed, original_query: typed, companies_named: extra.names || [] };
+    const r = await fu.resolveFollowUp({ ...REQ, original_query: typed, ...(extra.req || {}) }, cleaned, { ...deps(ai), ...(extra.deps || {}) });
+    fu.useFollowUpStore(null);
+    return { r, store, ai };
+  };
+  const berger = () => turnRows('What is Berger doing?', 'Berger Paints India is expanding capacity and launching new products.');
+  const fup = (q) => ({ follow_up: true, question: q, kept: ['the topic'], changed: ['the company'], unclear: false, ask: '' });
+
+  // ---- must NOT change: off, new chat, no earlier turns ----
+  await check('Step 4 off (DR_FOLLOW_UPS not on): followUpStep gives back the SAME request and cleaned, nothing read, no AI call', async () => {
+    const store = fake(newestFirst(berger())); const ai = aiSays(fup('x'));
+    fu.useFollowUpStore(store);
+    const req = { ...REQ, original_query: 'and Kansai?' }; const cleaned = { preprocessed_query: 'and Kansai?' };
+    const out = await fu.followUpStep({ on: false, request: req, cleaned, preprocess: async () => { throw new Error('must not run'); }, deps: deps(ai) });
+    fu.useFollowUpStore(null);
+    return (out.asked === req && out.cleaned === cleaned && out.follow === null && store.calls.length === 0 && ai.calls.length === 0) || out;
+  });
+  await check('Step 4: the switch is off unless the .env has DR_FOLLOW_UPS=on (not set in tests)', async () =>
+    cfg.FOLLOW_UPS_ON === /^(on|true|1|yes)$/i.test(String(process.env.DR_FOLLOW_UPS || '').trim()) || cfg.FOLLOW_UPS_ON);
+  await check('Step 4: a NEW chat -> nothing read, no AI call, the question as typed', async () => {
+    const { r, store, ai } = await ask('and Kansai?', newestFirst(berger()), fup('What is Kansai Nerolac doing?'), { req: { is_new_conversation: true } });
+    return (r.status === 'new_chat' && r.question === 'and Kansai?' && r.attempts === 0 && store.calls.length === 0 && ai.calls.length === 0) || r;
+  });
+  await check('Step 4: a chat whose only message is this one -> no AI call, as typed', async () => {
+    const { r, ai } = await ask('and Kansai?', [{ request_id: 'r-now', role: 'user', content: 'and Kansai?' }], fup('x'));
+    return (r.status === 'no_earlier_turns' && r.question === 'and Kansai?' && ai.calls.length === 0) || r;
+  });
+  await check('Step 4: only this user\'s own chat is read (chat id + client + user)', async () => {
+    const { store } = await ask('and Kansai?', newestFirst(berger()), fup('What is Kansai Nerolac doing?'));
+    const a = store.calls[0] || [];
+    return (a[0] === 'c1' && a[1] === 'cl1' && a[2] === 'u1') || a;
+  });
+  await check('Step 4: a stand-alone question in an old chat stays as typed ("Top risks in the UAE" after Berger)', async () => {
+    const { r } = await ask('Top risks in the UAE', newestFirst(berger()), { follow_up: false, question: 'Top risks in the UAE', unclear: false });
+    return (r.status === 'stand_alone' && r.question === 'Top risks in the UAE' && r.attempts === 1) || r;
+  });
+
+  // ---- must change: follow-ups become full questions ----
+  for (const [name, typed, turns, full, names] of [
+    ['"and Kansai?" after "What is Berger doing?"', 'and Kansai?', [berger()], 'What is Kansai Nerolac doing?', [{ name: 'Kansai Nerolac', kind: 'competitor' }]],
+    ['"only last 3 months" after "Paint trends in India"', 'only last 3 months', [turnRows('Paint trends in India', 'Paint demand in India is growing with premium products.')], 'Paint trends in India in the last 3 months', []],
+    ['"paints" answers the chat\'s own ask-back', 'paints', [turnRows('Compare revenue of major players', cfg.NO_TOPIC_MESSAGE, 'clarification')], 'Compare revenue of major players in paints', []],
+    ['Govind\'s doc: "Now identify business opportunities for 2025"', 'Now identify business opportunities for 2025', [turnRows('Compare the retail markets in Saudi Arabia and UAE', 'Saudi retail is larger, UAE retail grows faster.')], 'Identify business opportunities in the retail markets of Saudi Arabia and UAE for 2025', []],
+    ['"now add JSW" to a comparison', 'now add JSW', [turnRows('Compare revenue of Asian Paints and Berger', 'Asian Paints is larger than Berger.')], 'Compare revenue of Asian Paints, Berger and JSW', []],
+    ['"remove Berger" keeps the name with "without"', 'remove Berger', [turnRows('Compare Asian Paints, Berger and JSW', 'Asian Paints leads.')], 'Compare Asian Paints and JSW, without Berger', []],
+  ]) {
+    await check(`Step 4 must change: ${name} -> "${full}"`, async () => {
+      const { r, ai } = await ask(typed, newestFirst(...turns), fup(full), { names });
+      const sent = ai.calls[0] ? ai.calls[0][1].content : '';
+      return (r.status === 'follow_up' && r.question === full && r.attempts === 1 && sent.includes(typed)) || { r, sent };
+    });
+  }
+  await check('Step 4: followUpStep runs Step 2 again on the full question and sets "answered as"', async () => {
+    const store = fake(newestFirst(berger())); const ai = aiSays(fup('What is Kansai Nerolac doing?'));
+    fu.useFollowUpStore(store);
+    let ranOn = null;
+    const out = await fu.followUpStep({ on: true, request: { ...REQ, original_query: 'and Kansai?' }, cleaned: { preprocessed_query: 'and Kansai?', companies_named: [{ name: 'Kansai Nerolac' }] },
+      preprocess: async (r) => { ranOn = r.original_query; return { preprocessed_query: r.original_query }; }, deps: deps(ai) });
+    fu.useFollowUpStore(null);
+    return (ranOn === 'What is Kansai Nerolac doing?' && out.asked.original_query === ranOn && out.asked.answered_as === ranOn &&
+      out.cleaned.preprocessed_query === ranOn && out.asked.request_id === 'r-now' && out.asked.turn.typed === 'and Kansai?') || out;
+  });
+
+  // ---- code refuses a bad full question: the message as typed ----
+  for (const [name, typed, full, why] of [
+    ['a company in no earlier turn ("Nippon")', 'and Kansai?', 'What are Kansai Nerolac and Nippon doing?', 'nippon'],
+    ['a typed word dropped ("Kansai")', 'and Kansai?', 'What is Berger doing?', 'kansai'],
+    ['a year in no earlier turn ("2024")', 'and Kansai?', 'What is Kansai Nerolac doing in 2024?', '2024'],
+  ]) {
+    await check(`Step 4 refused: ${name} -> as typed`, async () => {
+      const { r } = await ask(typed, newestFirst(berger()), fup(full), { names: [{ name: 'Kansai Nerolac' }] });
+      return (r.status === 'as_typed' && r.question === typed && r.why.toLowerCase().includes(why)) || r;
+    });
+  }
+  for (const [name, aiObj, extra, attempts] of [
+    ['a broken AI reply', 'not json at all', {}, 1],
+    ['an AI call that fails', null, { deps: { askAI: async () => { throw new Error('timeout'); } } }, 1],
+    ['a missing prompt row', fup('x'), { deps: { getPrompt: async () => null } }, 0],
+  ]) {
+    await check(`Step 4: ${name} -> the message as typed (never an error)`, async () => {
+      const { r } = await ask('and Kansai?', newestFirst(berger()), aiObj || fup('x'), extra);
+      return (r.status === 'as_typed' && r.question === 'and Kansai?' && r.attempts === attempts) || r;
+    });
+  }
+  await check('Step 4: the earlier messages cannot be read -> as typed (never an error)', async () => {
+    fu.useFollowUpStore({ async earlierMessages() { throw new Error('fetch failed'); } });
+    const r = await fu.resolveFollowUp({ ...REQ, original_query: 'and Kansai?' }, { preprocessed_query: 'and Kansai?' }, deps(aiSays(fup('x'))));
+    fu.useFollowUpStore(null);
+    return (r.status === 'as_typed' && r.question === 'and Kansai?' && r.attempts === 0) || r;
+  });
+  await check('Step 4: Step 2 fails on the full question -> the message as typed, no "answered as"', async () => {
+    fu.useFollowUpStore(fake(newestFirst(berger())));
+    const out = await fu.followUpStep({ on: true, request: { ...REQ, original_query: 'and Kansai?' }, cleaned: { preprocessed_query: 'and Kansai?', companies_named: [{ name: 'Kansai Nerolac' }] },
+      preprocess: async () => { throw new Error('db down'); }, deps: deps(aiSays(fup('What is Kansai Nerolac doing?'))) });
+    fu.useFollowUpStore(null);
+    return (out.follow.status === 'as_typed' && out.asked.original_query === 'and Kansai?' && !out.asked.answered_as && out.cleaned.preprocessed_query === 'and Kansai?') || out;
+  });
+
+  // ---- unclear: ask back ----
+  await check('Step 4: unclear ("and that one?" after two companies) -> the AI\'s question back naming the choices', async () => {
+    const t = turnRows('Compare Berger and Kansai Nerolac', 'Berger is larger.');
+    const { r } = await ask('and that one?', newestFirst(t), { follow_up: true, question: '', unclear: true, ask: 'Which one do you mean: Berger or Kansai Nerolac?' });
+    return (r.status === 'unclear' && r.message === 'Which one do you mean: Berger or Kansai Nerolac?') || r;
+  });
+  await check('Step 4: unclear, but the question back names a company of no earlier turn -> our fixed question', async () => {
+    const { r } = await ask('and that one?', newestFirst(berger()), { follow_up: true, question: '', unclear: true, ask: 'Do you mean Nippon Paint or Dulux?' });
+    return (r.status === 'unclear' && r.message === cfg.FOLLOW_UP_UNCLEAR_MESSAGE) || r;
+  });
+
+  // ---- what the AI is given ----
+  await check(`Step 4: only the last ${cfg.FOLLOW_UP_TURNS} earlier turns, the message being answered now left out, oldest first`, async () => {
+    const rows = [{ request_id: 'r-now', role: 'user', content: 'and Kansai?' },
+      ...newestFirst(...[1, 2, 3, 4, 5].map((i) => turnRows(`question ${i}`, `answer ${i}`)))];
+    const turns = fu.turnsFrom(rows, 'r-now');
+    return (turns.length === cfg.FOLLOW_UP_TURNS && turns[0].typed === 'question 3' && turns[turns.length - 1].typed === 'question 5' && !turns.some((t) => t.typed === 'and Kansai?')) || turns;
+  });
+  await check(`Step 4: an earlier answer is given as its top paragraph only (at most ${cfg.FOLLOW_UP_REPLY_CHARS} characters, no source numbers)`, async () => {
+    const long = `First sentence [1]. ${'word '.repeat(400)}\n\nSecond paragraph with every detail.`;
+    const turns = fu.turnsFrom(newestFirst(turnRows('What is Berger doing?', long)), 'r-now');
+    const msg = fu.userMessage(turns, 'and Kansai?', []);
+    return (turns[0].reply.length <= cfg.FOLLOW_UP_REPLY_CHARS && !turns[0].reply.includes('[1]') && !msg.includes('Second paragraph')) || turns[0].reply.length;
+  });
+  await check('Step 4: a saved turn (what was understood) is given to the AI', async () => {
+    const t = turnRows('What is Berger doing?', 'Berger grows.', 'answered', { typed: 'What is Berger doing?', question: 'What is Berger doing?', companies: ['Berger Paints India'], places: ['India'], goals: ['company_profile'] });
+    const msg = fu.userMessage(fu.turnsFrom(newestFirst(t), 'r-now'), 'and Kansai?', []);
+    return (msg.includes('companies: Berger Paints India') && msg.includes('places: India')) || msg;
+  });
+
+  // ---- what is saved ----
+  await check('Step 4: the saved turn holds the question worked on and what Step 5 understood (no answer text)', async () => {
+    const st = fu.turnState('and Kansai?', { status: 'follow_up', question: 'What is Kansai Nerolac doing?', kept: ['topic'], changed: ['company'] },
+      { primary_goal: 'company_profile', secondary_goals: [], companies: [{ name: 'Kansai', matched: { name: 'Kansai Nerolac' } }], places: [], industries: ['Paints'],
+        products: [], topics: [], metrics: [], time: { ranges: [{ text: 'last 3 months' }] }, excluded: { places: [], companies: ['Berger'], other: [] } });
+    return (st.typed === 'and Kansai?' && st.question === 'What is Kansai Nerolac doing?' && st.companies.join() === 'Kansai Nerolac' &&
+      st.time.join() === 'last 3 months' && st.excluded.join() === 'Berger' && st.changed.join() === 'company') || st;
+  });
+  await check('Step 4 must not change: an answer saved WITHOUT Step 4 has no "turn" and no "answered_as" (payload exactly as before)', async () => {
+    const ga = require('../modules/dynamicRag/generateAnswer');
+    const rows = [];
+    ga.useSaver((row) => { rows.push(row); });
+    await ga.saveAnswer({ request_id: 'a', conversation_id: 'c', client_id: 'x', user_id: 'y' }, 'answered', 'text', { summary: 's' });
+    await ga.saveAnswer({ request_id: 'b', conversation_id: 'c', client_id: 'x', user_id: 'y', turn: { typed: 't' }, answered_as: 'full' }, 'answered', 'text', { summary: 's' });
+    ga.useSaver(null);
+    return (JSON.stringify(rows[0].payload) === JSON.stringify({ status: 'answered', summary: 's' }) &&
+      rows[1].payload.turn.typed === 't' && rows[1].payload.answered_as === 'full') || rows.map((r) => r.payload);
+  });
+
+  // ---- the code check alone ----
+  const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
+  await check('Step 4 code check: pointing words may go ("and", "them", "now"), meaningful typed words must stay', async () => {
+    const a = fu.checkRewrite('Now compare them for 2025', 'Compare Aramco and ADNOC for 2025', 'Compare Aramco and ADNOC', common);
+    const b = fu.checkRewrite('compare them on prices', 'Compare Aramco and ADNOC', 'Compare Aramco and ADNOC', common);
+    return (a.ok && !b.ok && b.problems[0].includes('prices')) || { a, b };
+  });
+}
+
 async function testStep5() {
   console.log('\nSTEP 5 — understandQuery.js  (goals, companies, places, dates)');
 
@@ -8898,6 +9078,7 @@ async function main() {
     if (run(1)) await testStep1();
     if (run(2)) await testStep2();
     if (run(3)) await testStep3();
+    if (run(4)) await testStep4();
     if (run(5)) await testStep5();
     if (run(6)) await testStep6();
     if (run(7)) await testStep7();

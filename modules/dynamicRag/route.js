@@ -17,7 +17,8 @@
  *   Step 1  receiveQuestion.js   take the question, check the user, save it
  *   Step 2  preprocessQuery.js   clean the question text (no AI)
  *   Step 3  validateQuery.js     accept / reject / ask the user back (AI)
- *   Step 4  (skipped for now)    remembering earlier questions in the chat
+ *   Step 4  followUp.js          a follow-up ("and Kansai?") written as one full question (AI + code checks);
+ *                                only when the .env has DR_FOLLOW_UPS=on, else never used
  *   Step 5  understandQuery.js   goals, companies, places, dates... (AI + code checks)
  *   Step 6  planTasks.js         work plan: what info each goal needs + what analysis (AI + code checks)
  *   Step 7  buildWorkflow.js     the numbered list of jobs (searches + analysis), in order (AI + code)
@@ -52,10 +53,11 @@
 
 const path = require('path');
 const { ChatError } = require('./chatError');
-const { PLAYGROUND_ON, PLAYGROUND_KEY, PLAN_FAILED_MESSAGE } = require('./chatConfig');
+const { PLAYGROUND_ON, PLAYGROUND_KEY, PLAN_FAILED_MESSAGE, FOLLOW_UPS_ON } = require('./chatConfig');
 const { receiveQuestion } = require('./receiveQuestion');   // Step 1
 const { preprocessQuery } = require('./preprocessQuery');   // Step 2
 const { validateQuery } = require('./validateQuery');       // Step 3
+const { followUpStep, turnState } = require('./followUp');  // Step 4 (only with DR_FOLLOW_UPS=on)
 const { understandQuery } = require('./understandQuery');   // Step 5
 const { planTasks } = require('./planTasks');               // Step 6
 const { buildWorkflow, buildWorkflowByCode } = require('./buildWorkflow');       // Step 7
@@ -121,13 +123,16 @@ async function handleChat(req, res) {
       `| ${Date.now() - startedAt}ms`
     );
 
+    // Step 4 (11 Dec): the question Steps 3-10 work on. Without DR_FOLLOW_UPS=on
+    // it is the request itself, so everything below is exactly as before.
+    let asked = request;
     const reply = async (status, answer, details = null) => {
       debug.timings.total = Date.now() - startedAt;
       traceChatResult(status, answer, request.conversation_id);
       // a reject, a question back or a refused plan is saved as the chat's
       // reply too (the answer of Step 10 saves itself)
       if (!details && answer && typeof answer === 'string' && status !== 'stopped_for_test') {
-        await saveAnswer(request, status, answer, null);
+        await saveAnswer(asked, status, answer, null);
       }
       return res.json({
         ok: true,
@@ -135,6 +140,8 @@ async function handleChat(req, res) {
         conversation_id: request.conversation_id,
         status,
         answer,
+        // 11 Dec (Step 4): a follow-up answered as this full question (only then)
+        ...(asked.answered_as ? { answered_as: asked.answered_as } : {}),
         // Step 10: the parts, sources, evidence and limits of the answer (for the screen)
         answer_details: details ? {
           status: details.status, summary: details.summary, sections: details.sections, confidence: details.confidence,
@@ -159,7 +166,7 @@ async function handleChat(req, res) {
 
     // ── Step 2: clean the question (no AI) ─────────────────────────
     currentStep = 'preprocessQuery';
-    const cleaned = await traceStep('Step 2 – preprocessQuery', request, () => preprocessQuery(request));
+    let cleaned = await traceStep('Step 2 – preprocessQuery', request, () => preprocessQuery(request));
     stepDone('preprocessQuery', cleaned);
     console.log(
       `[DynamicRAG] preprocessQuery ok | changes=${cleaned.corrections_applied.length} ` +
@@ -170,9 +177,27 @@ async function handleChat(req, res) {
 
     if (stopAfterStep === 2) return reply('stopped_for_test', null);
 
+    // ── Step 4: a follow-up written as one full question (AI + code checks) ──
+    // Only with DR_FOLLOW_UPS=on. Off: followUpStep gives back what it got.
+    let follow = null;
+    if (FOLLOW_UPS_ON) {
+      currentStep = 'followUp';
+      const s4 = await traceStep('Step 4 – followUp', { request, cleaned },
+        () => followUpStep({ on: true, request, cleaned, preprocess: (r) => preprocessQuery(r) }));
+      follow = s4.follow;
+      asked = s4.asked;
+      cleaned = s4.cleaned;
+      stepDone('followUp', follow);
+      console.log(
+        `[DynamicRAG] followUp ${follow.status} | turnsRead=${follow.turns_read} aiCalls=${follow.attempts}` +
+        `${follow.status === 'follow_up' ? ` | "${follow.question}"` : ''} | ${follow.why} | ${Date.now() - startedAt}ms`
+      );
+      if (follow.status === 'unclear') return reply('clarification', follow.message);
+    }
+
     // ── Step 3: accept / reject / ask back (AI) ────────────────────
     currentStep = 'validateQuery';
-    const validation = await traceStep('Step 3 – validateQuery', cleaned, () => validateQuery(cleaned, { clientId: request.client_id }));
+    const validation = await traceStep('Step 3 – validateQuery', cleaned, () => validateQuery(cleaned, { clientId: asked.client_id }));
     stepDone('validateQuery', validation);
     console.log(
       `[DynamicRAG] validateQuery ok | status=${validation.status} label=${validation.ai_label} ` +
@@ -187,7 +212,7 @@ async function handleChat(req, res) {
 
     // ── Step 5: understand the question (AI + code checks) ─────────
     currentStep = 'understandQuery';
-    const understood = await traceStep('Step 5 – understandQuery', { request, cleaned }, () => understandQuery(request, cleaned));
+    const understood = await traceStep('Step 5 – understandQuery', { request: asked, cleaned }, () => understandQuery(asked, cleaned));
     stepDone('understandQuery', understood);
     console.log(
       `[DynamicRAG] understandQuery ok | status=${understood.status} goal=${understood.primary_goal} ` +
@@ -195,6 +220,9 @@ async function handleChat(req, res) {
       `removed=${understood.removed_by_check.length} aiCalls=${understood.attempts} ` +
       `| ${Date.now() - startedAt}ms`
     );
+
+    // Step 4: what was understood is saved with the answer, for the next turn
+    if (follow) asked = { ...asked, turn: turnState(request.original_query, follow, understood) };
 
     if (understood.status === 'clarification') return reply('clarification', understood.message);
 
@@ -214,7 +242,7 @@ async function handleChat(req, res) {
 
     // ── Step 7: the list of jobs, in order (AI + code) ─────────────
     currentStep = 'buildWorkflow';
-    const aiCallsSoFar = (validation.attempts || 0) + (understood.attempts || 0) + (plan.attempts || 0);
+    const aiCallsSoFar = (validation.attempts || 0) + (understood.attempts || 0) + (plan.attempts || 0) + ((follow && follow.attempts) || 0);
     let workflow = await traceStep('Step 7 – buildWorkflow', { cleaned, understood, plan },
       () => buildWorkflow(cleaned, understood, plan, { aiCallsSoFar }));
     stepDone('buildWorkflow', workflow);
@@ -255,7 +283,7 @@ async function handleChat(req, res) {
     // The client is the logged-in client from Step 1, never from the plan.
     currentStep = 'runWorkflow';
     const run = await traceStep('Step 9 – runWorkflow', { checkedPlan, workflow },
-      () => runWorkflow(checkedPlan, workflow, understood, request));
+      () => runWorkflow(checkedPlan, workflow, understood, asked));
     stepDone('runWorkflow', run);
     console.log(
       `[DynamicRAG] runWorkflow ${run.status} | done=${run.counts.done} failed=${run.counts.failed} ` +
@@ -269,7 +297,7 @@ async function handleChat(req, res) {
     // ── Step 10: the answer the user reads (code + one AI call) ────
     currentStep = 'generateAnswer';
     const answer = await traceStep('Step 10 – generateAnswer', { run },
-      () => generateAnswer(run, workflow, understood, request));
+      () => generateAnswer(run, workflow, understood, asked));
     stepDone('generateAnswer', answer);
     console.log(
       `[DynamicRAG] generateAnswer ${answer.status} | evidence=${answer.confidence.level} by=${answer.summary_by} ` +

@@ -1229,7 +1229,14 @@ async function saveAnswer(request, status, content, payload) {
     await saveRow({
       request_id: request.request_id, conversation_id: request.conversation_id,
       client_id: request.client_id, user_id: request.user_id,
-      role: 'assistant', content, payload: { status, ...(payload && typeof payload === 'object' ? payload : {}) },
+      role: 'assistant', content, payload: {
+        status, ...(payload && typeof payload === 'object' ? payload : {}),
+        // 11 Dec, Step 4 (only with DR_FOLLOW_UPS=on, else never set): what
+        // this turn was about, read by the next question of the chat, and
+        // the full question a follow-up was answered as
+        ...(request.turn ? { turn: request.turn } : {}),
+        ...(request.answered_as ? { answered_as: request.answered_as } : {}),
+      },
     });
     return true;
   } catch (err) {

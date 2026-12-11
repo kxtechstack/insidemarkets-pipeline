@@ -1,0 +1,298 @@
+/**
+ * modules/dynamicRag/followUp.js
+ *
+ * STEP 4 of the manager's doc: "Conversation context resolution".
+ * (11 Dec 2026, plan: project doc chatFollowUpPlan.md)
+ *
+ * Job: a message that leans on an earlier question of the SAME chat is
+ * written again as one full question, so every later step works on a
+ * question that can be understood alone:
+ *
+ *   "What is Berger doing?"         then  "and Kansai?"
+ *        -> "What is Kansai Nerolac doing?"
+ *   "Paint trends in India"         then  "only last 3 months"
+ *        -> "Paint trends in India in the last 3 months"
+ *   chat asked back "What should I look at?..."  then  "paints"
+ *        -> the first question, about paints
+ *
+ * Safety (Sneha: "it must not break any existing thing"):
+ *   - OFF unless the .env has DR_FOLLOW_UPS=on. Off = this file is never
+ *     used and the chat is exactly as before (followUpStep returns what it got).
+ *   - A NEW chat: nothing is read, no AI call, the question is unchanged.
+ *   - Only the user's OWN chat is read (client + user + chat id), and only
+ *     the last FOLLOW_UP_TURNS questions, each as a small summary (never
+ *     whole answers, never anything pasted into a search).
+ *   - The AI only PROPOSES the full question. Code checks it:
+ *       every meaningful word the user typed is still in it, and
+ *       every new name, place or number comes from the earlier turns
+ *       (or the client company names Step 2 found in the message).
+ *     A failed, slow, broken or refused rewrite = the message is used AS
+ *     TYPED (exactly as before Step 4 existed). Never an error for the user.
+ *   - Unclear ("and that one?" after two companies) = one question back.
+ *
+ * The AI instruction is the row FOLLOW_UP_PROMPT_ID of the prompts table
+ * (no prompt text in the code).
+ */
+
+const { createClient } = require('@supabase/supabase-js');
+const {
+  FOLLOW_UP_PROMPT_ID, FOLLOW_UP_TURNS, FOLLOW_UP_REPLY_CHARS, FOLLOW_UP_TIMEOUT_MS,
+  FOLLOW_UP_UNCLEAR_MESSAGE, MAX_QUESTION_CHARS,
+} = require('./chatConfig');
+
+// ── The table (tests give a fake store) ──────────────────────────────────
+let supabase = null;
+function realStore() {
+  if (!supabase) supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
+  return {
+    // The newest messages of ONE chat of ONE user of ONE client. Only the
+    // small parts of an answer are read (its summary, status and saved
+    // turn), never the whole answer.
+    async earlierMessages(conversationId, clientId, userId, limit) {
+      const { data, error } = await supabase.from('dr_messages')
+        .select('request_id, role, content, created_at, status:payload->>status, summary:payload->>summary, turn:payload->turn')
+        .eq('conversation_id', conversationId).eq('client_id', clientId).eq('user_id', userId)
+        .order('created_at', { ascending: false }).limit(limit);
+      if (error) throw new Error(`reading the earlier messages failed: ${error.message}`);
+      return data || [];
+    },
+  };
+}
+let store = null;
+/** Tests: a fake store; null = the real table. */
+function useFollowUpStore(s) { store = s; }
+const db = () => store || realStore();
+
+// ── Small text helpers (no AI, no database: easy to test) ────────────────
+const plain = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const wordsOf = (t) => plain(t).split(' ').filter(Boolean);
+// "companies" = "company", "brands" = "brand" (only to compare words)
+const base = (w) => (w.length > 4 && w.endsWith('ies') ? `${w.slice(0, -3)}y` : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+// Words that only point back or join (small grammar set): the full question
+// may replace them by what they point to ("and Kansai?" -> "What is Kansai
+// Nerolac doing?", "compare them" -> "compare Saudi Arabia and UAE").
+const POINTING_WORDS = new Set([
+  'and', 'also', 'too', 'plus', 'what', 'about', 'how', 'same', 'again', 'now', 'then', 'next', 'instead', 'rather',
+  'it', 'its', 'they', 'them', 'their', 'theirs', 'this', 'that', 'these', 'those', 'there', 'here', 'one', 'ones',
+  'the', 'a', 'an', 'of', 'for', 'in', 'on', 'to', 'do', 'does', 'please', 'pls', 'ok', 'okay', 'so', 'just', 'is', 'are',
+  'add', 'remove', 'drop', 'only', 'show', 'give', 'tell', 'me',
+]);
+const isNumber = (w) => /^\d/.test(w);
+
+/**
+ * Code's check of the full question the AI wrote (no AI, no database).
+ * @param typed     the message as typed (after Step 2 cleaning)
+ * @param question  the full question the AI wrote
+ * @param allowed   text the new words may come from: the earlier turns and
+ *                  the client company names Step 2 found in the message
+ * @param isCommon  (word) -> true for an ordinary English word
+ * @returns { ok, problems: [] }
+ */
+function checkRewrite(typed, question, allowed, isCommon) {
+  const problems = [];
+  const q = String(question || '').trim();
+  if (!q) return { ok: false, problems: ['the full question is empty'] };
+  if (q.length > MAX_QUESTION_CHARS) problems.push(`the full question is longer than ${MAX_QUESTION_CHARS} characters`);
+  const inQuestion = new Set(wordsOf(q).map(base));
+  const lost = [...new Set(wordsOf(typed).filter((w) => !POINTING_WORDS.has(w) && !inQuestion.has(base(w))))];
+  if (lost.length) problems.push(`words the user typed are missing: ${lost.join(', ')}`);
+  const known = new Set([...wordsOf(typed), ...wordsOf(allowed)].map(base));
+  const added = [...new Set(wordsOf(q).filter((w) => !known.has(base(w)) && (isNumber(w) || !isCommon(w))))];
+  if (added.length) problems.push(`names or numbers that are in no earlier turn: ${added.join(', ')}`);
+  return { ok: problems.length === 0, problems };
+}
+
+/**
+ * Read the AI reply (no AI, no database). Wanted JSON:
+ *   { "follow_up": true, "question": "...", "kept": [], "changed": [], "unclear": false, "ask": "" }
+ * @returns the reply, or null when it cannot be used
+ */
+function readAiReply(replyText) {
+  const text = String(replyText || '');
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  let p;
+  try { p = JSON.parse(text.slice(start, end + 1)); } catch (e) { return null; }
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+  const yes = (v) => v === true || String(v).toLowerCase() === 'true';
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 120)).slice(0, 10) : []);
+  const out = {
+    follow_up: yes(p.follow_up),
+    question: typeof p.question === 'string' ? p.question.trim() : '',
+    kept: list(p.kept),
+    changed: list(p.changed),
+    unclear: yes(p.unclear),
+    ask: typeof p.ask === 'string' ? p.ask.trim() : '',
+  };
+  if (out.follow_up && !out.unclear && !out.question) return null;
+  return out;
+}
+
+// ── The earlier turns of this chat ───────────────────────────────────────
+const cut = (t, n) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 3)}...` : s; };
+// the answer's top paragraph without its source numbers
+const topParagraph = (t) => cut(String(t || '').split(/\n\s*\n/)[0].replace(/\[\d+\]/g, ''), FOLLOW_UP_REPLY_CHARS);
+
+/**
+ * Rows of dr_messages (newest first) -> the last FOLLOW_UP_TURNS turns,
+ * oldest first. The message being answered now is left out.
+ */
+function turnsFrom(rows, currentRequestId) {
+  const byId = new Map();
+  for (const r of [...rows].reverse()) {
+    if (!r || !r.request_id || r.request_id === currentRequestId) continue;
+    const t = byId.get(r.request_id) || { request_id: r.request_id };
+    if (r.role === 'user') t.typed = String(r.content || '');
+    if (r.role === 'assistant') {
+      t.status = r.status || null;
+      t.state = r.turn && typeof r.turn === 'object' ? r.turn : null;
+      t.reply = r.status === 'answered' || r.status === 'nothing_found'
+        ? topParagraph(r.summary || r.content) : cut(r.content, FOLLOW_UP_REPLY_CHARS);
+    }
+    byId.set(r.request_id, t);
+  }
+  return [...byId.values()].filter((t) => t.typed).slice(-FOLLOW_UP_TURNS);
+}
+
+const listText = (v) => (Array.isArray(v) ? v.filter(Boolean).join(', ') : v ? String(v) : '');
+function stateText(s) {
+  if (!s) return '';
+  return [
+    ['companies', listText(s.companies)], ['places', listText(s.places)], ['industry', listText(s.industries)],
+    ['products', listText(s.products)], ['topics', listText(s.topics)], ['metrics', listText(s.metrics)],
+    ['time', listText(s.time)], ['left out', listText(s.excluded)], ['goal', listText(s.goals)],
+    ['about the client own business', s.about_own_business ? 'yes' : ''], ['about the client competitors in general', s.all_competitors ? 'yes' : ''],
+  ].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('; ');
+}
+
+// What the AI is given: the earlier turns (small) and the new message.
+function userMessage(turns, typed, namesFound) {
+  const lines = ['Earlier turns of this chat, oldest first:'];
+  turns.forEach((t, i) => {
+    const asked = t.state && t.state.question && t.state.question !== t.typed ? `${t.typed}  (understood as: ${t.state.question})` : t.typed;
+    lines.push(`Turn ${i + 1}`, `Question: ${asked}`);
+    const st = stateText(t.state);
+    if (st) lines.push(`Understood: ${st}`);
+    if (t.reply) lines.push(t.status === 'answered' || t.status === 'nothing_found' ? `Chat answer (start): ${t.reply}` : `Chat replied (${t.status || 'reply'}): ${t.reply}`);
+  });
+  lines.push('', 'New message:', '"""', typed, '"""');
+  if (namesFound.length) lines.push(`Company names found by code in the new message: ${namesFound.join(', ')}`);
+  return lines.join('\n');
+}
+
+// The text new words may come from: everything the AI was shown.
+const allowedText = (turns, namesFound) => [
+  ...turns.flatMap((t) => [t.typed, t.reply, t.state && t.state.question, stateText(t.state)]), ...namesFound,
+].filter(Boolean).join(' ');
+
+// ── Step 4 main ──────────────────────────────────────────────────────────
+/**
+ * @param request  what Step 1 returned
+ * @param cleaned  what Step 2 returned for the message as typed
+ * @param deps     tests: { askAI(messages), getPrompt(id), isCommon(word) }
+ * @returns {
+ *   status: 'new_chat' | 'no_earlier_turns' | 'stand_alone' | 'follow_up' | 'unclear' | 'as_typed',
+ *   question  the question the later steps work on (typed, or the full question)
+ *   message   (unclear) what the user is asked
+ *   kept, changed, turns_read, attempts (AI calls), why
+ * }
+ * Never throws: any problem = the message as typed.
+ */
+async function resolveFollowUp(request, cleaned, deps = {}) {
+  const typed = String((cleaned && cleaned.preprocessed_query) || (request && request.original_query) || '').trim();
+  const asTyped = (status, why, extra = {}) => ({ status, question: typed, why, kept: [], changed: [], turns_read: 0, attempts: 0, ...extra });
+  if (!request || request.is_new_conversation || !request.conversation_id) return asTyped('new_chat', 'a new chat: nothing earlier to lean on');
+
+  let turns;
+  try {
+    const rows = await db().earlierMessages(request.conversation_id, request.client_id, request.user_id, FOLLOW_UP_TURNS * 2 + 4);
+    turns = turnsFrom(rows, request.request_id);
+  } catch (err) {
+    return asTyped('as_typed', `the earlier messages could not be read (${err.message})`);
+  }
+  if (!turns.length) return asTyped('no_earlier_turns', 'no earlier question in this chat');
+
+  const getPrompt = deps.getPrompt || require('../promptStore').getPrompt;
+  const askAI = deps.askAI || ((messages) => require('../llmClient').callLLM(messages, { temperature: 0, max_tokens: 400, timeout: FOLLOW_UP_TIMEOUT_MS, maxRetries: 2 }));
+  const isCommon = deps.isCommon || ((w) => require('./runWorkflow').isCommonWord(w));
+  const namesFound = [...new Set((cleaned && cleaned.companies_named || []).map((c) => c && c.name).filter(Boolean))];
+  const read = { turns_read: turns.length };
+
+  let prompt = null;
+  try { prompt = await getPrompt(FOLLOW_UP_PROMPT_ID); } catch (e) { prompt = null; }
+  if (!prompt) return asTyped('as_typed', `the prompt ${FOLLOW_UP_PROMPT_ID} is missing or switched off`, read);
+
+  let reply;
+  try {
+    reply = await askAI([{ role: 'system', content: prompt }, { role: 'user', content: userMessage(turns, typed, namesFound) }]);
+  } catch (err) {
+    return asTyped('as_typed', `the AI call failed (${err.message})`, { ...read, attempts: 1 });
+  }
+  const ai = readAiReply(reply);
+  const used = { ...read, attempts: 1 };
+  if (!ai) return asTyped('as_typed', `the AI reply could not be used: ${cut(reply, 200)}`, used);
+
+  if (ai.unclear) {
+    // the question back may only name things from the earlier turns
+    const askOk = ai.ask.length >= 10 && ai.ask.length <= 300 && ai.ask.includes('?') &&
+      checkRewrite('', ai.ask, allowedText(turns, namesFound) + ' ' + typed, isCommon).ok;
+    return { status: 'unclear', question: typed, message: askOk ? ai.ask : FOLLOW_UP_UNCLEAR_MESSAGE, why: 'the message points back, but not clearly to what', kept: [], changed: [], ...used };
+  }
+  if (!ai.follow_up || plain(ai.question) === plain(typed)) {
+    return { status: 'stand_alone', question: typed, why: 'the message stands alone', kept: [], changed: [], ...used };
+  }
+  const check = checkRewrite(typed, ai.question, allowedText(turns, namesFound), isCommon);
+  if (!check.ok) return asTyped('as_typed', `the full question was refused (${check.problems.join('; ')}): "${cut(ai.question, 200)}"`, used);
+  return { status: 'follow_up', question: ai.question, why: 'the message leans on an earlier turn', kept: ai.kept, changed: ai.changed, ...used };
+}
+
+/**
+ * What is saved with the answer for the next turn (payload.turn): the
+ * question worked on and what Step 5 understood. Small, no answer text.
+ */
+function turnState(typed, follow, understood) {
+  const u = understood || {};
+  const names = (list) => (list || []).map((c) => (c && typeof c === 'object' ? (c.matched && c.matched.name) || c.name : c)).filter(Boolean);
+  const time = u.time && Array.isArray(u.time.ranges) ? u.time.ranges.map((r) => r.text || `${r.from} to ${r.to}`).filter(Boolean) : [];
+  const ex = u.excluded || {};
+  return {
+    typed: String(typed || ''),
+    question: (follow && follow.question) || String(typed || ''),
+    ...(follow && follow.status === 'follow_up' ? { kept: follow.kept, changed: follow.changed } : {}),
+    ...(understood ? {
+      goals: [u.primary_goal, ...(u.secondary_goals || [])].filter(Boolean),
+      companies: names(u.companies), places: u.places || [], industries: u.industries || [], products: u.products || [],
+      topics: u.topics || [], metrics: u.metrics || [], time,
+      excluded: [...(ex.places || []), ...(ex.companies || []), ...(ex.other || [])],
+      about_own_business: Boolean(u.about_own_business), all_competitors: Boolean(u.all_competitors),
+    } : {}),
+  };
+}
+
+/**
+ * Step 4 as the route uses it.
+ * @param on          FOLLOW_UPS_ON: false = nothing happens (exactly as before)
+ * @param preprocess  Step 2 (run again on the full question)
+ * @returns { asked, cleaned, follow }  asked/cleaned = what Steps 3-10 work on
+ */
+async function followUpStep({ on, request, cleaned, preprocess, deps }) {
+  if (!on) return { asked: request, cleaned, follow: null };
+  const follow = await resolveFollowUp(request, cleaned, deps);
+  const asked = { ...request, turn: turnState(request.original_query, follow, null) };
+  if (follow.status !== 'follow_up') return { asked, cleaned, follow };
+  try {
+    const full = { ...asked, original_query: follow.question, answered_as: follow.question };
+    return { asked: full, cleaned: await preprocess(full), follow };
+  } catch (err) {
+    // Step 2 failed on the full question: the message as typed (recorded)
+    return { asked, cleaned, follow: { ...follow, status: 'as_typed', question: cleaned.preprocessed_query, why: `Step 2 failed on the full question (${err.message})` } };
+  }
+}
+
+module.exports = {
+  followUpStep, resolveFollowUp, turnState, useFollowUpStore,
+  // parts, exported for the test file
+  checkRewrite, readAiReply, turnsFrom, userMessage, POINTING_WORDS,
+};
