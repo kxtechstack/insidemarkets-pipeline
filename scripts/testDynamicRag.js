@@ -1280,6 +1280,102 @@ async function testStep4() {
     return (r.status === 'about_answer' && r.answer.sources.map((x) => x.n).join() === '2') || r;
   });
 
+  // ---- 11 Dec VPS: "explain point 2" was refused when the AI did not label it "more" ----
+  const VPS = { ...ANSWER, sections: [{ title: 'Summary', kind: 'points', points: [
+    { text: 'Berger is expanding capacity in eastern India, with Rs 2,000 crore planned for West Bengal and Odisha plants.', why: 'Eastern push.', sources: [1, 2] },
+    { text: 'Berger inaugurated a Rs 176 crore plant in Sri Sathya Sai district and planned a bhoomi puja in Hindupur.', why: 'Adds manufacturing footprint and jobs in Andhra Pradesh.', sources: [3] },
+    { text: 'Berger pushed price increases of 3-4% amid input-cost pressure.', why: 'Pricing action.', sources: [4] },
+  ] }] };
+  await check('Stage 2 (11 Dec VPS): "explain point 2" with NO "more" label, the full question holds point 2 -> accepted (the answer\'s points belong to the latest turn)', async () => {
+    const q = 'Explain point 2: Berger inaugurated a Sri Sathya Sai district plant built with Rs 176 crore and plans a bhoomi puja in Hindupur.';
+    const { r } = await ask('explain point 2', newestFirst(answerRows('What is Berger doing?', VPS)), fup(q));
+    return (r.status === 'follow_up' && r.question === q) || r;
+  });
+  await check('Stage 2 (11 Dec VPS): "explain point 2" -> "Tell me more about ..." without the number, no label -> accepted (the 2 may go: the question covers Summary 2)', async () => {
+    const q = 'Tell me more about Berger inaugurating a Rs 176 crore plant in Sri Sathya Sai district and the bhoomi puja in Hindupur';
+    const { r } = await ask('explain point 2', newestFirst(answerRows('What is Berger doing?', VPS)), fup(q));
+    return (r.status === 'follow_up' && r.question === q) || r;
+  });
+  await check('Stage 2 must not change: "only last 3 months" may NOT lose its 3, even when the answer has a point 3', async () => {
+    const { r } = await ask('only last 3 months', newestFirst(answerRows('Berger trends in India', VPS)), fup('Berger trends in India in the last months'));
+    return (r.status === 'as_typed' && r.why.includes('3')) || r;
+  });
+  await check('Stage 2: "explain point 2" -> a question about point 3 instead may NOT drop the 2', async () => {
+    const { r } = await ask('explain point 2', newestFirst(answerRows('What is Berger doing?', VPS)), fup('Tell me more about Berger pushed price increases amid input-cost pressure'));
+    return (r.status === 'as_typed' && r.why.includes('2')) || r;
+  });
+  await check('Stage 2 (11 Dec VPS): "answer" may be added ("Explain point 2 from the answer about ...")', async () => {
+    const q = 'Explain point 2 from the answer about what Berger Paints India is doing.';
+    const t = answerRows('What is Berger doing?', VPS);
+    t[0].turn = { typed: 'What is Berger doing?', question: 'What is Berger Paints India doing?' };
+    const { r } = await ask('explain point 2', newestFirst(t), fup(q));
+    return (r.status === 'follow_up') || r;
+  });
+
+  await check('Step 4 (11 Dec): an ordinary word from an OLDER turn only ("revenue", no year) may not be carried -> refused; the AI\'s own wording ("recently") is fine', async () => {
+    const turns = [turnRows('What is the revenue of Tesla', 'Tesla revenue fell.'), turnRows('What is BYD doing?', 'BYD is expanding in Europe.')];
+    const a = (await ask('Tesla', newestFirst(...turns), fup('What is the revenue of Tesla?'))).r;
+    const b = (await ask('Tesla', newestFirst(...turns.map((t) => t.map((x) => ({ ...x }))).map((t) => t)), fup('What is Tesla doing recently?'))).r;
+    return (a.status === 'as_typed' && a.why.includes('revenue') && b.status === 'follow_up') || { a, b };
+  });
+
+  // ---- 11 Dec (Sneha): "explain point 2" reads again the news under point 2 ----
+  const SRC2 = [
+    { n: 1, module: 'competitor', signal_id: 'x1', title: 'News 1' }, { n: 2, module: 'market', signal_id: 'm1', title: 'News 2' },
+    { n: 3, module: 'competitor', signal_id: 'x3', title: 'News 3' }, { n: 4, module: 'custom', signal_id: 'doc1', title: 'Annual report' },
+  ];
+  const VPS2 = { ...VPS, sources: SRC2, sections: [{ title: 'Summary', kind: 'points', points: [
+    VPS.sections[0].points[0], { ...VPS.sections[0].points[1], sources: [3, 4] }, VPS.sections[0].points[2] ] }] };
+  const POINT2 = 'Tell me more about Berger inaugurating a Rs 176 crore plant in Sri Sathya Sai district and the bhoomi puja in Hindupur';
+  await check('Stage 2 (11 Dec, Sneha): "explain point 2" -> the news under point 2 are noted to be read first (only tab news; the client document [4] is found by the search itself)', async () => {
+    const { r } = await ask('explain point 2', newestFirst(answerRows('What is Berger doing?', VPS2)), fup(POINT2));
+    return (r.status === 'follow_up' && JSON.stringify(r.pinned) === JSON.stringify([{ module: 'competitor', signal_id: 'x3', n: 3 }])) || r;
+  });
+  await check('Stage 2: followUpStep gives the noted news to the search (pinned_sources on the question)', async () => {
+    fu.useFollowUpStore(fake(newestFirst(answerRows('What is Berger doing?', VPS2))));
+    const out = await fu.followUpStep({ on: true, request: { ...REQ, original_query: 'explain point 2' }, cleaned: { preprocessed_query: 'explain point 2' },
+      preprocess: async (r) => ({ preprocessed_query: r.original_query }), deps: deps(aiSays(fup(POINT2))) });
+    fu.useFollowUpStore(null);
+    return (out.asked.pinned_sources && out.asked.pinned_sources[0].signal_id === 'x3' && out.asked.answered_as === POINT2) || out.asked;
+  });
+  await check('Stage 2 must not change: a follow-up that is not about a point ("and Kansai?") notes no news (the search as before)', async () => {
+    const { r } = await ask('and Kansai?', newestFirst(answerRows('What is Berger doing?', VPS2)), fup('What is Kansai Nerolac doing?'), { names: [{ name: 'Kansai Nerolac' }] });
+    return (r.status === 'follow_up' && !r.pinned) || r;
+  });
+  {
+    const runner = require('../modules/dynamicRag/runWorkflow');
+    const u = { client: { company_name: 'Lumière Beauty Group', industry: 'Cosmetics', competitors: ['Lancôme'] }, companies: [], question_text: 'plastic packaging rules' };
+    const go = async (pinned, storeOpts = {}) => {
+      const st = fakeStep9Store(storeOpts);
+      if (storeOpts.failIdRead) { const orig = st.readRows; st.readRows = async (t, col, ids, c) => { if (col === 'id' && t === 'policy_signals') throw new Error('db down'); return orig(t, col, ids, c); }; }
+      runner.useStore(st);
+      const tasks = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'plastic packaging rules' }, depends_on: [] }];
+      const out = await runner.runWorkflow({ status: 'approved', batches: [['T1']] }, { tasks }, { ...u }, { client_id: st.clientId, ...(pinned ? { pinned_sources: pinned } : {}) }, { aiBudget: 10 });
+      runner.useStore(null);
+      return out.results.T1.output;
+    };
+    const ids = (o) => o.items.map((it) => it.source_id);
+    await check('Stage 2 search (11 Dec): the noted news come FIRST in the search, even when the search words would not find them, and the note says so', async () => {
+      const o = await go([{ module: 'competitor', signal_id: 'x1' }]);
+      return (ids(o)[0] === 'competitor:x1' && ids(o).filter((x) => x === 'competitor:x1').length === 1 && o.note.includes('read first')) || { ids: ids(o), note: o.note };
+    });
+    await check('Stage 2 search must not change: with no noted news the search gives exactly the same news, in the same order', async () => {
+      const a = await go(null);
+      const b = await go([]);
+      return (JSON.stringify(ids(a)) === JSON.stringify(ids(b)) && !String(a.note || '').includes('read first')) || { a: ids(a), b: ids(b) };
+    });
+    await check('Stage 2 search: noted news keep every check: another client\'s (p9), a duplicate (p4), an unverified Competitive Radar change (x2), a candidate trend (o2), a market news not on a card (m2) never come', async () => {
+      const o = await go(['p9', 'p4'].map((id) => ({ module: 'policy', signal_id: id })).concat([{ module: 'competitor', signal_id: 'x2' }, { module: 'outlook', signal_id: 'o2' }, { module: 'market', signal_id: 'm2' }]));
+      const got = ids(o);
+      return (!got.some((x) => ['policy:p9', 'policy:p4', 'competitor:x2', 'outlook:o2', 'market:m2'].includes(x)) && !String(o.note || '').includes('read first')) || got;
+    });
+    await check('Stage 2 search: the noted news cannot be read (database problem) -> the search exactly as before, never an error', async () => {
+      const a = await go(null);
+      const b = await go([{ module: 'policy', signal_id: 'p5' }], { failIdRead: true });
+      return (JSON.stringify(ids(a)) === JSON.stringify(ids(b))) || { a: ids(a), b: ids(b) };
+    });
+  }
+
   // ---- the code check alone ----
   const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
   await check('Step 4 code check: pointing words may go ("and", "them", "now"), meaningful typed words must stay', async () => {

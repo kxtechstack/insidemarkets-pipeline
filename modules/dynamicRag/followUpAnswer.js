@@ -44,7 +44,7 @@ function partsOf(answer) {
     const title = String(s.title || '').trim() || 'Part';
     if (s.kind === 'points') {
       (s.points || []).forEach((p, i) => parts.push({
-        key: `${title} ${i + 1}`, text: [p.heading, p.text, p.why].filter(Boolean).join(' — '), sources: nums(p.sources),
+        key: `${title} ${i + 1}`, text: [p.heading, p.text, p.why].filter(Boolean).join(' — '), main: p.text || '', sources: nums(p.sources),
       }));
     } else if (s.kind === 'table') {
       (s.rows || []).forEach((r, i) => parts.push({

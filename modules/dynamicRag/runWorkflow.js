@@ -1218,7 +1218,39 @@ function startSecRanking(understood, ctx) {
 }
 
 async function retrieveData(inputs, ctx) {
-  return withSecSources(await withCustomSources(await retrieveNews(inputs, ctx), inputs, ctx), inputs, ctx);
+  return withPinned(await withSecSources(await withCustomSources(await retrieveNews(inputs, ctx), inputs, ctx), inputs, ctx), ctx);
+}
+
+// 11 Dec (Step 4 Stage 2, Sneha: "explain point 2" must read again the news
+// that point of the answer above rests on): those news (request.pinned_sources,
+// set by followUp.js) come FIRST in every search of the question. They are
+// read by id with the same checks as every news (this client only, no
+// duplicate, Market Dynamics on a card, Competitive Radar verified, Forward
+// Outlook in an active trend). No pinned news = the search exactly as before.
+function pinnedItems(ctx) {
+  if (!ctx.pinned || !ctx.pinned.length) return Promise.resolve([]);
+  if (!ctx.pinnedRead) {
+    const byModule = new Map();
+    for (const p of ctx.pinned) {
+      if (!p || !TABLES[p.module] || !p.signal_id) continue;
+      if (!byModule.has(p.module)) byModule.set(p.module, []);
+      byModule.get(p.module).push(String(p.signal_id));
+    }
+    const reasons = {};
+    ctx.pinnedRead = Promise.all([...byModule].map(async ([m, ids]) =>
+      itemsFromRows(m, await getStore().readRows(TABLES[m].table, 'id', ids, ctx.clientId), null, ctx.clientId, reasons)))
+      .then((parts) => parts.flat())
+      .catch(() => []);   // a failed read: the search as before (never an error)
+  }
+  return ctx.pinnedRead;
+}
+async function withPinned(out, ctx) {
+  if (!ctx.pinned || !ctx.pinned.length || !out || !Array.isArray(out.items)) return out;
+  const pins = await pinnedItems(ctx);
+  if (!pins.length) return out;
+  const pinnedIds = new Set(pins.map((it) => it.source_id));
+  const note = `the ${pins.length} news under the part of the answer asked about are read first`;
+  return { ...out, items: [...pins, ...out.items.filter((it) => !pinnedIds.has(it.source_id))], note: [note, out.note].filter(Boolean).join('; ') };
 }
 
 async function retrieveNews(inputs, ctx) {
@@ -2985,7 +3017,9 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
   // the one kept for the answer (Step 10)
   const left = options.aiBudget != null ? options.aiBudget
     : Math.max(0, (workflow.ai_budget != null ? workflow.ai_budget : RUN_LIMITS.max_ai_calls_per_question) - ANSWER_AI_CALLS);
-  const ctx = { clientId, understood, results, sources: new Map(), windows: new Map(), ai: { budget: left, used: 0 } };
+  const ctx = { clientId, understood, results, sources: new Map(), windows: new Map(), ai: { budget: left, used: 0 },
+    // 11 Dec (Step 4 Stage 2): the news of the point asked about ("explain point 2")
+    pinned: Array.isArray(request && request.pinned_sources) ? request.pinned_sources.slice(0, 10) : [] };
   const timeLimit = options.timeLimitMs || RUN_TIME_LIMIT_MS;
   // 3 Dec: an SEC company ranking ("top 10 airline companies") runs NEXT TO
   // the jobs, only with DR_SEC_SOURCES=on (off: null, nothing is loaded)

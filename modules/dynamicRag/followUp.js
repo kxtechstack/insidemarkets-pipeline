@@ -91,10 +91,11 @@ const POINTING_WORDS = new Set([
   // Stage 2: words that point at a place in the answer or ask for more
   // ("explain point 2" -> "Tell me more about the Rocland acquisition")
   'explain', 'elaborate', 'expand', 'more', 'detail', 'details', 'point', 'points', 'part', 'row', 'item', 'line',
-  'first', 'second', 'third', 'last', 'above', 'previous', 'earlier',
+  'first', 'second', 'third', 'last', 'above', 'previous', 'earlier', 'answer',
 ]);
 // Joining words the full question may add freely (small grammar set):
 // "Compare Asian Paints and JSW, WITHOUT Berger", "What ARE the risks FOR Berger?"
+const isNumber = (w) => /^\d/.test(w);
 const JOINING_WORDS = new Set([
   ...POINTING_WORDS, 'or', 'with', 'without', 'except', 'by', 'from', 'at', 'between', 'vs', 'versus', 'compared',
   'which', 'who', 'was', 'were', 'has', 'have', 'did', 'any', 'all', 'both', 'each',
@@ -113,7 +114,9 @@ const JOINING_WORDS = new Set([
  * question adds must be typed, in the latest turn, or a joining word. The
  * latest turn already holds what it carried over from the turns before.
  */
-function checkRewrite(typed, question, allowed, droppable = []) {
+// "inaugurating" = "inaugurated", "plans" = "plan" (only to compare words)
+const stem = (w) => { const b = base(w); const s = b.replace(/(ing|ed|es)$/, ''); return s.length >= 4 ? s : b; };
+function checkRewrite(typed, question, allowed, droppable = [], { older = '', isCommon = null } = {}) {
   const problems = [];
   const mayDrop = new Set(droppable.map(String));
   const q = String(question || '').trim();
@@ -122,8 +125,14 @@ function checkRewrite(typed, question, allowed, droppable = []) {
   const inQuestion = new Set(wordsOf(q).map(base));
   const lost = [...new Set(wordsOf(typed).filter((w) => !POINTING_WORDS.has(w) && !mayDrop.has(w) && !inQuestion.has(base(w))))];
   if (lost.length) problems.push(`words the user typed are missing: ${lost.join(', ')}`);
-  const known = new Set([...wordsOf(typed), ...wordsOf(allowed)].map(base));
-  const added = [...new Set(wordsOf(q).filter((w) => !known.has(base(w)) && !JOINING_WORDS.has(w)))];
+  const known = new Set([...wordsOf(typed), ...wordsOf(allowed)].map(stem));
+  const olderWords = new Set(wordsOf(older).map(stem));
+  // 11 Dec VPS: the AI words a question in its own way ("built", "plans"):
+  // an ordinary English word is fine, unless it comes only from an OLDER
+  // turn ("revenue" of an older question). Names and numbers must always be
+  // typed or in the latest turn. (No isCommon given: every word counts.)
+  const added = [...new Set(wordsOf(q).filter((w) => !known.has(stem(w)) && !JOINING_WORDS.has(w) &&
+    (!isCommon || isNumber(w) || !isCommon(w) || olderWords.has(stem(w)))))];
   if (added.length) problems.push(`words that are not typed and not in the latest turn: ${added.join(', ')}`);
   return { ok: problems.length === 0, problems };
 }
@@ -173,6 +182,34 @@ function companiesByWord(typed, companies, isCommon, placeWords = []) {
   // a word that is in the names of two or more companies ("paints") names none of them
   const owners = (w) => lists.filter((c) => c.words.has(w)).length;
   return lists.filter((c) => [...c.words].some((w) => typedWords.has(w) && owners(w) === 1)).map((c) => c.name).filter(Boolean);
+}
+
+// "explain point 2" -> "Tell me more about <the text of Summary 2>": the
+// typed number 2 may go only when the full question holds most (60%) of the
+// longer words of a part numbered 2.
+const coversPart = (question) => {
+  const inQ = new Set(wordsOf(question).map(base));
+  return (p) => {
+    const ws = [...new Set(wordsOf(p.main || p.text).filter((w) => w.length >= 4))];
+    return ws.length > 0 && ws.filter((w) => inQ.has(base(w))).length / ws.length >= 0.6;
+  };
+};
+function pointNumbersCovered(typed, question, parts) {
+  const covers = coversPart(question);
+  return [...new Set(wordsOf(typed).filter((w) => /^\d+$/.test(w)))]
+    .filter((k) => parts.some((p) => new RegExp(`\\s${k}$`).test(p.key) && covers(p)));
+}
+
+// 11 Dec (Sneha: "explain point 2" must read again the news that point rests
+// on): the parts of the answer the full question is about (it holds most of
+// their words), and their news, read first by the searches (runWorkflow
+// pinned_sources). Only news of the client's tabs (a document or a 10-K is
+// found again by the search itself).
+function pinnedSourcesOf(question, parts, answer) {
+  const covers = coversPart(question);
+  const nums = new Set(parts.filter((p) => p.key !== 'Top paragraph' && covers(p)).flatMap((p) => p.sources || []));
+  return ((answer && answer.sources) || []).filter((x) => nums.has(Number(x.n)) && x.signal_id && x.module && !['custom', 'sec'].includes(x.module))
+    .map((x) => ({ module: x.module, signal_id: x.signal_id, n: Number(x.n) }));
 }
 
 // ── The earlier turns of this chat ───────────────────────────────────────
@@ -315,14 +352,22 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   if (!ai.follow_up || plain(ai.question) === plain(typed)) {
     return { status: 'stand_alone', question: typed, why: 'the message stands alone', kept: [], changed: [], ...used };
   }
-  // "explain point 2": the words of the answer's points may be used, and the
-  // point number typed may go ("2" of "point 2")
+  // The latest answer's points are part of the latest turn: their words may
+  // always be used (11 Dec VPS: "explain point 2" was refused when the AI
+  // did not label it "more"). A typed number may go only when the full
+  // question really covers the point with that number ("2" of "point 2"),
+  // never otherwise ("only last 3 months" keeps its 3).
   const more = ai.kind === 'more' && parts.length > 0;
-  const allowed = more ? `${allowedText(turns, namesFound)} ${parts.map((p) => p.text).join(' ')}` : allowedText(turns, namesFound);
-  const droppable = more ? parts.map((p, i) => i + 1) : [];
-  const check = checkRewrite(typed, ai.question, allowed, droppable);
+  const allowed = parts.length ? `${allowedText(turns, namesFound)} ${parts.map((p) => p.text).join(' ')}` : allowedText(turns, namesFound);
+  const droppable = pointNumbersCovered(typed, ai.question, parts);
+  const older = turns.slice(0, -1).flatMap(turnText).filter(Boolean).join(' ');
+  const check = checkRewrite(typed, ai.question, allowed, droppable, { older, isCommon });
   if (!check.ok) return asTyped('as_typed', `the full question was refused (${check.problems.join('; ')}): "${cut(ai.question, 200)}"`, used);
-  return { status: 'follow_up', question: ai.question, why: more ? 'more about a part of the answer above' : 'the message leans on an earlier turn', kept: ai.kept, changed: ai.changed, ...used, ...(more ? { kind: 'more' } : {}) };
+  const pinned = parts.length ? pinnedSourcesOf(ai.question, parts, latest.answer) : [];
+  return {
+    status: 'follow_up', question: ai.question, why: more || pinned.length ? 'more about a part of the answer above' : 'the message leans on an earlier turn',
+    kept: ai.kept, changed: ai.changed, ...used, ...(more || pinned.length ? { kind: 'more' } : {}), ...(pinned.length ? { pinned } : {}),
+  };
 }
 
 /**
@@ -370,7 +415,9 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
   }
   if (follow.status !== 'follow_up') return { asked, cleaned, follow };
   try {
-    const full = { ...asked, original_query: follow.question, answered_as: follow.question };
+    const full = { ...asked, original_query: follow.question, answered_as: follow.question,
+      // "explain point 2": the news under point 2 are read first (runWorkflow)
+      ...((follow.pinned || []).length ? { pinned_sources: follow.pinned } : {}) };
     return { asked: full, cleaned: await preprocess(full), follow };
   } catch (err) {
     // Step 2 failed on the full question: the message as typed (recorded)
@@ -381,5 +428,5 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
 module.exports = {
   followUpStep, resolveFollowUp, turnState, useFollowUpStore,
   // parts, exported for the test file
-  checkRewrite, readAiReply, turnsFrom, userMessage, companiesByWord, POINTING_WORDS,
+  checkRewrite, readAiReply, turnsFrom, userMessage, companiesByWord, pointNumbersCovered, pinnedSourcesOf, POINTING_WORDS,
 };
