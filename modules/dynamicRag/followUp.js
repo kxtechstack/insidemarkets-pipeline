@@ -130,6 +130,21 @@ function readAiReply(replyText) {
   return out;
 }
 
+// 11 Dec (VPS, "what about nerolac" -> "Kansai Nerolac" was refused): a
+// client company named by ANY uncommon word of its name ("nerolac"), not
+// only by its first word as Step 2 finds it. Its full name is then known,
+// so the AI may write it and the code check accepts it.
+function companiesByWord(typed, companies, isCommon, placeWords = []) {
+  const skip = new Set(wordsOf(placeWords.join(' ')));
+  const typedWords = new Set(wordsOf(typed).filter((w) => w.length >= 4 && !skip.has(w) && !isCommon(w) && !isCommon(base(w))));
+  if (!typedWords.size) return [];
+  const wordsOfCompany = (c) => new Set((c.keys || [c.name]).flatMap((k) => wordsOf(k)).filter((w) => w.length >= 4));
+  const lists = (companies || []).map((c) => ({ name: c.name, words: wordsOfCompany(c) }));
+  // a word that is in the names of two or more companies ("paints") names none of them
+  const owners = (w) => lists.filter((c) => c.words.has(w)).length;
+  return lists.filter((c) => [...c.words].some((w) => typedWords.has(w) && owners(w) === 1)).map((c) => c.name).filter(Boolean);
+}
+
 // ── The earlier turns of this chat ───────────────────────────────────────
 const cut = (t, n) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 3)}...` : s; };
 // the answer's top paragraph without its source numbers
@@ -217,7 +232,10 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   const getPrompt = deps.getPrompt || require('../promptStore').getPrompt;
   const askAI = deps.askAI || ((messages) => require('../llmClient').callLLM(messages, { temperature: 0, max_tokens: 400, timeout: FOLLOW_UP_TIMEOUT_MS, maxRetries: 2 }));
   const isCommon = deps.isCommon || ((w) => require('./runWorkflow').isCommonWord(w));
-  const namesFound = [...new Set((cleaned && cleaned.companies_named || []).map((c) => c && c.name).filter(Boolean))];
+  const loadClient = deps.loadClient || ((id) => require('./preprocessQuery').loadClient(id));
+  let byWord = [];
+  try { byWord = companiesByWord(typed, (await loadClient(request.client_id)).companies, isCommon, (cleaned && cleaned.places_named) || []); } catch (e) { byWord = []; }
+  const namesFound = [...new Set([...(cleaned && cleaned.companies_named || []).map((c) => c && c.name), ...byWord].filter(Boolean))];
   const read = { turns_read: turns.length };
 
   let prompt = null;
@@ -294,5 +312,5 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
 module.exports = {
   followUpStep, resolveFollowUp, turnState, useFollowUpStore,
   // parts, exported for the test file
-  checkRewrite, readAiReply, turnsFrom, userMessage, POINTING_WORDS,
+  checkRewrite, readAiReply, turnsFrom, userMessage, companiesByWord, POINTING_WORDS,
 };

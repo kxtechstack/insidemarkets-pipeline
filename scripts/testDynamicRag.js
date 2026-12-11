@@ -936,7 +936,7 @@ async function testStep4() {
   const newestFirst = (...turns) => turns.reverse().flat();
   const fake = (rows) => { const f = { calls: [], async earlierMessages(...a) { f.calls.push(a); return rows; } }; return f; };
   const aiSays = (obj) => { const f = { calls: [], fn: async (m) => { f.calls.push(m); return typeof obj === 'string' ? obj : JSON.stringify(obj); } }; return f; };
-  const deps = (ai) => ({ askAI: ai.fn, getPrompt: async () => 'PROMPT TEXT' });
+  const deps = (ai) => ({ askAI: ai.fn, getPrompt: async () => 'PROMPT TEXT', loadClient: async () => ({ companies: [] }) });
   const ask = async (typed, rows, aiObj, extra = {}) => {
     const store = fake(rows);
     const ai = aiSays(aiObj);
@@ -1086,6 +1086,33 @@ async function testStep4() {
     ga.useSaver(null);
     return (JSON.stringify(rows[0].payload) === JSON.stringify({ status: 'answered', summary: 's' }) &&
       rows[1].payload.turn.typed === 't' && rows[1].payload.answered_as === 'full') || rows.map((r) => r.payload);
+  });
+
+  // ---- 11 Dec (VPS): "what about nerolac" -> "Kansai Nerolac" was refused ----
+  const COMPANIES = [{ name: 'Asian Paints', keys: ['Asian Paints'] }, { name: 'Kansai Nerolac Paints', keys: ['Kansai Nerolac Paints', 'kansainerolac'] },
+    { name: 'Berger Paints India', keys: ['Berger Paints India'] }];
+  await check('Step 4 (11 Dec VPS): "what about nerolac" names a client company by its second word -> its full name may be written ("What is the revenue of Kansai Nerolac Paints in 2026?")', async () => {
+    const t = turnRows('what is the revenue of asian paints in 2026', 'Asian Paints revenue was 30,680.2 crore.');
+    const { r, ai } = await ask('what about nerolac', newestFirst(t), fup('What is the revenue of Kansai Nerolac Paints in 2026?'), { deps: { loadClient: async () => ({ companies: COMPANIES }) } });
+    const sent = ai.calls[0] ? ai.calls[0][1].content : '';
+    return (r.status === 'follow_up' && r.question === 'What is the revenue of Kansai Nerolac Paints in 2026?' && sent.includes('Kansai Nerolac Paints')) || { r, sent };
+  });
+  await check('Step 4 must not change: a common word ("paints") does not make every company known -> "Nippon" still refused', async () => {
+    const t = turnRows('what is the revenue of asian paints in 2026', 'Asian Paints revenue was 30,680.2 crore.');
+    const { r } = await ask('what about paints', newestFirst(t), fup('What is the revenue of Nippon Paints in 2026?'), { deps: { loadClient: async () => ({ companies: COMPANIES }) } });
+    return (r.status === 'as_typed' && r.why.includes('nippon')) || r;
+  });
+  await check('Step 4: the client company list cannot be read -> no names added, the check still works', async () => {
+    const { r } = await ask('and Kansai?', newestFirst(berger()), fup('What is Kansai Nerolac doing?'), { names: [{ name: 'Kansai Nerolac' }], deps: { loadClient: async () => { throw new Error('db'); } } });
+    return (r.status === 'follow_up') || r;
+  });
+  await check('Step 4 code: companiesByWord finds a company by any uncommon word of its name, never by a common word', async () => {
+    const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
+    const a = fu.companiesByWord('what about nerolac', COMPANIES, common);
+    const b = fu.companiesByWord('what about paints in india', COMPANIES, common, ['India']);
+    // "kansai" is in two company names (Kansai Nerolac, Kansai Paint): it names neither
+    const c = fu.companiesByWord('and kansai', [...COMPANIES, { name: 'Kansai Paint Japan', keys: ['Kansai Paint Japan'] }], common);
+    return (a.join() === 'Kansai Nerolac Paints' && b.length === 0 && c.length === 0) || { a, b, c };
   });
 
   // ---- the code check alone ----

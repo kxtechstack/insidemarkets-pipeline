@@ -1025,6 +1025,8 @@ module.exports = {
   preprocessQuery,
   preprocessText,
   companiesNamed,
+  // 11 Dec: Step 4 (followUp.js) reads the client's company list (cached)
+  loadClient,
   placesNamed,
   fixDateTypos,
   fixSpelling,
