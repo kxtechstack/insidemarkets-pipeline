@@ -2673,7 +2673,54 @@ async function compare(inputs, ctx) {
   const differences = [].concat(p.differences || []).slice(0, 3)
     .map((d) => makePoint(d, n, ctx, reasons, { text: d && d.text, kind: 'interpretation' })).filter(Boolean);
   if (!rows.length) return sideBySide('no row of the AI comparison passed the checks', differences);
-  return finishAi(out(rows, differences), reasons, notes);
+  return finishAi(out(joinSameRows(rows, sides.map((sd) => sd.label), reasons), differences), reasons, notes);
+}
+
+// 11 Dec (Govind, Asian Paints: "Revenue of Asian Paints vs Berger"): the
+// AI wrote two rows, "Revenue" (Berger's cell: no news found) and "Berger
+// revenue" (Berger's revenue on the right, Asian Paints news ABOUT Berger
+// on the left), so Berger's revenue looked missing. A row is about a point;
+// the side names in its label do not make another point. Rows whose labels
+// are the same once the side names (the whole name, the name without
+// Inc / Ltd, and its first word) and the joining words are taken out are
+// one row: each side keeps its first filled cell, the label without a side
+// name is shown. Labels that stay different are never joined.
+function rowKey(point, nameParts) {
+  let x = ` ${plain(point)} `;
+  for (const nm of nameParts) x = x.split(` ${nm} `).join(' ');
+  x = x.replace(/ (?:s|s's)? /g, ' ').replace(/\s+/g, ' ').trim();
+  for (let k = 0; k < 4; k++) x = x.replace(/^(?:in|for|of|by|at|on|from|between|and|vs|versus|the|s)\s+|\s+(?:in|for|of|by|at|on|from|between|and|vs|versus|the|s)$/, '').trim();
+  return x;
+}
+function joinSameRows(rows, sideLabels, reasons = {}) {
+  const parts = [...new Set(sideLabels.flatMap((l) => {
+    const core = companyCore(l);
+    const first = core.split(' ')[0];
+    return [plain(l), core, ...(first && first.length >= 3 ? [first] : [])];
+  }).filter((x) => x && x.length >= 2))].sort((a, b) => b.length - a.length);
+  const out = [];
+  const byKey = new Map();
+  for (const row of rows) {
+    const key = rowKey(row.point, parts);
+    const named = key !== rowKey(row.point, []);
+    const have = key ? byKey.get(key) : null;
+    if (!have) {
+      const kept = { point: row.point, cells: { ...row.cells }, named, key, joined: false };
+      out.push(kept);
+      if (key) byKey.set(key, kept);
+      continue;
+    }
+    count(reasons, 'a row about the same point as another row (joined)');
+    have.joined = true;
+    for (const l of sideLabels) {
+      const c = row.cells[l];
+      if (c && c.text && !(have.cells[l] && have.cells[l].text)) have.cells[l] = c;
+    }
+    if (have.named && !named) { have.point = row.point; have.named = false; }
+  }
+  // two joined labels that both carry a side name ("Asian Paints market
+  // share", "Berger's market share") are shown without it ("Market share")
+  return out.map(({ named, key, joined, ...r }) => (joined && named ? { ...r, point: key.charAt(0).toUpperCase() + key.slice(1) } : r));
 }
 
 // ── DI – 8. cluster ──────────────────────────────────────────────────────
@@ -3055,7 +3102,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, companiesInTurn, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

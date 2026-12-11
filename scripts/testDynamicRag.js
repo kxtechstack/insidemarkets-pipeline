@@ -6533,6 +6533,39 @@ async function testStep9Ai() {
     return (f.Kuwait === k.items.length + over && f.Kuwait > 20 && f['United Arab Emirates'] === out.results.T1.output.items.length &&
       o.rows.length === 1 && o.rows[0].point === 'rules' && /SIDE B = Kuwait \(\d+ news items found in the data\)/.test(prompt)) || { f, rows: o.rows.map((r) => r.point), over, kept: k.items.length };
   });
+  await check('Compare (11 Dec, Govind, Asian Paints: "Revenue of Asian Paints vs Berger" showed a row "Revenue" with Berger "no news found" and a row "Berger revenue"): rows whose labels are the same without the side names are ONE row, each side keeps its filled cell, the label without a name is shown; must not change: different points stay apart, one named row keeps its label', async () => {
+    const C = (t, s) => ({ text: t, sources: s });
+    const E = { text: '', sources: [] };
+    const re = {};
+    const j = runner.joinSameRows([
+      { point: 'Revenue', cells: { 'Asian Paints': C('FY26 revenue 30,769 crore', [1]), 'Berger Paints India': E } },
+      { point: 'Berger revenue', cells: { 'Asian Paints': C('Berger is second largest', [3]), 'Berger Paints India': C('FY26 revenue 10,420 crore', [4]) } },
+      { point: 'Revenue period', cells: { 'Asian Paints': C('FY26', [1]), 'Berger Paints India': C('FY26', [4]) } },
+      { point: 'Asian Paints market share', cells: { 'Asian Paints': C('x', [1]), 'Berger Paints India': E } },
+      { point: "Berger's market share", cells: { 'Asian Paints': E, 'Berger Paints India': C('y', [4]) } },
+      { point: 'Asian Paints dealer network', cells: { 'Asian Paints': C('z', [1]), 'Berger Paints India': C('w', [4]) } },
+    ], ['Asian Paints', 'Berger Paints India'], re);
+    const by = Object.fromEntries(j.map((r) => [r.point, r]));
+    const places = runner.joinSameRows([
+      { point: 'Halal rules', cells: { Indonesia: C('a', [1]), Malaysia: C('b', [2]) } },
+      { point: 'Import controls', cells: { Indonesia: C('c', [1]), Malaysia: E } },
+    ], ['Indonesia', 'Malaysia']);
+    return (j.length === 4 && by.Revenue && by.Revenue.cells['Asian Paints'].text === 'FY26 revenue 30,769 crore' && by.Revenue.cells['Berger Paints India'].text === 'FY26 revenue 10,420 crore'
+      && !by['Berger revenue'] && by['Revenue period'] && by['Market share'] && by['Market share'].cells['Berger Paints India'].text === 'y' && by['Market share'].cells['Asian Paints'].text === 'x'
+      && by['Asian Paints dealer network'] && re['a row about the same point as another row (joined)'] === 2
+      && places.length === 2 && places.map((r) => r.point).join('|') === 'Halal rules|Import controls') || { rows: j.map((r) => r.point), re, places: places.map((r) => r.point) };
+  });
+  await check('Compare (11 Dec, Govind, run through the job): the AI\'s rows "rules" (UAE only) and "Kuwait rules" (Kuwait only) come out as ONE row "rules" with both sides filled', async () => {
+    replies = { [P('compare')]: (t) => J({ rows: [
+      { point: 'rules', cells: { A: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] }, B: { text: '', sources: [] } } },
+      { point: 'Kuwait rules', cells: { A: { text: '', sources: [] }, B: { text: 'Arabic labels for imports', sources: [code(t, 'Kuwait labelling rule for imports')] } } },
+    ], differences: [] }) };
+    const out = await go([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Kuwait'] }),
+      job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Kuwait', ref: 'T2.output' }] }, ['T1', 'T2'])]);
+    const o = out.results.T3.output;
+    const r0 = o.rows[0] || { cells: {} };
+    return (o.rows.length === 1 && r0.point === 'rules' && (r0.cells['United Arab Emirates'] || {}).text === 'Parabens ban' && (r0.cells.Kuwait || {}).text === 'Arabic labels for imports') || { rows: o.rows, reasons: o.removed };
+  });
   await check('Compare (4 Dec, Sneha: "estee lauder revenue vs net income" showed "news items found: 104 / 102"): two sides whose searches found mostly the SAME news (two numbers of one company) get no count; must not change: two different countries keep their counts', async () => {
     replies = { [P('compare')]: (t) => J({ rows: [{ point: 'rules', cells: { A: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] }, B: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] } } }], differences: [] }) };
     const same = (await go([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['United Arab Emirates'] }),
