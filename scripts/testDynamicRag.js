@@ -1146,6 +1146,33 @@ async function testStep4() {
     return (a.ok && !b.ok && b.problems[0].includes('launches')) || { a, b };
   });
 
+  // ---- 11 Dec (Sneha: "never a fix for one industry or one question"):
+  // the same rules for other industries and clients ----
+  for (const [name, typed, turns, full, want, extra] of [
+    ['cosmetics: "and Estee?" after "What is Shiseido doing?"', 'and Estee?', [turnRows('What is Shiseido doing?', 'Shiseido is cutting costs.')],
+      'What is The Estee Lauder Companies doing?', 'follow_up', { deps: { loadClient: async () => ({ companies: [{ name: 'The Estée Lauder Companies', keys: ['The Estée Lauder Companies', 'Estee Lauder'] }, { name: 'Shiseido', keys: ['Shiseido'] }] }) } }],
+    ['retail: "only last 3 months" after "Retail trends in Saudi Arabia"', 'only last 3 months', [turnRows('Retail trends in Saudi Arabia', 'Retail grows online.')],
+      'Retail trends in Saudi Arabia in the last 3 months', 'follow_up', {}],
+    ['banking: "banks" answers the ask-back', 'banks', [turnRows('Compare revenue of major players', cfg.NO_TOPIC_MESSAGE, 'clarification')],
+      'Compare revenue of major players in banks', 'follow_up', {}],
+    ['tech: "now add Xiaomi"', 'now add Xiaomi', [turnRows('Compare revenue of Apple and Samsung', 'Apple is larger.')],
+      'Compare revenue of Apple, Samsung and Xiaomi', 'follow_up', {}],
+    ['cars: "Tesla" after "What is BYD doing?" may not take "revenue in 2025" from an older turn',
+      'Tesla', [turnRows('What is the revenue of Tesla in 2025', 'Tesla revenue was 97 billion.'), turnRows('What is BYD doing?', 'BYD is expanding in Europe.')],
+      'What is the revenue of Tesla in 2025?', 'as_typed', {}],
+    ['cars: "Tesla" after "What is BYD doing?" -> "What is Tesla doing?"',
+      'Tesla', [turnRows('What is the revenue of Tesla in 2025', 'Tesla revenue was 97 billion.'), turnRows('What is BYD doing?', 'BYD is expanding in Europe.')],
+      'What is Tesla doing?', 'follow_up', {}],
+    ['oil: "and Shell" after "What is ADNOC doing?" (older turn about Aramco revenue)',
+      'and Shell', [turnRows('What is the revenue of Aramco in 2024', 'Aramco revenue fell.'), turnRows('What is ADNOC doing?', 'ADNOC is buying stakes abroad.')],
+      'What is Shell doing?', 'follow_up', {}],
+  ]) {
+    await check(`Step 4 any industry (11 Dec): ${name} -> ${want}`, async () => {
+      const { r } = await ask(typed, newestFirst(...turns), fup(full), extra);
+      return (r.status === want && r.question === (want === 'follow_up' ? full : typed)) || r;
+    });
+  }
+
   // ---- the code check alone ----
   const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
   await check('Step 4 code check: pointing words may go ("and", "them", "now"), meaningful typed words must stay', async () => {
