@@ -1376,6 +1376,66 @@ async function testStep4() {
     });
   }
 
+  // ---- 11 Dec VPS chat: Berger answered, "explain point 2" failed, then
+  // "where is point 3 from?" / "make it shorter" were asked back and
+  // "and Kansai?" was built from the chat's own question back ----
+  const PLAN_FAILED = 'I could not put together a safe way to answer this question.';
+  const ASKED = 'Which company, product, place or topic should I make shorter?';
+  await check('Stage 2 (11 Dec VPS): "where is point 3 from?" after a FAILED answer -> the sources of point 3 of the last REAL answer (Berger)', async () => {
+    const { r } = await ask('where is point 3 from?', newestFirst(answerRows('What is Berger doing?', VPS2), turnRows('explain point 2', PLAN_FAILED, 'plan_failed')), about('source', { parts: ['Summary 3'] }));
+    return (r.status === 'about_answer' && r.answer.body.includes('price increases')) || r;
+  });
+  await check('Stage 2 (11 Dec VPS): "make it shorter" after two asked-back messages -> rewords the last REAL answer (Berger)', async () => {
+    const { r } = await ask('make it shorter', newestFirst(answerRows('What is Berger doing?', VPS2), turnRows('explain point 2', PLAN_FAILED, 'plan_failed'), turnRows('where is point 3 from?', 'Which company, product, place or topic do you mean by point 3?', 'clarification')),
+      about('reword'), { deps: reworded('Berger is adding a Rs 176 crore plant [3].') });
+    return (r.status === 'about_answer' && r.kind === 'reword' && r.answer.summary.startsWith('Berger is adding')) || r;
+  });
+  await check('Step 4 (11 Dec VPS): the chat\'s own question back may NOT become the user\'s question ("Which company, product, place or topic should I make shorter for Kansai Nerolac Paints?") -> refused', async () => {
+    const { r } = await ask('and Kansai?', newestFirst(answerRows('What is Berger doing?', VPS2), turnRows('make it shorter', ASKED, 'clarification')),
+      fup('Which company, product, place or topic should I make shorter for Kansai Nerolac Paints?'), { names: [{ name: 'Kansai Nerolac Paints' }] });
+    return (r.status === 'as_typed' && /company|product|topic/.test(r.why)) || r;
+  });
+  await check('Step 4 (11 Dec VPS): "and Kansai?" after an asked-back message leans on the last ANSWERED question -> "What is Kansai Nerolac Paints doing?" accepted', async () => {
+    const { r } = await ask('and Kansai?', newestFirst(answerRows('What is Berger doing?', VPS2), turnRows('make it shorter', ASKED, 'clarification')),
+      fup('What is Kansai Nerolac Paints doing?'), { names: [{ name: 'Kansai Nerolac Paints' }] });
+    return (r.status === 'follow_up' && r.question === 'What is Kansai Nerolac Paints doing?') || r;
+  });
+
+  await check('Stage 2 (11 Dec VPS): "explain point 2" described WITHOUT its figures and dates still counts as point 2 (its news read first, the 2 may go)', async () => {
+    const q = 'Tell me more about Berger inaugurating a plant in Sri Sathya Sai district and the bhoomi puja in Hindupur';
+    const { r } = await ask('explain point 2', newestFirst(answerRows('What is Berger doing?', VPS2)), fup(q));
+    return (r.status === 'follow_up' && (r.pinned || []).some((x) => x.signal_id === 'x3')) || r;
+  });
+
+  {
+    // 11 Dec VPS: the plan was refused ("2029" and "March 2029" are the same thing)
+    const VPS3 = { ...VPS2, sections: [{ title: 'Summary', kind: 'points', points: [VPS2.sections[0].points[0],
+      { text: 'Berger plans new manufacturing capacity by 2029-30 and about 2,500 exclusive outlets by March 2029.', why: 'Retail reach.', sources: [3] }] }] };
+    const step = async (typed, q, times) => {
+      fu.useFollowUpStore(fake(newestFirst(answerRows('What is Berger doing?', VPS3))));
+      const out = await fu.followUpStep({ on: true, request: { ...REQ, original_query: typed }, cleaned: { preprocessed_query: typed },
+        preprocess: async (r) => ({ preprocessed_query: r.original_query, time_expressions: times }), deps: deps(aiSays(fup(q))) });
+      fu.useFollowUpStore(null);
+      return out;
+    };
+    const Q2 = 'Tell me more about Berger planning new manufacturing capacity by 2029-30 and exclusive outlets by March 2029';
+    await check('Stage 2 (11 Dec VPS): "explain point 2" -> the dates copied from the answer ("March 2029", "2029-30") are NOT the period to search', async () => {
+      const out = await step('explain point 2', Q2, [{ text: 'March 2029' }, { text: '2029-30' }]);
+      return (out.follow.kind === 'more' && out.cleaned.time_expressions.length === 0 && out.cleaned.dates_left_out.join() === 'March 2029,2029-30') || out;
+    });
+    await check('Stage 2: a date the user TYPED ("explain point 2 for 2025") stays the period', async () => {
+      const out = await step('explain point 2 for 2025', `${Q2} for 2025`, [{ text: 'March 2029' }, { text: '2025' }]);
+      return (out.cleaned.time_expressions.map((t) => t.text).join() === '2025') || out.cleaned;
+    });
+    await check('Stage 2 must not change: a follow-up that is not about a point ("only last 3 months") keeps every date', async () => {
+      fu.useFollowUpStore(fake(newestFirst(turnRows('Paint trends in India', 'Paint demand grows.'))));
+      const out = await fu.followUpStep({ on: true, request: { ...REQ, original_query: 'only last 3 months' }, cleaned: { preprocessed_query: 'only last 3 months' },
+        preprocess: async (r) => ({ preprocessed_query: r.original_query, time_expressions: [{ text: 'last 3 months' }] }), deps: deps(aiSays(fup('Paint trends in India in the last 3 months'))) });
+      fu.useFollowUpStore(null);
+      return (out.cleaned.time_expressions.length === 1 && !out.cleaned.dates_left_out) || out.cleaned;
+    });
+  }
+
   // ---- the code check alone ----
   const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
   await check('Step 4 code check: pointing words may go ("and", "them", "now"), meaningful typed words must stay', async () => {

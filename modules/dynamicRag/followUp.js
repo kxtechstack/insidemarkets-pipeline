@@ -190,7 +190,9 @@ function companiesByWord(typed, companies, isCommon, placeWords = []) {
 const coversPart = (question) => {
   const inQ = new Set(wordsOf(question).map(base));
   return (p) => {
-    const ws = [...new Set(wordsOf(p.main || p.text).filter((w) => w.length >= 4))];
+    // words of 4+ letters, numbers left out: the question may describe the
+    // point without copying its figures and dates
+    const ws = [...new Set(wordsOf(p.main || p.text).filter((w) => w.length >= 4 && !/\d/.test(w)))];
     return ws.length > 0 && ws.filter((w) => inQ.has(base(w))).length / ws.length >= 0.6;
   };
 };
@@ -264,7 +266,7 @@ function userMessage(turns, typed, namesFound, parts = []) {
     if (st) lines.push(`Understood: ${st}`);
     if (t.reply) lines.push(t.status === 'answered' || t.status === 'nothing_found' ? `Chat answer (start): ${t.reply}` : `Chat replied (${t.status || 'reply'}): ${t.reply}`);
   });
-  if (parts.length) lines.push('', 'Parts of the latest answer, as the user sees them:', answerParts.partsText(parts));
+  if (parts.length) lines.push('', 'Parts of the latest answer (the answer to the latest answered turn), as the user sees them:', answerParts.partsText(parts));
   lines.push('', 'New message:', '"""', typed, '"""');
   if (namesFound.length) lines.push(`Company names found by code in the new message: ${namesFound.join(', ')}`);
   return lines.join('\n');
@@ -274,9 +276,28 @@ function userMessage(turns, typed, namesFound, parts = []) {
 // it carried over from the turns before) and the client company names found
 // in the message. A question back ("which one do you mean?") may name
 // anything the AI was shown (all the turns read).
-const turnText = (t) => [t.typed, t.reply, t.state && t.state.question, stateText(t.state)];
-const allowedText = (turns, namesFound) => [...turns.slice(-1).flatMap(turnText), ...namesFound].filter(Boolean).join(' ');
-const allTurnsText = (turns, namesFound) => [...turns.flatMap(turnText), ...namesFound].filter(Boolean).join(' ');
+// 11 Dec (VPS): the chat's own question back ("Which company, product,
+// place or topic should I make shorter?") is never a source of the user's
+// question: only an ANSWER's words count from a reply.
+const answered = (t) => t.status === 'answered' || t.status === 'nothing_found';
+const turnText = (t) => [t.typed, answered(t) ? t.reply : null, t.state && t.state.question, stateText(t.state)];
+// The turns a follow-up may lean on: the latest one, and when the latest
+// got no answer (asked back, refused, failed), also the latest ANSWERED one
+// ("and Kansai?" after a failed "make it shorter" still means the Berger question).
+function contextTurns(turns) {
+  const latest = turns[turns.length - 1];
+  if (!latest || answered(latest)) return latest ? [latest] : [];
+  const lastAnswered = [...turns].reverse().find(answered);
+  return lastAnswered ? [lastAnswered, latest] : [latest];
+}
+const allowedText = (turns, namesFound) => [...contextTurns(turns).flatMap(turnText), ...namesFound].filter(Boolean).join(' ');
+const allTurnsText = (turns, namesFound) => [...turns.flatMap((t) => [...turnText(t), t.reply]), ...namesFound].filter(Boolean).join(' ');
+// words that may NOT be carried: the other (older) turns and every question
+// back of the chat
+const notCarriedText = (turns) => {
+  const ctx = contextTurns(turns);
+  return [...turns.filter((t) => !ctx.includes(t)).flatMap(turnText), ...turns.filter((t) => !answered(t)).map((t) => t.reply)].filter(Boolean).join(' ');
+};
 
 // ── Step 4 main ──────────────────────────────────────────────────────────
 /**
@@ -318,7 +339,9 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   try { prompt = await getPrompt(FOLLOW_UP_PROMPT_ID); } catch (e) { prompt = null; }
   if (!prompt) return asTyped('as_typed', `the prompt ${FOLLOW_UP_PROMPT_ID} is missing or switched off`, read);
 
-  const latest = turns[turns.length - 1];
+  // the latest ANSWER (11 Dec VPS: "where is point 3 from?" after a failed
+  // or asked-back message still means the last real answer)
+  const latest = [...turns].reverse().find((t) => t.answer) || turns[turns.length - 1];
   const parts = latest.answer ? answerParts.partsOf(latest.answer) : [];
   let reply;
   try {
@@ -360,8 +383,7 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   const more = ai.kind === 'more' && parts.length > 0;
   const allowed = parts.length ? `${allowedText(turns, namesFound)} ${parts.map((p) => p.text).join(' ')}` : allowedText(turns, namesFound);
   const droppable = pointNumbersCovered(typed, ai.question, parts);
-  const older = turns.slice(0, -1).flatMap(turnText).filter(Boolean).join(' ');
-  const check = checkRewrite(typed, ai.question, allowed, droppable, { older, isCommon });
+  const check = checkRewrite(typed, ai.question, allowed, droppable, { older: notCarriedText(turns), isCommon });
   if (!check.ok) return asTyped('as_typed', `the full question was refused (${check.problems.join('; ')}): "${cut(ai.question, 200)}"`, used);
   const pinned = parts.length ? pinnedSourcesOf(ai.question, parts, latest.answer) : [];
   return {
@@ -418,7 +440,21 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
     const full = { ...asked, original_query: follow.question, answered_as: follow.question,
       // "explain point 2": the news under point 2 are read first (runWorkflow)
       ...((follow.pinned || []).length ? { pinned_sources: follow.pinned } : {}) };
-    return { asked: full, cleaned: await preprocess(full), follow };
+    let again = await preprocess(full);
+    // 11 Dec VPS ("explain point 2" -> "... by 2029-30 ... by March 2029"
+    // became two periods to compare, and the plan was refused): in a question
+    // about a point of the answer, the dates copied from the answer are what
+    // the point says, not the time to search in. Only dates the user typed
+    // count as the period.
+    if (follow.kind === 'more' && again && Array.isArray(again.time_expressions) && again.time_expressions.length) {
+      const typedText = ` ${plain(request.original_query)} `;
+      const kept = again.time_expressions.filter((t) => t && typedText.includes(` ${plain(t.text)} `));
+      if (kept.length !== again.time_expressions.length) {
+        again = { ...again, time_expressions: kept,
+          dates_left_out: again.time_expressions.filter((t) => !kept.includes(t)).map((t) => t.text) };
+      }
+    }
+    return { asked: full, cleaned: again, follow };
   } catch (err) {
     // Step 2 failed on the full question: the message as typed (recorded)
     return { asked, cleaned, follow: { ...follow, status: 'as_typed', question: cleaned.preprocessed_query, why: `Step 2 failed on the full question (${err.message})` } };
