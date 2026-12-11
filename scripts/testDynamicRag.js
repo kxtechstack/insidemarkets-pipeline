@@ -1436,6 +1436,26 @@ async function testStep4() {
     });
   }
 
+  // ---- 11 Dec VPS (third run) ----
+  await check('Stage 2 (11 Dec VPS): the notes under a table are "remarks", not "points" ("where is point 3 from?" never means the 3rd note under the table)', async () => {
+    const ps = require('../modules/dynamicRag/followUpAnswer').partsOf({ summary: 'x [1]', sections: [{ title: 'Comparison', kind: 'table', sides: ['A', 'B'], rows: [], differences: [{ text: 'A is larger.', sources: [1] }] }] });
+    return (ps.some((p) => p.key === 'Comparison remark 1') && !ps.some((p) => /point/.test(p.key))) || ps.map((p) => p.key);
+  });
+  await check('Stage 2 (11 Dec VPS): "make it shorter" after a "where is point 3 from?" reply rewords the REAL answer before it, not the sources reply', async () => {
+    const srcReply = answerRows('where is point 3 from?', { summary: cfg.FOLLOW_UP_TEXT.source_intro, sections: [{ title: cfg.FOLLOW_UP_TEXT.source_title, kind: 'points', points: [{ text: 'Summary 3: Berger pushed price increases.', sources: [4] }] }], sources: SRC2, confidence: null });
+    srcReply[0].turn = { typed: 'where is point 3 from?', question: 'What is Berger doing?', about_answer: 'source' };
+    let given = '';
+    const { r } = await ask('make it shorter', newestFirst(answerRows('What is Berger doing?', VPS2), srcReply), about('reword'),
+      { deps: { getPrompt: async () => 'PROMPT TEXT', askReword: async (m) => { given = m[1].content; return 'Berger is adding capacity [1].'; } } });
+    return (r.status === 'about_answer' && given.includes('Berger is expanding capacity') && !given.includes(cfg.FOLLOW_UP_TEXT.source_intro)) || { r, given };
+  });
+  await check('Stage 2 (11 Dec VPS): the AI rewords only the answer itself: no evidence line, no limits, no source list (they came back as a sentence and a table row)', async () => {
+    const fa = require('../modules/dynamicRag/followUpAnswer');
+    const t = `Berger grows [1].\n\n### Summary\n- A point [1]\n\n**${cfg.ANSWER_TEXT.evidence_title}:** Good evidence.\n\n**${cfg.ANSWER_TEXT.limits_title}:**\n- something\n\n**${cfg.ANSWER_TEXT.sources_title}:**\n[1] x`;
+    const out = fa.answerWithoutSources(t);
+    return (out.includes('A point') && !out.includes('Good evidence') && !out.includes('something') && !out.includes('[1] x')) || out;
+  });
+
   // ---- the code check alone ----
   const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
   await check('Step 4 code check: pointing words may go ("and", "them", "now"), meaningful typed words must stay', async () => {

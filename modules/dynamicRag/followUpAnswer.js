@@ -55,7 +55,9 @@ function partsOf(answer) {
         // sources of the cell that holds it (not the other side's)
         cells: (r.cells || []).map((c) => ({ text: (c && c.text) || '', sources: nums(c && c.sources) })),
       }));
-      (s.differences || []).forEach((d, i) => parts.push({ key: `${title} point ${i + 1}`, text: d.text, sources: nums(d.sources) }));
+      // the notes under a table are "remarks", not "points" (11 Dec VPS:
+      // "where is point 3 from?" picked the 3rd note under the table)
+      (s.differences || []).forEach((d, i) => parts.push({ key: `${title} remark ${i + 1}`, text: d.text, sources: nums(d.sources) }));
     } else if (s.kind === 'list') {
       (s.items || []).forEach((it, i) => parts.push({ key: `${title} ${i + 1}`, text: [it.title, it.date].filter(Boolean).join(', '), sources: nums(it.sources) }));
     }
@@ -112,8 +114,13 @@ function sourceAnswer(answer, found) {
   return answerObject(FOLLOW_UP_TEXT.source_intro, sections, answer.confidence, sources);
 }
 
-// The answer text the AI rewords: the saved answer without its source list.
-const answerWithoutSources = (text) => String(text || '').split(`**${ANSWER_TEXT.sources_title}:**`)[0].trim();
+// The answer text the AI rewords: the saved answer without its evidence
+// line, limits and source list (11 Dec VPS: the evidence line came back as a
+// sentence and as a table row; the screen adds it under the answer anyway).
+const answerWithoutSources = (text) => String(text || '')
+  .split(`**${ANSWER_TEXT.sources_title}:**`)[0]
+  .split(`**${ANSWER_TEXT.evidence_title}:**`)[0]
+  .split(`**${ANSWER_TEXT.limits_title}:**`)[0].trim();
 
 /**
  * Code's check of a reworded answer (no AI, no database).

@@ -341,7 +341,10 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
 
   // the latest ANSWER (11 Dec VPS: "where is point 3 from?" after a failed
   // or asked-back message still means the last real answer)
-  const latest = [...turns].reverse().find((t) => t.answer) || turns[turns.length - 1];
+  // A reply about an answer ("where is it from?", "make it shorter") is never
+  // itself "the answer" (11 Dec VPS: "make it shorter" after "where is
+  // point 3 from?" shortened the sources reply)
+  const latest = [...turns].reverse().find((t) => t.answer && !(t.state && t.state.about_answer)) || turns[turns.length - 1];
   const parts = latest.answer ? answerParts.partsOf(latest.answer) : [];
   let reply;
   try {
