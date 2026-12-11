@@ -78,18 +78,27 @@ const POINTING_WORDS = new Set([
   'the', 'a', 'an', 'of', 'for', 'in', 'on', 'to', 'do', 'does', 'please', 'pls', 'ok', 'okay', 'so', 'just', 'is', 'are',
   'add', 'remove', 'drop', 'only', 'show', 'give', 'tell', 'me',
 ]);
-const isNumber = (w) => /^\d/.test(w);
+// Joining words the full question may add freely (small grammar set):
+// "Compare Asian Paints and JSW, WITHOUT Berger", "What ARE the risks FOR Berger?"
+const JOINING_WORDS = new Set([
+  ...POINTING_WORDS, 'or', 'with', 'without', 'except', 'by', 'from', 'at', 'between', 'vs', 'versus', 'compared',
+  'which', 'who', 'was', 'were', 'has', 'have', 'did', 'any', 'all', 'both', 'each',
+]);
 
 /**
  * Code's check of the full question the AI wrote (no AI, no database).
  * @param typed     the message as typed (after Step 2 cleaning)
  * @param question  the full question the AI wrote
- * @param allowed   text the new words may come from: the earlier turns and
- *                  the client company names Step 2 found in the message
- * @param isCommon  (word) -> true for an ordinary English word
+ * @param allowed   text the new words may come from: the LATEST turn and the
+ *                  client company names found in the message
  * @returns { ok, problems: [] }
+ *
+ * 11 Dec (VPS: after "What is Berger doing?", "Nippon" became "What is the
+ * REVENUE of Nippon in 2026?" from an older turn): every word the full
+ * question adds must be typed, in the latest turn, or a joining word. The
+ * latest turn already holds what it carried over from the turns before.
  */
-function checkRewrite(typed, question, allowed, isCommon) {
+function checkRewrite(typed, question, allowed) {
   const problems = [];
   const q = String(question || '').trim();
   if (!q) return { ok: false, problems: ['the full question is empty'] };
@@ -98,8 +107,8 @@ function checkRewrite(typed, question, allowed, isCommon) {
   const lost = [...new Set(wordsOf(typed).filter((w) => !POINTING_WORDS.has(w) && !inQuestion.has(base(w))))];
   if (lost.length) problems.push(`words the user typed are missing: ${lost.join(', ')}`);
   const known = new Set([...wordsOf(typed), ...wordsOf(allowed)].map(base));
-  const added = [...new Set(wordsOf(q).filter((w) => !known.has(base(w)) && (isNumber(w) || !isCommon(w))))];
-  if (added.length) problems.push(`names or numbers that are in no earlier turn: ${added.join(', ')}`);
+  const added = [...new Set(wordsOf(q).filter((w) => !known.has(base(w)) && !JOINING_WORDS.has(w)))];
+  if (added.length) problems.push(`words that are not typed and not in the latest turn: ${added.join(', ')}`);
   return { ok: problems.length === 0, problems };
 }
 
@@ -197,10 +206,13 @@ function userMessage(turns, typed, namesFound) {
   return lines.join('\n');
 }
 
-// The text new words may come from: everything the AI was shown.
-const allowedText = (turns, namesFound) => [
-  ...turns.flatMap((t) => [t.typed, t.reply, t.state && t.state.question, stateText(t.state)]), ...namesFound,
-].filter(Boolean).join(' ');
+// The text new words may come from: the LATEST turn (it already holds what
+// it carried over from the turns before) and the client company names found
+// in the message. A question back ("which one do you mean?") may name
+// anything the AI was shown (all the turns read).
+const turnText = (t) => [t.typed, t.reply, t.state && t.state.question, stateText(t.state)];
+const allowedText = (turns, namesFound) => [...turns.slice(-1).flatMap(turnText), ...namesFound].filter(Boolean).join(' ');
+const allTurnsText = (turns, namesFound) => [...turns.flatMap(turnText), ...namesFound].filter(Boolean).join(' ');
 
 // ── Step 4 main ──────────────────────────────────────────────────────────
 /**
@@ -255,13 +267,13 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   if (ai.unclear) {
     // the question back may only name things from the earlier turns
     const askOk = ai.ask.length >= 10 && ai.ask.length <= 300 && ai.ask.includes('?') &&
-      checkRewrite('', ai.ask, allowedText(turns, namesFound) + ' ' + typed, isCommon).ok;
+      checkRewrite('', ai.ask, `${allTurnsText(turns, namesFound)} ${typed} which one do you mean`).ok;
     return { status: 'unclear', question: typed, message: askOk ? ai.ask : FOLLOW_UP_UNCLEAR_MESSAGE, why: 'the message points back, but not clearly to what', kept: [], changed: [], ...used };
   }
   if (!ai.follow_up || plain(ai.question) === plain(typed)) {
     return { status: 'stand_alone', question: typed, why: 'the message stands alone', kept: [], changed: [], ...used };
   }
-  const check = checkRewrite(typed, ai.question, allowedText(turns, namesFound), isCommon);
+  const check = checkRewrite(typed, ai.question, allowedText(turns, namesFound));
   if (!check.ok) return asTyped('as_typed', `the full question was refused (${check.problems.join('; ')}): "${cut(ai.question, 200)}"`, used);
   return { status: 'follow_up', question: ai.question, why: 'the message leans on an earlier turn', kept: ai.kept, changed: ai.changed, ...used };
 }

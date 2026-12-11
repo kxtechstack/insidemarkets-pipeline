@@ -1115,6 +1115,37 @@ async function testStep4() {
     return (a.join() === 'Kansai Nerolac Paints' && b.length === 0 && c.length === 0) || { a, b, c };
   });
 
+  // ---- 11 Dec (VPS, Sneha): after "What is Berger doing?", "Nippon" became
+  // "What is the revenue of Nippon in 2026?" from an OLDER turn; the latest turn decides ----
+  const sneha = () => [
+    turnRows('nippon', 'No revenue figure found.', 'answered', { typed: 'nippon', question: 'what is the revenue of Nippon in 2026', companies: ['Nippon'], metrics: ['revenue'], time: ['2026'] }),
+    turnRows('What is Berger doing?', 'Berger is expanding capacity and retail reach.', 'answered', { typed: 'What is Berger doing?', question: 'What is Berger doing?', companies: ['Berger Paints India'] }),
+  ];
+  await check('Step 4 (11 Dec VPS): "Nippon" after "What is Berger doing?" may NOT take "revenue in 2026" from an older turn -> refused, as typed', async () => {
+    const { r } = await ask('Nippon', newestFirst(...sneha()), fup('What is the revenue of Nippon in 2026?'));
+    return (r.status === 'as_typed' && r.question === 'Nippon' && r.why.includes('revenue') && r.why.includes('2026')) || r;
+  });
+  await check('Step 4 (11 Dec VPS): "Nippon" after "What is Berger doing?" -> "What is Nippon doing?" is accepted', async () => {
+    const { r } = await ask('Nippon', newestFirst(...sneha()), fup('What is Nippon doing?'));
+    return (r.status === 'follow_up' && r.question === 'What is Nippon doing?') || r;
+  });
+  await check('Step 4 (11 Dec VPS): "birla opus" after "What is Berger doing?" -> "What is Birla Opus doing?" is accepted', async () => {
+    const { r } = await ask('birla opus', newestFirst(...sneha()), fup('What is Birla Opus doing?'));
+    return (r.status === 'follow_up' && r.question === 'What is Birla Opus doing?') || r;
+  });
+  await check('Step 4 must not change: a chain still works through the latest turn ("only Saudi" after the 2025 opportunities follow-up keeps retail and 2025)', async () => {
+    const t1 = turnRows('Compare the retail markets in Saudi Arabia and UAE', 'Saudi retail is larger.');
+    const t2 = turnRows('Now identify business opportunities for 2025', 'Opportunities are in e-commerce.', 'answered',
+      { typed: 'Now identify business opportunities for 2025', question: 'Identify business opportunities in the retail markets of Saudi Arabia and UAE for 2025', places: ['Saudi Arabia', 'United Arab Emirates'] });
+    const { r } = await ask('only Saudi', newestFirst(t1, t2), fup('Identify business opportunities in the retail market of Saudi Arabia for 2025'));
+    return (r.status === 'follow_up') || r;
+  });
+  await check('Step 4: a full question may add joining words ("without", "are", "for") but no new content words', async () => {
+    const a = fu.checkRewrite('remove Berger', 'Compare Asian Paints and JSW, without Berger', 'Compare Asian Paints, Berger and JSW');
+    const b = fu.checkRewrite('and Kansai?', 'What are the latest launches of Kansai Nerolac?', 'What is Berger doing? Kansai Nerolac');
+    return (a.ok && !b.ok && b.problems[0].includes('launches')) || { a, b };
+  });
+
   // ---- the code check alone ----
   const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
   await check('Step 4 code check: pointing words may go ("and", "them", "now"), meaningful typed words must stay', async () => {
