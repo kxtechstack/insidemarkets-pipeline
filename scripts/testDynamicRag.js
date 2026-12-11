@@ -1173,11 +1173,118 @@ async function testStep4() {
     });
   }
 
+  // ---- 11 Dec, Stage 2: questions about the LATEST answer itself ----
+  const SRC = [1, 2, 3, 4].map((n) => ({ n, id: `s${n}`, title: `News ${n}`, module_name: 'Competitive Radar', date: '2026-11-0' + n }));
+  const ANSWER = {
+    summary: 'Berger is expanding capacity and buying a flooring firm [1][3].',
+    sections: [
+      { title: 'Summary', kind: 'points', points: [
+        { text: 'Berger plans Rs 2,000 crore of new capacity in West Bengal.', why: 'Eastern push.', sources: [1, 2] },
+        { text: 'Berger acquired Rocland for industrial flooring.', why: 'New segment.', sources: [3] },
+      ] },
+      { title: 'Facts', kind: 'points', points: [{ text: 'Q2 FY27 revenue was 3,200.4 crore.', sources: [4] }] },
+      { title: 'Comparison', kind: 'table', sides: ['Berger', 'Kansai'], rows: [{ point: 'Revenue', cells: [{ text: '3,200.4 crore', sources: [4] }, { text: '2,317 crore', sources: [2] }] }], differences: [] },
+    ],
+    sources: SRC, confidence: { level: 'good', label: cfg.ANSWER_TEXT.confidence.good },
+  };
+  const answerRows = (typed, a = ANSWER) => {
+    const id = `r${++n}`;
+    const text = `${a.summary}\n\n### Summary\n- ${a.sections[0].points.map((p) => `${p.text} [${p.sources.join('][')}]`).join('\n- ')}\n\n**${cfg.ANSWER_TEXT.sources_title}:**\n[1] x`;
+    return [{ request_id: id, role: 'assistant', content: text, status: 'answered', summary: a.summary, sections: a.sections, sources: a.sources, confidence: a.confidence,
+      turn: { typed, question: typed, companies: ['Berger Paints India'] } }, { request_id: id, role: 'user', content: typed }];
+  };
+  const about = (kind, extra = {}) => ({ follow_up: true, question: '', kind, parts: [], number: '', unclear: false, ask: '', ...extra });
+  const reworded = (text) => ({ askReword: async () => text, getPrompt: async () => 'PROMPT TEXT' });
+
+  await check('Stage 2 parts: an answer is cut into the parts the user sees ("Summary 2", "Facts 1", "Comparison row 1", "Top paragraph"), each with its sources', async () => {
+    const ps = require('../modules/dynamicRag/followUpAnswer').partsOf(ANSWER);
+    const key = (k) => ps.find((p) => p.key === k);
+    return (key('Summary 2') && key('Summary 2').sources.join() === '3' && key('Facts 1').sources.join() === '4' &&
+      key('Comparison row 1') && key('Comparison row 1').sources.join() === '4,2' && key('Top paragraph').sources.join() === '1,3') || ps;
+  });
+  await check('Stage 2 source: "where is point 2 from?" -> exactly the sources of Summary 2 (no search, no AI answer)', async () => {
+    const { r } = await ask('where is point 2 from?', newestFirst(answerRows('What is Berger doing?')), about('source', { parts: ['Summary 2'] }));
+    const a = r.answer || {};
+    return (r.status === 'about_answer' && r.kind === 'source' && (a.sources || []).map((x) => x.n).join() === '3' &&
+      a.body.includes('Rocland') && a.body.includes('#source-3') && !a.body.includes('#source-1') && r.attempts === 1) || r;
+  });
+  await check('Stage 2 source: "source for the 3200.4 figure?" -> found by the number (written 3,200.4 in the answer)', async () => {
+    const { r } = await ask('source for the 3200.4 figure?', newestFirst(answerRows('What is Berger doing?')), about('source'));
+    return (r.status === 'about_answer' && r.answer.sources.map((x) => x.n).join() === '4') || r;
+  });
+  await check('Stage 2 source: a number that is NOT in the answer -> asked to name the point (never a guess)', async () => {
+    const { r } = await ask('where is the 99,999 figure from?', newestFirst(answerRows('What is Berger doing?')), about('source'));
+    return (r.status === 'unclear' && r.message === cfg.FOLLOW_UP_TEXT.source_not_found) || r;
+  });
+  await check('Stage 2 reword: "make it shorter" -> the AI text, only the sources it cites, 2 AI calls', async () => {
+    const { r } = await ask('make it shorter', newestFirst(answerRows('What is Berger doing?')), about('reword'),
+      { deps: reworded('Berger is adding Rs 2,000 crore of capacity and bought Rocland [1][3].') });
+    return (r.status === 'about_answer' && r.kind === 'reword' && r.answer.summary.startsWith('Berger is adding') &&
+      r.answer.sources.map((x) => x.n).join() === '1,3' && r.attempts === 2) || r;
+  });
+  for (const [name, text, why] of [
+    ['a number the answer does not have', 'Berger is adding Rs 5,000 crore of capacity [1].', '5000'],
+    ['a name the answer does not have', 'Berger and Nippon are adding capacity [1].', 'nippon'],
+    ['a source number the answer does not have', 'Berger is adding capacity [9].', 'source numbers'],
+  ]) {
+    await check(`Stage 2 reword refused: ${name} -> the answer as it was, with one line saying so`, async () => {
+      const { r } = await ask('make it shorter', newestFirst(answerRows('What is Berger doing?')), about('reword'), { deps: reworded(text) });
+      return (r.status === 'about_answer' && r.answer.summary.startsWith(cfg.FOLLOW_UP_TEXT.reword_failed) &&
+        r.answer.summary.includes('Berger is expanding capacity') && r.why.toLowerCase().includes(why)) || r;
+    });
+  }
+  await check('Stage 2 reword: the reword prompt row is missing -> the answer as it was (1 AI call)', async () => {
+    const { r } = await ask('make it shorter', newestFirst(answerRows('What is Berger doing?')), about('reword'),
+      { deps: { getPrompt: async (id) => (id === cfg.FOLLOW_UP_REWORD_PROMPT_ID ? null : 'PROMPT TEXT'), askReword: async () => 'x' } });
+    return (r.status === 'about_answer' && r.answer.summary.startsWith(cfg.FOLLOW_UP_TEXT.reword_failed) && r.attempts === 1) || r;
+  });
+  await check('Stage 2 more: "explain point 2" -> a full question about that point (normal chat; the "2" may go)', async () => {
+    const q = 'Tell me more about Berger acquired Rocland for industrial flooring';
+    const { r } = await ask('explain point 2', newestFirst(answerRows('What is Berger doing?')), about('more', { question: q, parts: ['Summary 2'] }));
+    return (r.status === 'follow_up' && r.kind === 'more' && r.question === q) || r;
+  });
+  await check('Stage 2 more refused: the full question adds a name that is in no point ("Nippon") -> as typed', async () => {
+    const { r } = await ask('explain point 2', newestFirst(answerRows('What is Berger doing?')), about('more', { question: 'Tell me more about the Nippon deal of Berger' }));
+    return (r.status === 'as_typed' && r.why.includes('nippon')) || r;
+  });
+  await check('Stage 2: "source" when the latest turn has no answer (it was asked back) -> treated as a new question, never a crash', async () => {
+    const t = turnRows('Compare revenue of major players', cfg.NO_TOPIC_MESSAGE, 'clarification');
+    const { r } = await ask('banks', newestFirst(t), about('source', { question: 'Compare revenue of major players in banks' }));
+    return (r.status === 'follow_up' && r.question === 'Compare revenue of major players in banks') || r;
+  });
+  await check('Stage 2: an unknown kind ("translate") is a new question (Stage 1 path)', async () => {
+    const { r } = await ask('Top risks in the UAE', newestFirst(answerRows('What is Berger doing?')), { follow_up: false, question: 'Top risks in the UAE', kind: 'translate' });
+    return (r.status === 'stand_alone') || r;
+  });
+  await check('Stage 2: the AI is shown the parts of the LATEST answer only', async () => {
+    const older = answerRows('What is Shiseido doing?', { ...ANSWER, sections: [{ title: 'Summary', kind: 'points', points: [{ text: 'Shiseido closes a plant.', sources: [1] }] }], summary: 'Shiseido shrinks [1].' });
+    const { ai } = await ask('where is point 2 from?', newestFirst(older, answerRows('What is Berger doing?')), about('source', { parts: ['Summary 2'] }));
+    const sent = ai.calls[0][1].content;
+    const partsBlock = sent.split('Parts of the latest answer')[1] || '';
+    return (partsBlock.includes('Rocland') && !partsBlock.includes('Shiseido closes')) || sent;
+  });
+  await check('Stage 2 followUpStep: the answer from the answer above is saved with the topic of the question before (so "and Kansai?" still works next), no Step 2 run, no "answered as"', async () => {
+    fu.useFollowUpStore(fake(newestFirst(answerRows('What is Berger doing?'))));
+    const saved = [];
+    const out = await fu.followUpStep({ on: true, request: { ...REQ, original_query: 'where is point 2 from?' }, cleaned: { preprocessed_query: 'where is point 2 from?' },
+      preprocess: async () => { throw new Error('must not run'); },
+      deps: { ...deps(aiSays(about('source', { parts: ['Summary 2'] }))), save: async (req, status, text, payload) => saved.push({ req, status, text, payload }) } });
+    fu.useFollowUpStore(null);
+    const t = saved[0] && saved[0].req.turn;
+    return (out.follow.status === 'about_answer' && saved.length === 1 && saved[0].status === 'answered' && t.question === 'What is Berger doing?' &&
+      t.typed === 'where is point 2 from?' && t.about_answer === 'source' && t.companies.join() === 'Berger Paints India' && !out.asked.answered_as) || { out, saved };
+  });
+  await check('Stage 2 any industry: cosmetics "source for the 4.2 billion figure?" finds the point by its number', async () => {
+    const a = { ...ANSWER, summary: 'Shiseido sales fell [1].', sections: [{ title: 'Facts', kind: 'points', points: [{ text: 'Shiseido sales were 4.2 billion dollars.', sources: [2] }] }] };
+    const { r } = await ask('source for the 4.2 billion figure?', newestFirst(answerRows('How is Shiseido doing?', a)), about('source'));
+    return (r.status === 'about_answer' && r.answer.sources.map((x) => x.n).join() === '2') || r;
+  });
+
   // ---- the code check alone ----
   const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
   await check('Step 4 code check: pointing words may go ("and", "them", "now"), meaningful typed words must stay', async () => {
-    const a = fu.checkRewrite('Now compare them for 2025', 'Compare Aramco and ADNOC for 2025', 'Compare Aramco and ADNOC', common);
-    const b = fu.checkRewrite('compare them on prices', 'Compare Aramco and ADNOC', 'Compare Aramco and ADNOC', common);
+    const a = fu.checkRewrite('Now compare them for 2025', 'Compare Aramco and ADNOC for 2025', 'Compare Aramco and ADNOC');
+    const b = fu.checkRewrite('compare them on prices', 'Compare Aramco and ADNOC', 'Compare Aramco and ADNOC');
     return (a.ok && !b.ok && b.problems[0].includes('prices')) || { a, b };
   });
 }

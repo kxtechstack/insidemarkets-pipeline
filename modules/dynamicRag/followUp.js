@@ -30,6 +30,15 @@
  *     TYPED (exactly as before Step 4 existed). Never an error for the user.
  *   - Unclear ("and that one?" after two companies) = one question back.
  *
+ * Stage 2 (11 Dec): questions about the LATEST answer itself. The AI is
+ * also shown that answer's points (short, numbered as on screen) and says
+ * which kind the message is:
+ *   new_question  (Stage 1, as above)
+ *   more          "explain point 2"      -> a full question about that point (normal chat)
+ *   source        "where is that from?"  -> followUpAnswer.js: its sources (no search, no AI)
+ *   reword        "make it shorter"      -> followUpAnswer.js: said differently (1 AI call, checked)
+ * Anything else, or a kind that cannot be done, is a new question (Stage 1).
+ *
  * The AI instruction is the row FOLLOW_UP_PROMPT_ID of the prompts table
  * (no prompt text in the code).
  */
@@ -37,20 +46,22 @@
 const { createClient } = require('@supabase/supabase-js');
 const {
   FOLLOW_UP_PROMPT_ID, FOLLOW_UP_TURNS, FOLLOW_UP_REPLY_CHARS, FOLLOW_UP_TIMEOUT_MS,
-  FOLLOW_UP_UNCLEAR_MESSAGE, MAX_QUESTION_CHARS,
+  FOLLOW_UP_UNCLEAR_MESSAGE, MAX_QUESTION_CHARS, FOLLOW_UP_TEXT,
 } = require('./chatConfig');
+const answerParts = require('./followUpAnswer');
 
 // ── The table (tests give a fake store) ──────────────────────────────────
 let supabase = null;
 function realStore() {
   if (!supabase) supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
   return {
-    // The newest messages of ONE chat of ONE user of ONE client. Only the
-    // small parts of an answer are read (its summary, status and saved
-    // turn), never the whole answer.
+    // The newest messages of ONE chat of ONE user of ONE client: the saved
+    // parts of each answer (summary, points with their source numbers,
+    // sources). Only the LATEST answer's parts are ever shown to the AI.
     async earlierMessages(conversationId, clientId, userId, limit) {
       const { data, error } = await supabase.from('dr_messages')
-        .select('request_id, role, content, created_at, status:payload->>status, summary:payload->>summary, turn:payload->turn')
+        .select('request_id, role, content, created_at, status:payload->>status, summary:payload->>summary, turn:payload->turn, ' +
+          'sections:payload->sections, sources:payload->sources, confidence:payload->confidence')
         .eq('conversation_id', conversationId).eq('client_id', clientId).eq('user_id', userId)
         .order('created_at', { ascending: false }).limit(limit);
       if (error) throw new Error(`reading the earlier messages failed: ${error.message}`);
@@ -77,6 +88,10 @@ const POINTING_WORDS = new Set([
   'it', 'its', 'they', 'them', 'their', 'theirs', 'this', 'that', 'these', 'those', 'there', 'here', 'one', 'ones',
   'the', 'a', 'an', 'of', 'for', 'in', 'on', 'to', 'do', 'does', 'please', 'pls', 'ok', 'okay', 'so', 'just', 'is', 'are',
   'add', 'remove', 'drop', 'only', 'show', 'give', 'tell', 'me',
+  // Stage 2: words that point at a place in the answer or ask for more
+  // ("explain point 2" -> "Tell me more about the Rocland acquisition")
+  'explain', 'elaborate', 'expand', 'more', 'detail', 'details', 'point', 'points', 'part', 'row', 'item', 'line',
+  'first', 'second', 'third', 'last', 'above', 'previous', 'earlier',
 ]);
 // Joining words the full question may add freely (small grammar set):
 // "Compare Asian Paints and JSW, WITHOUT Berger", "What ARE the risks FOR Berger?"
@@ -98,13 +113,14 @@ const JOINING_WORDS = new Set([
  * question adds must be typed, in the latest turn, or a joining word. The
  * latest turn already holds what it carried over from the turns before.
  */
-function checkRewrite(typed, question, allowed) {
+function checkRewrite(typed, question, allowed, droppable = []) {
   const problems = [];
+  const mayDrop = new Set(droppable.map(String));
   const q = String(question || '').trim();
   if (!q) return { ok: false, problems: ['the full question is empty'] };
   if (q.length > MAX_QUESTION_CHARS) problems.push(`the full question is longer than ${MAX_QUESTION_CHARS} characters`);
   const inQuestion = new Set(wordsOf(q).map(base));
-  const lost = [...new Set(wordsOf(typed).filter((w) => !POINTING_WORDS.has(w) && !inQuestion.has(base(w))))];
+  const lost = [...new Set(wordsOf(typed).filter((w) => !POINTING_WORDS.has(w) && !mayDrop.has(w) && !inQuestion.has(base(w))))];
   if (lost.length) problems.push(`words the user typed are missing: ${lost.join(', ')}`);
   const known = new Set([...wordsOf(typed), ...wordsOf(allowed)].map(base));
   const added = [...new Set(wordsOf(q).filter((w) => !known.has(base(w)) && !JOINING_WORDS.has(w)))];
@@ -134,8 +150,13 @@ function readAiReply(replyText) {
     changed: list(p.changed),
     unclear: yes(p.unclear),
     ask: typeof p.ask === 'string' ? p.ask.trim() : '',
+    // Stage 2: what kind of message it is (anything else = a new question)
+    kind: ['more', 'source', 'reword'].includes(String(p.kind || '').trim().toLowerCase()) ? String(p.kind).trim().toLowerCase() : 'new_question',
+    parts: (Array.isArray(p.parts) ? p.parts : p.parts ? [p.parts] : []).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()).slice(0, 10),
+    number: typeof p.number === 'string' || typeof p.number === 'number' ? String(p.number).trim() : '',
   };
-  if (out.follow_up && !out.unclear && !out.question) return null;
+  // a full question is needed, except for "where is that from?" and "say it differently"
+  if (out.follow_up && !out.unclear && !out.question && !['source', 'reword'].includes(out.kind)) return null;
   return out;
 }
 
@@ -171,6 +192,11 @@ function turnsFrom(rows, currentRequestId) {
     if (r.role === 'user') t.typed = String(r.content || '');
     if (r.role === 'assistant') {
       t.status = r.status || null;
+      // the saved answer (Stage 2): only when it is a real answer
+      if ((r.status === 'answered' || r.status === 'nothing_found') && (r.summary || Array.isArray(r.sections))) {
+        t.answer = { summary: r.summary || '', sections: Array.isArray(r.sections) ? r.sections : [], sources: Array.isArray(r.sources) ? r.sources : [], confidence: r.confidence || null };
+        t.text = String(r.content || '');
+      }
       t.state = r.turn && typeof r.turn === 'object' ? r.turn : null;
       t.reply = r.status === 'answered' || r.status === 'nothing_found'
         ? topParagraph(r.summary || r.content) : cut(r.content, FOLLOW_UP_REPLY_CHARS);
@@ -192,7 +218,7 @@ function stateText(s) {
 }
 
 // What the AI is given: the earlier turns (small) and the new message.
-function userMessage(turns, typed, namesFound) {
+function userMessage(turns, typed, namesFound, parts = []) {
   const lines = ['Earlier turns of this chat, oldest first:'];
   turns.forEach((t, i) => {
     const asked = t.state && t.state.question && t.state.question !== t.typed ? `${t.typed}  (understood as: ${t.state.question})` : t.typed;
@@ -201,6 +227,7 @@ function userMessage(turns, typed, namesFound) {
     if (st) lines.push(`Understood: ${st}`);
     if (t.reply) lines.push(t.status === 'answered' || t.status === 'nothing_found' ? `Chat answer (start): ${t.reply}` : `Chat replied (${t.status || 'reply'}): ${t.reply}`);
   });
+  if (parts.length) lines.push('', 'Parts of the latest answer, as the user sees them:', answerParts.partsText(parts));
   lines.push('', 'New message:', '"""', typed, '"""');
   if (namesFound.length) lines.push(`Company names found by code in the new message: ${namesFound.join(', ')}`);
   return lines.join('\n');
@@ -254,9 +281,11 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   try { prompt = await getPrompt(FOLLOW_UP_PROMPT_ID); } catch (e) { prompt = null; }
   if (!prompt) return asTyped('as_typed', `the prompt ${FOLLOW_UP_PROMPT_ID} is missing or switched off`, read);
 
+  const latest = turns[turns.length - 1];
+  const parts = latest.answer ? answerParts.partsOf(latest.answer) : [];
   let reply;
   try {
-    reply = await askAI([{ role: 'system', content: prompt }, { role: 'user', content: userMessage(turns, typed, namesFound) }]);
+    reply = await askAI([{ role: 'system', content: prompt }, { role: 'user', content: userMessage(turns, typed, namesFound, parts) }]);
   } catch (err) {
     return asTyped('as_typed', `the AI call failed (${err.message})`, { ...read, attempts: 1 });
   }
@@ -270,12 +299,30 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
       checkRewrite('', ai.ask, `${allTurnsText(turns, namesFound)} ${typed} which one do you mean`).ok;
     return { status: 'unclear', question: typed, message: askOk ? ai.ask : FOLLOW_UP_UNCLEAR_MESSAGE, why: 'the message points back, but not clearly to what', kept: [], changed: [], ...used };
   }
+  // ── Stage 2: about the latest answer itself ──
+  const before = latest.state || { typed: latest.typed, question: latest.typed };
+  if (ai.kind === 'source' && parts.length) {
+    const found = answerParts.findParts(parts, { keys: ai.parts, numbers: [typed, ai.number] });
+    if (!found.length) return { status: 'unclear', question: typed, message: FOLLOW_UP_TEXT.source_not_found, why: 'asked where something of the answer is from, but it is not in the answer', kept: [], changed: [], ...used };
+    return { status: 'about_answer', kind: 'source', question: typed, why: `the sources of ${found.map((p) => p.key).join(', ')} of the answer above`,
+      answer: answerParts.sourceAnswer(latest.answer, found), before_state: before, kept: [], changed: [], ...used };
+  }
+  if (ai.kind === 'reword' && parts.length) {
+    const askReword = deps.askReword || ((messages) => require('../llmClient').callLLM(messages, { temperature: 0, max_tokens: 1500, timeout: FOLLOW_UP_TIMEOUT_MS, maxRetries: 2 }));
+    const r = await answerParts.rewordAnswer(latest.answer, latest.text, typed, { getPrompt, askReword, isCommon });
+    return { status: 'about_answer', kind: 'reword', question: typed, why: r.why, answer: r.answer, before_state: before, kept: [], changed: [], ...used, attempts: 1 + r.attempts };
+  }
   if (!ai.follow_up || plain(ai.question) === plain(typed)) {
     return { status: 'stand_alone', question: typed, why: 'the message stands alone', kept: [], changed: [], ...used };
   }
-  const check = checkRewrite(typed, ai.question, allowedText(turns, namesFound));
+  // "explain point 2": the words of the answer's points may be used, and the
+  // point number typed may go ("2" of "point 2")
+  const more = ai.kind === 'more' && parts.length > 0;
+  const allowed = more ? `${allowedText(turns, namesFound)} ${parts.map((p) => p.text).join(' ')}` : allowedText(turns, namesFound);
+  const droppable = more ? parts.map((p, i) => i + 1) : [];
+  const check = checkRewrite(typed, ai.question, allowed, droppable);
   if (!check.ok) return asTyped('as_typed', `the full question was refused (${check.problems.join('; ')}): "${cut(ai.question, 200)}"`, used);
-  return { status: 'follow_up', question: ai.question, why: 'the message leans on an earlier turn', kept: ai.kept, changed: ai.changed, ...used };
+  return { status: 'follow_up', question: ai.question, why: more ? 'more about a part of the answer above' : 'the message leans on an earlier turn', kept: ai.kept, changed: ai.changed, ...used, ...(more ? { kind: 'more' } : {}) };
 }
 
 /**
@@ -311,6 +358,16 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
   if (!on) return { asked: request, cleaned, follow: null };
   const follow = await resolveFollowUp(request, cleaned, deps);
   const asked = { ...request, turn: turnState(request.original_query, follow, null) };
+  if (follow.status === 'about_answer') {
+    // Stage 2: answered from the answer above, no new search. The saved turn
+    // keeps the topic of the question before, so "and Kansai?" after
+    // "where is that from?" still works.
+    const before = follow.before_state || {};
+    const withTurn = { ...asked, turn: { ...before, typed: asked.turn.typed, question: before.question || asked.turn.question, about_answer: follow.kind } };
+    const save = (deps && deps.save) || require('./generateAnswer').saveAnswer;
+    try { await save(withTurn, follow.answer.status, follow.answer.answer_text, follow.answer); } catch (e) { /* saveAnswer records a failed save; it never breaks the reply */ }
+    return { asked: withTurn, cleaned, follow };
+  }
   if (follow.status !== 'follow_up') return { asked, cleaned, follow };
   try {
     const full = { ...asked, original_query: follow.question, answered_as: follow.question };

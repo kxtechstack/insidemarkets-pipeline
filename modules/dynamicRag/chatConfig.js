@@ -66,6 +66,27 @@ module.exports = {
   // what, and the AI wrote no usable question back.
   FOLLOW_UP_UNCLEAR_MESSAGE:
     'Which one do you mean? Please write the name of the company, place or topic.',
+  // 11 Dec, Stage 2: questions about the LATEST answer itself
+  //   more    "explain point 2"       -> a full question, the normal chat
+  //   source  "where is that from?"   -> its sources, by code (no search, no AI)
+  //   reword  "make it shorter"       -> the same answer said differently (1 AI call, checked by code)
+  // The AI is shown at most FOLLOW_UP_PARTS_MAX points of the latest answer,
+  // each cut to FOLLOW_UP_PART_CHARS characters.
+  FOLLOW_UP_PARTS_MAX: 40,
+  FOLLOW_UP_PART_CHARS: 200,
+  // Which row of the prompts table tells the AI how to say an answer differently.
+  FOLLOW_UP_REWORD_PROMPT_ID: 'dynamic_rag_follow_up_reword_v1',
+  // A reworded answer may be at most this many times as long as the answer
+  // (a table can be a little longer than the text).
+  FOLLOW_UP_REWORD_MAX_GROWTH: 2,
+  FOLLOW_UP_TEXT: {
+    source_intro: 'This part of the answer above comes from these sources:',
+    source_title: 'From the answer above',
+    source_not_found:
+      'I could not find that in the answer above. Please name the point or the number, ' +
+      'for example "where is point 2 from?".',
+    reword_failed: 'I could not say the answer above differently without changing its facts, so here it is again as it was.',
+  },
 
   // ── Step 5 (understandQuery.js) ────────────────────────────────────────
   // Which row of the prompts table holds the Step 5 instruction for the AI.

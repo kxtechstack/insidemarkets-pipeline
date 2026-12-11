@@ -193,6 +193,9 @@ async function handleChat(req, res) {
         `${follow.status === 'follow_up' ? ` | "${follow.question}"` : ''} | ${follow.why} | ${Date.now() - startedAt}ms`
       );
       if (follow.status === 'unclear') return reply('clarification', follow.message);
+      // Stage 2: "where is that from?" / "make it shorter" are answered from
+      // the answer above (no search; Step 4 saved it, as Step 10 would)
+      if (follow.status === 'about_answer') return reply('accept', follow.answer.answer_text, follow.answer);
     }
 
     // ── Step 3: accept / reject / ask back (AI) ────────────────────
