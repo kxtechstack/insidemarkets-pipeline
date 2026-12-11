@@ -388,6 +388,7 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   if (ai.kind === 'reword' && parts.length) {
     const askReword = deps.askReword || ((messages) => require('../llmClient').callLLM(messages, { temperature: 0, max_tokens: 1500, timeout: FOLLOW_UP_TIMEOUT_MS, maxRetries: 2 }));
     const r = await answerParts.rewordAnswer(latest.answer, latest.text, typed, { getPrompt, askReword, isCommon });
+    if (r.unchanged) return { status: 'stand_alone', question: typed, why: r.why, kept: [], changed: [], ...used, attempts: 2 };
     return { status: 'about_answer', kind: 'reword', question: typed, why: r.why, answer: r.answer, before_state: before, kept: [], changed: [], ...used, attempts: 1 + r.attempts };
   }
   if (!ai.follow_up || plain(ai.question) === plain(typed)) {

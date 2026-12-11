@@ -1480,6 +1480,25 @@ async function testStep4() {
     return (a.status === 'follow_up' && b.status === 'as_typed' && b.why.includes('revenue')) || { a, b };
   });
 
+  // ---- 11 Dec (Sneha): "make it shorter" must shorten the WHOLE answer ----
+  await check('Stage 2 reword (11 Dec, Sneha): "make it shorter" that gives back only the top paragraph -> refused, the whole answer shown as it was', async () => {
+    const { r } = await ask('make it shorter', newestFirst(answerRows('What is Berger doing?')), about('reword'),
+      { deps: reworded('Berger is expanding capacity and buying a flooring firm [1][3].') });
+    return (r.status === 'about_answer' && r.answer.summary.startsWith(cfg.FOLLOW_UP_TEXT.reword_failed) && r.why.includes('top paragraph')) || r;
+  });
+  await check('Stage 2 reword must not change: a shorter version of the WHOLE answer (overview + short points) is accepted', async () => {
+    const { r } = await ask('summarize this', newestFirst(answerRows('What is Berger doing?')), about('reword'),
+      { deps: reworded('Berger is expanding capacity and buying a flooring firm [1][3].\n\n- Rs 2,000 crore of new capacity in West Bengal [1][2]\n- Bought Rocland for industrial flooring [3]') });
+    return (r.status === 'about_answer' && !r.answer.summary.startsWith(cfg.FOLLOW_UP_TEXT.reword_failed)) || r;
+  });
+
+  await check('Stage 2 reword (11 Dec VPS): "okay" "reworded" into the same answer -> not about the answer: the message as typed (the normal chat replies), never the answer repeated', async () => {
+    const rows = answerRows('What is Berger doing?');
+    const same = rows[0].content.split(`**${cfg.ANSWER_TEXT.sources_title}:**`)[0].trim();
+    const { r } = await ask('okay', newestFirst(rows), about('reword'), { deps: reworded(same) });
+    return (r.status === 'stand_alone' && r.question === 'okay' && !r.answer) || r;
+  });
+
   // ---- the code check alone ----
   const common = (w) => require('../modules/dynamicRag/runWorkflow').isCommonWord(w);
   await check('Step 4 code check: pointing words may go ("and", "them", "now"), meaningful typed words must stay', async () => {

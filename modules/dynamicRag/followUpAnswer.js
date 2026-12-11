@@ -143,6 +143,19 @@ function checkReword(original, reworded, typed, isCommon) {
   const words = new Set([...plain(original).split(' '), ...plain(typed).split(' ')]);
   const newNames = [...new Set(plain(bare(out)).split(' ').filter((w) => w && /\p{L}/u.test(w) && !words.has(w) && !isCommon(w)))];
   if (newNames.length) problems.push(`names or words the answer does not have: ${newNames.slice(0, 10).join(', ')}`);
+  // 11 Dec (Sneha: "make it shorter should give short for the entire answer,
+  // not just the top paragraph"): an answer with sections reworded into its
+  // top paragraph only is refused (90% of its longer words are the top
+  // paragraph's and it holds no list or table)
+  const top = original.split(/\n\s*\n/)[0];
+  if (/^\s*(?:###|[-*] |\|)/m.test(original.slice(top.length))) {
+    const topWords = new Set(plain(top).split(' ').filter((w) => w.length >= 4));
+    const outWords = plain(bare(out)).split(' ').filter((w) => w.length >= 4);
+    const hasList = /^\s*(?:[-*] |\d+[.)] |\|)/m.test(out);
+    if (!hasList && outWords.length && outWords.filter((w) => topWords.has(w)).length / outWords.length >= 0.9) {
+      problems.push('it is only the top paragraph of the answer, not the whole answer said shorter');
+    }
+  }
   return { ok: problems.length === 0, problems };
 }
 
@@ -169,6 +182,15 @@ async function rewordAnswer(answer, savedText, typed, deps) {
     return asItWas(`the AI call failed (${err.message})`, 1);
   }
   const text = String(reply || '').replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '').trim();
+  // 11 Dec VPS ("okay" -> the whole answer again): a "reworded" answer that
+  // is the same as the answer (95% of the words both ways, about as long) is
+  // no rewording: the message is not about the answer (the normal chat replies)
+  const ws = (t) => plain(String(t).replace(/\[\d+\]/g, ' ')).split(' ').filter((w) => w.length >= 3);
+  const a = ws(original); const b = ws(text); const A = new Set(a); const B = new Set(b);
+  const share = (x, Y) => (x.length ? x.filter((w) => Y.has(w)).length / x.length : 0);
+  if (b.length && share(a, B) >= 0.95 && share(b, A) >= 0.95 && b.length >= a.length * 0.9) {
+    return { answer: null, attempts: 1, unchanged: true, why: 'the reworded answer is the same as the answer: the message is not about the answer' };
+  }
   const check = checkReword(original, text, typed, deps.isCommon);
   if (!check.ok) return asItWas(`the reworded answer was refused (${check.problems.join('; ')})`, 1);
   const cited = new Set(citesIn(text));
