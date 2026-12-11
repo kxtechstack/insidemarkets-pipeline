@@ -1053,9 +1053,9 @@ async function testStep4() {
   // ---- what the AI is given ----
   await check(`Step 4: only the last ${cfg.FOLLOW_UP_TURNS} earlier turns, the message being answered now left out, oldest first`, async () => {
     const rows = [{ request_id: 'r-now', role: 'user', content: 'and Kansai?' },
-      ...newestFirst(...[1, 2, 3, 4, 5].map((i) => turnRows(`question ${i}`, `answer ${i}`)))];
+      ...newestFirst(...Array.from({ length: cfg.FOLLOW_UP_TURNS + 2 }, (_, k) => k + 1).map((i) => turnRows(`question ${i}`, `answer ${i}`)))];
     const turns = fu.turnsFrom(rows, 'r-now');
-    return (turns.length === cfg.FOLLOW_UP_TURNS && turns[0].typed === 'question 3' && turns[turns.length - 1].typed === 'question 5' && !turns.some((t) => t.typed === 'and Kansai?')) || turns;
+    return (turns.length === cfg.FOLLOW_UP_TURNS && turns[0].typed === 'question 3' && turns[turns.length - 1].typed === `question ${cfg.FOLLOW_UP_TURNS + 2}` && !turns.some((t) => t.typed === 'and Kansai?')) || turns;
   });
   await check(`Step 4: an earlier answer is given as its top paragraph only (at most ${cfg.FOLLOW_UP_REPLY_CHARS} characters, no source numbers)`, async () => {
     const long = `First sentence [1]. ${'word '.repeat(400)}\n\nSecond paragraph with every detail.`;
@@ -1454,6 +1454,30 @@ async function testStep4() {
     const t = `Berger grows [1].\n\n### Summary\n- A point [1]\n\n**${cfg.ANSWER_TEXT.evidence_title}:** Good evidence.\n\n**${cfg.ANSWER_TEXT.limits_title}:**\n- something\n\n**${cfg.ANSWER_TEXT.sources_title}:**\n[1] x`;
     const out = fa.answerWithoutSources(t);
     return (out.includes('A point') && !out.includes('Good evidence') && !out.includes('something') && !out.includes('[1] x')) || out;
+  });
+
+  // ---- 11 Dec VPS: "give in a table all 3" after Nippon, Birla Opus, JSW ----
+  const three = () => [
+    turnRows('Nippon', 'Nippon expands.', 'answered', { typed: 'Nippon', question: 'What is Nippon doing?', companies: ['Nippon'] }),
+    turnRows('birla opus', 'Birla Opus grows.', 'answered', { typed: 'birla opus', question: 'What is Birla Opus Paints doing?', companies: ['Birla Opus Paints'] }),
+    turnRows('and JSW?', 'JSW buys Akzo Nobel India.', 'answered', { typed: 'and JSW?', question: 'What is JSW doing?', companies: ['JSW Dulux'] }),
+    turnRows('make it shorter', 'JSW is buying.', 'answered', { typed: 'make it shorter', question: 'What is JSW doing?', companies: ['JSW Dulux'], about_answer: 'reword' }),
+  ];
+  await check('Step 4 (11 Dec VPS): "give in a table all 3" may name the companies of several earlier turns (Nippon, Birla Opus, JSW) -> accepted', async () => {
+    const q = 'Compare what Nippon, Birla Opus Paints and JSW Dulux are doing, in a table';
+    const { r } = await ask('give in a table all 3', newestFirst(...three()), fup(q));
+    return (r.status === 'follow_up' && r.question === q) || r;
+  });
+  await check('Step 4 must not change: "all 3" may NOT lose its 3 when the full question names only 2 of them', async () => {
+    const { r } = await ask('give in a table all 3', newestFirst(...three()), fup('Compare what Birla Opus Paints and JSW Dulux are doing, in a table'));
+    return (r.status === 'as_typed' && r.why.includes('3')) || r;
+  });
+  await check('Step 4 must not change: names of older turns are allowed, their TOPIC words are not ("revenue" of an older turn still refused)', async () => {
+    const turns = [turnRows('What is the revenue of Tesla', 'Tesla revenue fell.', 'answered', { typed: 'What is the revenue of Tesla', question: 'What is the revenue of Tesla', companies: ['Tesla'], metrics: ['revenue'] }),
+      turnRows('What is BYD doing?', 'BYD expands.', 'answered', { typed: 'What is BYD doing?', question: 'What is BYD doing?', companies: ['BYD'] })];
+    const a = (await ask('both', newestFirst(...turns), fup('What are Tesla and BYD doing?'))).r;
+    const b = (await ask('both', newestFirst(...turns), fup('What is the revenue of Tesla and BYD?'))).r;
+    return (a.status === 'follow_up' && b.status === 'as_typed' && b.why.includes('revenue')) || { a, b };
   });
 
   // ---- the code check alone ----

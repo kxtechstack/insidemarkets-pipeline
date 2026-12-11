@@ -53,10 +53,11 @@ module.exports = {
   // Which row of the prompts table holds the Step 4 instruction for the AI.
   FOLLOW_UP_PROMPT_ID: 'dynamic_rag_follow_up_v1',
   // How many earlier questions of the same chat Step 4 reads. Each saved
-  // turn already holds what it kept from the turn before, so 3 covers long
-  // chains; more old turns = more text for the AI and more chance it picks
-  // an old topic by mistake.
-  FOLLOW_UP_TURNS: 3,
+  // turn already holds what it kept from the turn before; an older turn
+  // gives only its NAMES (companies, places), its topic words are never
+  // carried. 11 Dec (VPS): 3 -> 5, "give in a table all 3" after Nippon,
+  // Birla Opus, JSW and "make it shorter" needed the 4th turn back.
+  FOLLOW_UP_TURNS: 5,
   // How much of an earlier answer Step 4 gives the AI: its first sentences
   // (the top paragraph), never the whole answer.
   FOLLOW_UP_REPLY_CHARS: 500,

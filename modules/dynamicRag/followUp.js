@@ -92,6 +92,8 @@ const POINTING_WORDS = new Set([
   // ("explain point 2" -> "Tell me more about the Rocland acquisition")
   'explain', 'elaborate', 'expand', 'more', 'detail', 'details', 'point', 'points', 'part', 'row', 'item', 'line',
   'first', 'second', 'third', 'last', 'above', 'previous', 'earlier', 'answer',
+  // "give in a table all 3", "compare both" (11 Dec VPS)
+  'all', 'both', 'each', 'every',
 ]);
 // Joining words the full question may add freely (small grammar set):
 // "Compare Asian Paints and JSW, WITHOUT Berger", "What ARE the risks FOR Berger?"
@@ -202,6 +204,14 @@ function pointNumbersCovered(typed, question, parts) {
     .filter((k) => parts.some((p) => new RegExp(`\\s${k}$`).test(p.key) && covers(p)));
 }
 
+// "all 3" (11 Dec VPS): the typed number 3 may go when the full question
+// names exactly 3 of the names saved with the turns read
+function countOfNamesCovered(typed, question, turns) {
+  const q = ` ${plain(question)} `;
+  const named = new Set(namesOfTurns(turns).map(plain).filter((n) => n && q.includes(` ${n} `)));
+  return [...new Set(wordsOf(typed).filter((w) => /^\d+$/.test(w)))].filter((k) => Number(k) >= 2 && Number(k) === named.size);
+}
+
 // 11 Dec (Sneha: "explain point 2" must read again the news that point rests
 // on): the parts of the answer the full question is about (it holds most of
 // their words), and their news, read first by the searches (runWorkflow
@@ -290,7 +300,12 @@ function contextTurns(turns) {
   const lastAnswered = [...turns].reverse().find(answered);
   return lastAnswered ? [lastAnswered, latest] : [latest];
 }
-const allowedText = (turns, namesFound) => [...contextTurns(turns).flatMap(turnText), ...namesFound].filter(Boolean).join(' ');
+// 11 Dec (VPS, "give in a table all 3" after Nippon, Birla Opus and JSW):
+// the NAMES (companies, places) saved with any turn read may be used, so
+// "all 3", "both", "all of them" can name subjects of several turns. Their
+// topic words are still never carried (notCarriedText).
+const namesOfTurns = (turns) => turns.flatMap((t) => (t.state ? [...(t.state.companies || []), ...(t.state.places || [])] : []));
+const allowedText = (turns, namesFound) => [...contextTurns(turns).flatMap(turnText), ...namesOfTurns(turns), ...namesFound].filter(Boolean).join(' ');
 const allTurnsText = (turns, namesFound) => [...turns.flatMap((t) => [...turnText(t), t.reply]), ...namesFound].filter(Boolean).join(' ');
 // words that may NOT be carried: the other (older) turns and every question
 // back of the chat
@@ -385,7 +400,7 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   // never otherwise ("only last 3 months" keeps its 3).
   const more = ai.kind === 'more' && parts.length > 0;
   const allowed = parts.length ? `${allowedText(turns, namesFound)} ${parts.map((p) => p.text).join(' ')}` : allowedText(turns, namesFound);
-  const droppable = pointNumbersCovered(typed, ai.question, parts);
+  const droppable = [...pointNumbersCovered(typed, ai.question, parts), ...countOfNamesCovered(typed, ai.question, turns)];
   const check = checkRewrite(typed, ai.question, allowed, droppable, { older: notCarriedText(turns), isCommon });
   if (!check.ok) return asTyped('as_typed', `the full question was refused (${check.problems.join('; ')}): "${cut(ai.question, 200)}"`, used);
   const pinned = parts.length ? pinnedSourcesOf(ai.question, parts, latest.answer) : [];
