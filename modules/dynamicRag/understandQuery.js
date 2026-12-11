@@ -1249,7 +1249,26 @@ function checkForm(form, question, names, typed = {}) {
     about_own_business: form.about_own_business || ownWords || ownCompetitors || ownByName ||
       companiesOut.some((c) => c.matched && c.matched.type === 'own_company'),
   };
+  addMarketPlayers(checked, removed, question, names, companyList, skipChecks);
   return { checked, removed, checks_skipped: skipChecks ? 'question is mostly not in Latin letters' : null };
+}
+
+// "Compare revenue of major players", "who are the top brands?" (11 Dec,
+// Govind, Asian Paints): the user points at the companies of the market
+// without naming one, and names no place or real topic either. That is the
+// client's own market: the client, its competitors and its industry. It is
+// not asked back. (A question that names anything else is left as it is.)
+const PLAYER_WORDS = new Set([...KIND_WORDS].filter((w) => !['business', 'businesses', 'label', 'labels', 'others'].includes(w)));
+function addMarketPlayers(checked, removed, question, names, companyList, skipChecks) {
+  const industry = names.client && names.client.industry;
+  if (skipChecks || !industry || hasSomethingToWorkOn(checked)) return;
+  const word = plainWords(question).find((w) => PLAYER_WORDS.has(w));
+  if (!word) return;
+  const listed = [...companyList.filter((e) => e.type === 'own_company'), ...companyList.filter((e) => e.type === 'competitor')];
+  checked.companies = listed.map((e) => ({ name: e.name, matched: { type: e.type, id: e.id, name: e.name } }));
+  checked.industries = [industry];
+  if (listed.some((e) => e.type === 'own_company')) checked.about_own_business = true;
+  removed.push({ field: 'companies', value: word, why: `"${word}" names no company: the players of the client market are used (the client, its ${listed.filter((e) => e.type === 'competitor').length} competitors and the industry ${industry}, added by code)` });
 }
 
 // Companies and places written in a non-Latin script (Hindi "भारत", Arabic "السعودية").

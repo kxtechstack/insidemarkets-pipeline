@@ -1077,6 +1077,38 @@ async function testStep5() {
     topics: [], metrics: [], about_own_business: false, dashboard_request: false, constraints: [], implied: [],
     answer_format: '', ...extra,
   });
+  // ---- 11 Dec (Govind, Asian Paints, "Compare revenue of major players" was asked back) ----
+  // "players / companies / brands" with nothing named = the client's own market:
+  // the client, its competitors and its industry
+  for (const [q, f, want] of [
+    ['Compare revenue of major players', { primary_goal: 'comparison', topics: ['revenue'] }, 'market'],
+    ['Who are the top brands?', { primary_goal: 'list' }, 'market'],
+    ['compare the biggest companies', { primary_goal: 'comparison' }, 'market'],
+    // must NOT change
+    ['revenue', { topics: ['revenue'] }, 'nothing'],
+    ['Which brands launched vegan lipsticks?', { primary_goal: 'list', topics: ['vegan lipsticks'] }, 'nothing'],
+    ['Compare revenue of Shiseido and YSL', { companies: ['Shiseido', 'YSL'], topics: ['revenue'] }, 'named'],
+    ['compare revenue of our competitors', { companies: ['competitors'], topics: ['revenue'] }, 'rivals'],
+    ['Top players in the UAE', { places: ['UAE'] }, 'place'],
+  ]) {
+    await check(`Market players (11 Dec): "${q}" -> ${want}`, async () => {
+      const r = understand.checkForm(form(f), q, names, { original: q });
+      const c = r.checked;
+      const got = c.companies.map((x) => (x.matched && x.matched.id) || x.name).join(',');
+      const ok = {
+        market: got === 'Northwind Beauty Group,c1,c2,c3,c4' && c.industries.join() === 'Cosmetics' && c.about_own_business === true && understand.hasSomethingToWorkOn(c),
+        nothing: got === '' && c.industries.length === 0 && !c.about_own_business,
+        named: got === 'c3,c4' && c.industries.length === 0,
+        rivals: got === '' && c.all_competitors === true && c.industries.length === 0,
+        place: got === '' && c.places.join() === 'United Arab Emirates' && c.industries.length === 0,
+      }[want];
+      return ok || { got, industries: c.industries, own: c.about_own_business, all: c.all_competitors, places: c.places };
+    });
+  }
+  await check('Market players (11 Dec): a client with no industry is not changed ("Compare revenue of major players")', async () => {
+    const r = understand.checkForm(form({ topics: ['revenue'] }), 'Compare revenue of major players', { ...names, client: { company_name: 'X Co', industry: null } }, {});
+    return (r.checked.companies.length === 0 && !understand.hasSomethingToWorkOn(r.checked)) || r.checked.companies;
+  });
   // ---- 24 Nov: what the user LEFT OUT ("except", Govind's doc: excluded countries or entities) ----
   for (const [q, f, want] of [
     ['GCC beauty trends except Kuwait', { places: ['GCC', 'Kuwait'], topics: ['beauty trends'] }, { places: ['GCC'], exPlaces: ['Kuwait'] }],
