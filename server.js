@@ -1179,6 +1179,9 @@ registerSimilarItemsRoute(app);
 // "Explore Decision Intelligence" questions made from each card (checked against the client's news)
 const { registerCardQuestionsRoute } = require('./modules/cardQuestions');
 registerCardQuestionsRoute(app);
+// Bookmarks and notes of each dashboard user (every tab -> My Notes & Bookmarks); the user comes from the login token
+const { registerBookmarksRoute } = require('./modules/bookmarks/route');
+registerBookmarksRoute(app);
 
 app.listen(PORT, () => {
   console.log(`KX Pipeline server running on port ${PORT}`);
