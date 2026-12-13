@@ -51,7 +51,7 @@ const tables = {
   market_insights: [{ id: M1, client_id: C1, title: 'Brands cut prices', summary: 'Three brands cut prices.', category: 'Pricing' }],
   market_insights_live: [{ id: M1, client_id: C1, relevance_level_live: 'Critical' }],
   trend_clusters: [{ id: T1, client_id: C1, name: 'Refill packs', status: 'active' }],
-  trend_snapshots_latest: [{ trend_id: T1, write_up: { summary: 'Refill packs are growing.', impact: 'High' } }],
+  trend_snapshots_latest: [{ id: uuid(), trend_id: T1, write_up: { summary: 'Refill packs are growing.', impact: 'High' } }],
   competitor_changes: [{ id: K1, client_id: C1, title: 'Rival opens plant', summary: 'A new plant in Pune.', category: 'Expansion' }],
   competitor_changes_live: [],
   vom_posts: [
@@ -156,6 +156,7 @@ async function main() {
     ok(r.status === 200 && r.body.bookmark.impact === 'Critical' && r.body.bookmark.tab === 'market_dynamics', 'market card (impact from the live view)', r.body.bookmark);
     r = await call('POST', '/bookmarks', 'tA', { module: 'outlook', itemId: T1 });
     ok(r.status === 200 && r.body.bookmark.summary === 'Refill packs are growing.' && r.body.bookmark.impact === 'High' && r.body.bookmark.title === 'Refill packs', 'outlook trend (summary and impact from the snapshot)', r.body.bookmark);
+    ok(r.body.bookmark.item.id === T1 && r.body.bookmark.itemId === T1, 'item keeps its own id (not the snapshot row id)', r.body.bookmark.item);
     r = await call('POST', '/bookmarks', 'tA', { module: 'competitor', itemId: K1 });
     ok(r.status === 200 && r.body.bookmark.title === 'Rival opens plant' && r.body.bookmark.tab === 'competitive_radar', 'competitor card (no live row: base table)', r.body.bookmark);
     r = await call('POST', '/bookmarks', 'tA', { module: 'vom', itemId: V1 });

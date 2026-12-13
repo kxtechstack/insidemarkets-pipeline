@@ -191,7 +191,8 @@ function toScreen(b, mod, found) {
     updatedAt: b.updated_at || b.created_at,
   };
   if (!mod) return { ...base, label: 'General Notes', tab: null, title: plainText(b.note).split(/(?<=[.!?])\s/)[0] || '', summary: '', category: '', impact: '', item: null };
-  const item = { ...found.row, ...(found.extra || {}) };
+  // the extra row (live view / latest snapshot) adds details, but the item keeps its own id
+  const item = { ...found.row, ...(found.extra || {}), id: found.row.id };
   const summary = firstOf(item, mod.summary);
   return {
     ...base,

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reset your InsideMarkets password</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f5fb;font-family:Arial,Helvetica,sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f5fb;">
+  <tr>
+    <td align="center" style="padding:32px 16px;">
+      <table role="presentation" width="560" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #e3e5f0;border-radius:8px;">
+
+        <!-- Header -->
+        <tr>
+          <td style="background-color:#232B9C;border-radius:8px 8px 0 0;padding:20px 32px;">
+            <span style="font-size:18px;letter-spacing:1px;color:#ffffff;">INSIDE<strong>MARKETS</strong></span>
+          </td>
+        </tr>
+
+        <!-- Body -->
+        <tr>
+          <td style="padding:32px 32px 8px 32px;">
+            <h1 style="margin:0 0 16px 0;font-size:20px;font-weight:bold;color:#1a1d3a;">Reset your password</h1>
+            <p style="margin:0 0 16px 0;font-size:14px;line-height:22px;color:#3d4160;">
+              Hello,
+            </p>
+            <p style="margin:0 0 24px 0;font-size:14px;line-height:22px;color:#3d4160;">
+              We received a request to reset the password for your InsideMarkets account
+              (<strong>{{ .Email }}</strong>). Click the button below to choose a new password.
+            </p>
+          </td>
+        </tr>
+
+        <!-- Button -->
+        <tr>
+          <td align="left" style="padding:0 32px 24px 32px;">
+            <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+              <tr>
+                <td style="background-color:#232B9C;border-radius:6px;">
+                  <a href="{{ .ConfirmationURL }}" target="_blank"
+                     style="display:inline-block;padding:12px 28px;font-size:14px;font-weight:bold;color:#ffffff;text-decoration:none;">
+                    Reset password
+                  </a>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- Notes -->
+        <tr>
+          <td style="padding:0 32px 28px 32px;">
+            <p style="margin:0 0 12px 0;font-size:13px;line-height:20px;color:#6b6f8a;">
+              This link expires in 1 hour and can be used only once.
+            </p>
+            <p style="margin:0;font-size:13px;line-height:20px;color:#6b6f8a;">
+              If you did not ask to reset your password, you can ignore this email. Your password will stay the same.
+            </p>
+          </td>
+        </tr>
+
+        <!-- Footer -->
+        <tr>
+          <td style="border-top:1px solid #e3e5f0;padding:18px 32px;background-color:#f8f9fd;border-radius:0 0 8px 8px;">
+            <p style="margin:0;font-size:12px;line-height:18px;color:#8a8ea8;">
+              InsideMarkets &middot; AI-powered market intelligence<br>
+              Need help? Contact <a href="mailto:support@knometrix.com" style="color:#232B9C;text-decoration:none;">support@knometrix.com</a>
+            </p>
+          </td>
+        </tr>
+
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>

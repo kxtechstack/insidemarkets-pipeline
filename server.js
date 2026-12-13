@@ -49,7 +49,7 @@ app.post('/admin/invite-user', async (req, res) => {
 
   try {
     const { data, error } = await supabaseClient.auth.admin.inviteUserByEmail(email, {
-      redirectTo: 'https://market-intelligence-dashboard.techstack-d48.workers.dev/',
+      redirectTo: process.env.CLIENT_APP_URL || 'https://insidemarket-dashboard-test.techstack-d48.workers.dev/',
       data: { client_id: clientId }
     });
 
