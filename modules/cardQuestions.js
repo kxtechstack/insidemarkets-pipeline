@@ -98,13 +98,20 @@ async function ownArticlesOf(tab, row) {
   return own;
 }
 
+/** A card's title and summary, as the AI and the stamp see them. */
+function cardTextOf(row) {
+  return {
+    title: firstOf(row, ['signal_title', 'title', 'insight_title', 'name', 'headline']).trim(),
+    summary: firstOf(row, ['summary', 'writeup', 'description', 'insight_text', 'chat_text']).trim(),
+  };
+}
+
 /** The open card as the AI and the stamp see it. */
 async function readCard(tab, id) {
   const { data: row, error } = await supabase.from(TABLES[tab]).select('*').eq('id', id).maybeSingle();
   if (error) throw new Error(`${TABLES[tab]}: ${error.message}`);
   if (!row) return null;
-  const title = firstOf(row, ['signal_title', 'title', 'insight_title', 'name', 'headline']).trim();
-  const summary = firstOf(row, ['summary', 'writeup', 'description', 'insight_text', 'chat_text']).trim();
+  const { title, summary } = cardTextOf(row);
   return {
     clientId: String(row.client_id),
     ownArticles: await ownArticlesOf(tab, row),
@@ -127,6 +134,21 @@ async function readSaved(tab, id) {
   if (error) throw new Error(`card_questions: ${error.message}`);
   return data;
 }
+/**
+ * The saved questions of many cards of one tab at once (no AI): Map item_id -> { stamp, questions }.
+ * Used by the DI chat's starter questions (dynamicRag/starterQuestions.js).
+ */
+async function readSavedMany(tab, ids) {
+  const out = new Map();
+  for (let k = 0; k < ids.length; k += 100) {
+    const { data, error } = await supabase.from('card_questions').select('item_id, stamp, questions')
+      .eq('tab', tab).in('item_id', ids.slice(k, k + 100).map(String));
+    if (error) throw new Error(`card_questions: ${error.message}`);
+    (data || []).forEach((r) => out.set(String(r.item_id), { stamp: r.stamp, questions: Array.isArray(r.questions) ? r.questions : [] }));
+  }
+  return out;
+}
+
 async function save(tab, id, card, questions) {
   const { error } = await supabase.from('card_questions').upsert({
     tab, item_id: String(id), client_id: card.clientId, stamp: card.stamp,
@@ -294,4 +316,7 @@ function registerCardQuestionsRoute(app) {
   console.log('[CardQuestions] GET /card-questions/:tab/:id ready');
 }
 
-module.exports = { registerCardQuestionsRoute, questionsForCard, readQuestions, CARD_Q_MIN_SCORE, CARD_Q_MIN_NEWS, CARD_Q_MIN_ABOUT };
+module.exports = {
+  registerCardQuestionsRoute, questionsForCard, readQuestions, CARD_Q_MIN_SCORE, CARD_Q_MIN_NEWS, CARD_Q_MIN_ABOUT,
+  TABLES, cardTextOf, stampOf, readSavedMany,   // used by the DI chat's starter questions
+};

@@ -21,12 +21,15 @@
  * Suggested questions are rows of public.dr_suggested_questions (nothing
  * written in the code): is_active, the surface (home / library), for one
  * client (client_id) or for every client (client_id empty), in sort_order.
+ * With DR_SUGGESTIONS=on (14 Dec) they are made from the client's own data
+ * instead (starterQuestions.js); the reply has the same shape.
  */
 
 const { createClient } = require('@supabase/supabase-js');
 const { ChatError } = require('./chatError');
 const { whoIsAsking } = require('./chatAccess');
-const { HISTORY_MAX_CHATS, HISTORY_MAX_MESSAGES } = require('./chatConfig');
+const { HISTORY_MAX_CHATS, HISTORY_MAX_MESSAGES, SUGGESTIONS_ON } = require('./chatConfig');
+const { starterQuestions } = require('./starterQuestions');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOT_FOUND = () => new ChatError(404, 'CONVERSATION_NOT_FOUND', 'This chat could not be found.');
@@ -101,6 +104,10 @@ const SURFACES = ['home', 'library'];
 async function suggestedQuestions(who, surface) {
   if (!UUID_RE.test(String(who.clientId || ''))) throw new ChatError(400, 'MISSING_FIELDS', 'clientId and userId are required.');
   const s = SURFACES.includes(String(surface)) ? String(surface) : 'home';
+  // 14 Dec: DR_SUGGESTIONS=on -> questions made from the client's own data
+  // (starterQuestions.js), every one checked to have an answer. A failure
+  // there gives an empty list, never an error.
+  if (SUGGESTIONS_ON) return { questions: await starterQuestions(who.clientId, s) };
   const rows = await db().suggested(who.clientId, s);
   return {
     questions: rows.map((q) => ({

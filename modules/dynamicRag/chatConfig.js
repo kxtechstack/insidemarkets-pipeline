@@ -89,6 +89,31 @@ module.exports = {
     reword_failed: 'I could not say the answer above differently without changing its facts, so here it is again as it was.',
   },
 
+  // ── Suggested questions (starterQuestions.js) ─────────────────────────
+  // 14 Dec (Sneha): the Question Library and the home chips show questions
+  // made FROM the client's own data, each one checked to have an answer
+  // (they are the cards' "Explore Decision Intelligence" questions of the
+  // client's newest important items, modules/cardQuestions.js). OFF unless
+  // the .env has DR_SUGGESTIONS=on: then the old table
+  // dr_suggested_questions is used exactly as before.
+  SUGGESTIONS_ON: /^(on|true|1|yes)$/i.test(String(process.env.DR_SUGGESTIONS || '').trim()),
+  // Items looked at per area (tab), newest important first; items of the
+  // last STARTER_DAYS days come first
+  STARTER_ITEMS_PER_AREA: 6,
+  STARTER_DAYS: 30,
+  // Rows read per area to pick them from
+  STARTER_SCAN_ROWS: 60,
+  // Questions kept per area, and shown on the home page
+  STARTER_QUESTIONS_PER_AREA: 5,
+  STARTER_HOME_COUNT: 4,
+  // Items with no saved questions yet get them in the BACKGROUND (never
+  // while the user waits): at most this many AI calls per client per fill,
+  // and a new fill for the same client at most this often
+  STARTER_NEW_PER_FILL: 6,
+  STARTER_FILL_GAP_MS: 30 * 60 * 1000,
+  // The list of a client is kept this long before it is read again
+  STARTER_CACHE_MS: 10 * 60 * 1000,
+
   // ── Step 5 (understandQuery.js) ────────────────────────────────────────
   // Which row of the prompts table holds the Step 5 instruction for the AI.
   UNDERSTAND_PROMPT_ID: 'dynamic_rag_understand_query_v1',
