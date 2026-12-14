@@ -442,7 +442,8 @@ async function testLibrary() {
   const { AREAS } = require('../modules/dynamicRag/starterQuestions');
   const CL = uuid();
   const NAME_WORDS = new Set(['berger', 'paints', 'nippon', 'paint', 'jsw', 'dulux', 'akzonobel', 'axalta', 'india', 'asian', 'zenith', 'kenya']);
-  const isCommon = (w) => /^[a-z]+$/.test(w) && !NAME_WORDS.has(w);
+  const RARE_WORDS = new Set(['reshape', 'reveal']);   // ordinary words a word list may not know
+  const isCommon = (w) => /^[a-z]+$/.test(w) && !NAME_WORDS.has(w) && !RARE_WORDS.has(w);
   const client = { names: ['Asian Paints', 'Berger Paints', 'JSW Dulux'], companies: [{ name: 'Asian Paints', kind: 'own company' }, { name: 'Berger Paints', kind: 'competitor' }, { name: 'JSW Dulux', kind: 'competitor' }] };
   let rowsByList; let saved; let aiReplies; let aiCalls; let NEWS; let aiGate = Promise.resolve();
   const T = Date.parse('2026-12-14T12:00:00Z');
@@ -512,11 +513,18 @@ async function testLibrary() {
   const NO_DATA = 'What risks does the new plant of Berger Paints bring for dealers?';
   const SHORT = 'Berger plant?';
   const SAME = 'What does the Axalta and AkzoNobel merger mean for Asian Paints?';
+  const RARE = 'How could the AkzoNobel and Axalta merger reshape dealer networks in India?';
+  const NEW_NUMBER = 'What do 45 new coatings plants mean for Asian Paints dealers?';
+  const NEW_NAME_RARE = 'What does the Zenith deal reveal about coatings in India?';
   NEWS.set(NO_DATA, 1);
-  aiReplies = [reply([MAJOR1, HOW_MUCH, WHEN, WHAT_AMOUNT, NEW_NAME, NO_DATA, SHORT, SAME, { question: MAJOR2, items: [1] }, { question: MAJOR3, items: [2] }])];
+  aiReplies = [reply([MAJOR1, HOW_MUCH, WHEN, WHAT_AMOUNT, NEW_NAME, NO_DATA, SHORT, SAME, { question: MAJOR2, items: [1] }, { question: MAJOR3, items: [2] }, RARE, NEW_NUMBER, NEW_NAME_RARE])];
   let made = await lib.makeSet(CL, AREAS, T);
   const why = (q) => (made.checked.find((c) => c.q === q) || {}).why || '';
-  ok(made.kept.map((k) => k.question).sort().join(' | ') === [MAJOR1, MAJOR2, MAJOR3].sort().join(' | '), 'only the major, new, data-backed questions are kept', made.checked);
+  ok(made.kept.map((k) => k.question).sort().join(' | ') === [MAJOR1, MAJOR2, MAJOR3, RARE].sort().join(' | '), 'only the major, new, data-backed questions are kept', made.checked);
+  ok(made.kept.some((k) => k.question === RARE), 'an ordinary word in small letters the word list does not know ("reshape") is not refused', why(RARE));
+  ok(/not typed/.test(why(NEW_NUMBER)), 'a number not in the items is still refused', why(NEW_NUMBER));
+  ok(/not typed/.test(why(NEW_NAME_RARE)) && /zenith/.test(why(NEW_NAME_RARE)) && !/reveal/.test(why(NEW_NAME_RARE)), 'a capitalised name is still refused; only it is named', why(NEW_NAME_RARE));
+  ok(lib.smallLetterWords("How could JSW Paints' move reshape the dealer-led market?").has('reshape') && !lib.smallLetterWords('How could JSW Paints reshape paints?').has('paints'), 'small-letter words: a word also written with a capital is not one');
   ok(/small-fact/.test(why(HOW_MUCH)) && /small-fact/.test(why(WHEN)) && /small-fact/.test(why(WHAT_AMOUNT)), '"how much", "when", "what amount" questions are refused');
   ok(/not typed/.test(why(NEW_NAME)), 'a name not in the items or the client list is refused', why(NEW_NAME));
   ok(/only 1 close news/.test(why(NO_DATA)), 'a question the data cannot answer is refused', why(NO_DATA));

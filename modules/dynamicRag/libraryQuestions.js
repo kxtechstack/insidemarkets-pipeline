@@ -216,7 +216,12 @@ async function makeSet(clientId, areas, now) {
       const shape = shapeProblem(q);
       if (shape) { checked.push({ q, kept: false, why: shape }); continue; }
       if (kept.some((k) => sameQuestion(k.question, q))) { checked.push({ q, kept: false, why: 'the same as another question' }); continue; }
-      const names = checkRewrite('', q, allowed, [], { isCommon: d.isCommon });
+      // 14 Dec VPS: ordinary words the word list does not know ("reveal",
+      // "reshape", "imply") refused good questions. The AI writes names with
+      // capitals, so a word written only in small letters counts as an
+      // ordinary word; capitalised words and numbers are still checked.
+      const small = smallLetterWords(q);
+      const names = checkRewrite('', q, allowed, [], { isCommon: (w) => small.has(String(w).toLowerCase()) || d.isCommon(w) });
       if (!names.ok) { checked.push({ q, kept: false, why: names.problems.join('; ') }); continue; }
       let news = null;
       try { news = await d.newsFor(q, clientId); } catch (e) { news = null; }
@@ -238,6 +243,18 @@ async function makeSet(clientId, areas, now) {
     if (!any) break;
   }
   return { kept: out, why: `${out.length} kept from ${items.length} items of the last ${days} day(s), ${calls} AI call(s)`, days, calls, checked };
+}
+
+/** Words written only in small letters in the question (never with a capital). */
+function smallLetterWords(q) {
+  const small = new Set(); const capital = new Set();
+  for (const raw of String(q || '').match(/[A-Za-z][A-Za-z'-]*/g) || []) {
+    const w = raw.replace(/'s$|'$/i, '').toLowerCase();
+    (raw === raw.toLowerCase() ? small : capital).add(w);
+    w.split(/[-']/).filter(Boolean).forEach((p) => (raw === raw.toLowerCase() ? small : capital).add(p));
+  }
+  capital.forEach((w) => small.delete(w));
+  return small;
 }
 
 // ── 5. Read the saved set; make a new one in the background when old ────
@@ -299,4 +316,4 @@ async function libraryQuestions(clientId, areas, { now = Date.now() } = {}) {
 /** Tests: wait for a running background refresh. */
 async function libraryDone(clientId) { const p = making.get(String(clientId)); if (p) await p; }
 
-module.exports = { libraryQuestions, libraryDone, useLibraryStore, replaces, makeSet, latestItems, groupsOf, readQuestions, shapeProblem, sameQuestion };
+module.exports = { libraryQuestions, libraryDone, useLibraryStore, replaces, smallLetterWords, makeSet, latestItems, groupsOf, readQuestions, shapeProblem, sameQuestion };
