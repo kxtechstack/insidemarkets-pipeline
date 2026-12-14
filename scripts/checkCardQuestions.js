@@ -16,7 +16,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const { createClient } = require('@supabase/supabase-js');
-const { questionsForCard, CARD_Q_MIN_SCORE, CARD_Q_MIN_ALL_NEWS, CARD_Q_MIN_ABOUT } = require('../modules/cardQuestions');
+const { questionsForCard, CARD_Q_MIN_SCORE, CARD_Q_MIN_ALL_NEWS, CARD_Q_MIN_ABOUT, CARD_Q_OWN_MIN_SCORE } = require('../modules/cardQuestions');
 const { TABS } = require('../modules/similarItems');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
@@ -44,7 +44,7 @@ async function randomIds(tab) {
 (async () => {
   const [tabArg, idArg] = process.argv.slice(2);
   if (!CLIENT && !idArg) { console.error('Set DR_TEST_CLIENT_ID in .env, or give a tab and an id.'); process.exit(1); }
-  out(`Bar: question-to-card closeness >= ${CARD_Q_MIN_ABOUT}, and ${CARD_Q_MIN_ALL_NEWS}+ news items with closeness >= ${CARD_Q_MIN_SCORE} (the card's own news counted)`);
+  out(`Bar: question-to-card closeness >= ${CARD_Q_MIN_ABOUT}, and ${CARD_Q_MIN_ALL_NEWS}+ news items with closeness >= ${CARD_Q_MIN_SCORE} (the card's own news counted from ${CARD_Q_OWN_MIN_SCORE})`);
   for (const tab of tabArg ? [tabArg] : TABS) {
     if (!TABS.includes(tab)) { console.error(`Unknown tab ${tab}. Use: ${TABS.join(', ')}`); process.exit(1); }
     const items = idArg ? [{ id: idArg, title: '' }] : await randomIds(tab);
@@ -57,7 +57,7 @@ async function randomIds(tab) {
         if (r.failed) out(`   FAILED: ${r.failed}`);
         for (const c of r.checked || []) {
           const card = c.about !== undefined ? `  [card ${c.about.toFixed(2)}` : '';
-          const data = card ? `${card}${c.count !== undefined ? `, ${c.count} news, best ${c.best.toFixed(2)}` : ''}]` : '';
+          const data = card ? `${card}${c.count !== undefined ? `, ${c.count} news, best ${c.best.toFixed(2)}${c.own ? `, own ${c.own.toFixed(2)}` : ''}` : ''}]` : '';
           out(`   ${c.kept ? 'KEPT   ' : 'dropped'} ${c.q}${data}${c.kept ? '' : `   <- ${c.why}`}`);
         }
         if (!r.failed && !r.questions.length) out('   -> section hidden (no question passed)');

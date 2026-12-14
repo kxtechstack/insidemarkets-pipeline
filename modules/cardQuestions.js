@@ -52,6 +52,10 @@ const CARD_Q_SHOW = 2;                                              // questions
 const CARD_Q_MIN_SCORE = num(process.env.CARD_Q_MIN_SCORE, 0.6);    // how close a news item must be to the question (0.5 let in general news of the same industry)
 const CARD_Q_MIN_NEWS = num(process.env.CARD_Q_MIN_NEWS, 2);        // before 14 Dec: news items needed NOT counting the card's own news (no longer used by the cards)
 const CARD_Q_MIN_ALL_NEWS = num(process.env.CARD_Q_MIN_ALL_NEWS, 1); // close news items needed, the card's OWN news counted too (14 Dec)
+// 14 Dec VPS: a short question against a whole article rarely reaches 0.6, even
+// the card's own article that IS the answer (0.545). The card's own news counts
+// from this closeness (the question is already checked to be about the card).
+const CARD_Q_OWN_MIN_SCORE = num(process.env.CARD_Q_OWN_MIN_SCORE, 0.45);
 const CARD_Q_MIN_ABOUT = num(process.env.CARD_Q_MIN_ABOUT, 0.4);    // how close the question must be to the CARD itself (2nd check: 0.4 keeps on-topic, drops drift)
 const SUMMARY_CHARS = 1500;                                         // card text given to the AI
 const Q_MIN_CHARS = 15;
@@ -240,6 +244,17 @@ async function newsFor(vector, clientId, ownArticles = new Set()) {
   return { count: close.size, best };
 }
 
+/** The best closeness of the card's OWN news to the question (0 when none is known). */
+async function ownNewsScore(vector, clientId, ownArticles) {
+  const own = [...(ownArticles || [])];
+  if (!own.length) return 0;
+  const base = { key: 'client_id', match: { value: clientId } };
+  // policy / sustainability / market / outlook: article ids; Competitive Radar: the point ids
+  let hits = await qdrant.search(NEWS_COLLECTION, { vector, limit: 5, filter: { must: [base, { key: 'article_id', match: { any: own } }] } }).catch(() => []);
+  if (!hits.length) hits = await qdrant.search(NEWS_COLLECTION, { vector, limit: 5, filter: { must: [base, { has_id: own }] } }).catch(() => []);
+  return hits.reduce((m, h) => Math.max(m, h.score || 0), 0);
+}
+
 /**
  * Make, check and pick the questions for one card.
  * @returns { questions, checked: [{ q, kept, why, count, best }], failed? }
@@ -255,24 +270,30 @@ async function makeQuestions(tab, card) {
     const qVec = await embed(q);
     const about = Math.max(dot(qVec, cardVec), dot(qVec, titleVec));
     // the news search only for a question about this card; the card's own news counts too
-    const news = about >= CARD_Q_MIN_ABOUT ? await newsFor(qVec, card.clientId) : null;
-    return { q, about, news };
+    const [news, own] = about >= CARD_Q_MIN_ABOUT
+      ? await Promise.all([newsFor(qVec, card.clientId), ownNewsScore(qVec, card.clientId, card.ownArticles)])
+      : [null, 0];
+    return { q, about, news, own };
   }));
   return pickQuestions(looks, card, client);
 }
 
 /**
  * The checks and the pick, from the looked-up closeness and news (no database, no AI).
- * @param looks [{ q, about, news: { count, best } | null }] in the AI's order
+ * @param looks [{ q, about, news: { count, best } | null, own }] in the AI's order
+ *   own = the best closeness of the card's own news (counted from CARD_Q_OWN_MIN_SCORE)
  */
 function pickQuestions(looks, card, client) {
   const checked = [];
   const passed = [];
-  for (const { q, about, news } of looks) {
+  for (const { q, about, news: found, own = 0 } of looks) {
     const why = shapeProblem(q, card, client, passed.map((p) => p.q));
     if (why) { checked.push({ q, kept: false, why }); continue; }
     // 1st check: the question must be about THIS card (the AI sometimes drifts to another topic)
-    if (about < CARD_Q_MIN_ABOUT || !news) { checked.push({ q, kept: false, why: 'not about this card', about }); continue; }
+    if (about < CARD_Q_MIN_ABOUT || !found) { checked.push({ q, kept: false, why: 'not about this card', about }); continue; }
+    // the card's own news below the general bar but above CARD_Q_OWN_MIN_SCORE counts once more
+    const ownExtra = own >= CARD_Q_OWN_MIN_SCORE && own < CARD_Q_MIN_SCORE ? 1 : 0;
+    const news = { count: found.count + ownExtra, best: Math.max(found.best, own >= CARD_Q_OWN_MIN_SCORE ? own : 0), own };
     // 2nd check: the client's news must hold the answer
     if (news.count < CARD_Q_MIN_ALL_NEWS) {
       checked.push({ q, kept: false, why: `only ${news.count} close news item(s) in the data (the card's own news counted)`, about, ...news });
@@ -334,7 +355,7 @@ function registerCardQuestionsRoute(app) {
 }
 
 module.exports = {
-  registerCardQuestionsRoute, questionsForCard, readQuestions, CARD_Q_MIN_SCORE, CARD_Q_MIN_NEWS, CARD_Q_MIN_ALL_NEWS, CARD_Q_MIN_ABOUT,
+  registerCardQuestionsRoute, questionsForCard, readQuestions, CARD_Q_MIN_SCORE, CARD_Q_MIN_NEWS, CARD_Q_MIN_ALL_NEWS, CARD_Q_MIN_ABOUT, CARD_Q_OWN_MIN_SCORE,
   pickQuestions,                                // the checks and the pick (tests)
   readCard,                                     // the open card (scripts/checkCardNews.js)
   TABLES, cardTextOf, stampOf, readSavedMany,   // used by the DI chat's starter questions

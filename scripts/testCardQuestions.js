@@ -28,6 +28,20 @@ ok(r.questions.length === 2, 'a card with only its own article now gets question
 const why = (q) => (r.checked.find((c) => c.q === q) || {}).why || '';
 ok(/only 0 close news/.test(why('Which customs exemption conditions were disputed in the sealants case?')), 'a question no news answers is still dropped', r.checked);
 
+console.log('\nThe card\'s own article below the general bar (14 Dec VPS: 0.545 < 0.6)');
+ok(cq.CARD_Q_OWN_MIN_SCORE === 0.45 && cq.CARD_Q_OWN_MIN_SCORE < cq.CARD_Q_MIN_SCORE, 'the own-news bar is lower than the general bar', [cq.CARD_Q_OWN_MIN_SCORE, cq.CARD_Q_MIN_SCORE]);
+r = cq.pickQuestions([
+  { q: 'What did the customs tribunal rule on Chinese silicone sealants?', about: 0.81, news: news(0, 0), own: 0.545 },
+  { q: 'Which sealant importers lost their duty exemption claims?', about: 0.7, news: news(0, 0), own: 0.40 },
+], card, client);
+ok(r.questions.join() === 'What did the customs tribunal rule on Chinese silicone sealants?', 'own article at 0.545 counts; own article at 0.40 does not', r.checked);
+r = cq.pickQuestions([{ q: 'What did the customs tribunal rule on Chinese silicone sealants?', about: 0.81, news: news(0, 0), own: 0.545 }], card, client);
+ok(r.checked[0].count === 1 && Math.abs(r.checked[0].best - 0.545) < 1e-9, 'counted once, its closeness used to rank', r.checked);
+r = cq.pickQuestions([{ q: 'What did the customs tribunal rule on Chinese silicone sealants?', about: 0.81, news: news(1, 0.7), own: 0.7 }], card, client);
+ok(r.checked[0].count === 1, 'own article above the general bar is not counted twice', r.checked);
+r = cq.pickQuestions([{ q: 'Which rules changed for coatings exports to Kenya last year?', about: 0.2, news: news(0, 0), own: 0.9 }], card, client);
+ok(/not about this card/.test(r.checked[0].why), 'a question not about the card is dropped even with a close own article', r.checked);
+
 console.log('\nThe other checks stay');
 r = cq.pickQuestions([
   { q: 'Which rules changed for coatings exports to Kenya last year?', about: 0.2, news: news(3) },
