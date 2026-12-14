@@ -31,7 +31,7 @@ const iso = (daysAgo) => new Date(NOW - daysAgo * DAY).toISOString();
 // ── A fake client with items in every area ───────────────────────────────
 const C1 = uuid(); const C2 = uuid();
 const BASE = { policy: 'policy_signals', sustainability: 'sustainability_signals', market: 'market_insights', outlook: 'trend_clusters', competitor: 'competitor_changes' };
-let tables; let saved; let calls; let broken; let makeFails;
+let tables; let saved; let calls; let broken; let makeFails; let makeGate = null;
 
 function item(tab, title, extra = {}) {
   const id = uuid();
@@ -63,6 +63,7 @@ const fakeStore = {
   async savedMany(tab, ids) { const m = new Map(); ids.forEach((i) => saved[tab].has(i) && m.set(i, saved[tab].get(i))); return m; },
   async makeFor(tab, id) {
     calls.make.push(`${tab}:${id}`);
+    if (makeGate) await makeGate;
     if (makeFails) throw new Error('AI down');
     const row = tables[BASE[tab]].find((r) => String(r.id) === id);
     saveQ(tab, row, [`What else is happening around ${row.title}?`]);
@@ -80,6 +81,7 @@ function reset() {
   calls = { list: 0, make: [] };
   broken = new Set();
   makeFails = false;
+  makeGate = null;
   useStarterStore(fakeStore);
 }
 const quiet = (fn) => async (...a) => { const w = console.warn; console.warn = () => {}; try { return await fn(...a); } finally { console.warn = w; } };
@@ -184,6 +186,34 @@ async function main() {
     lib = await starterQuestions(C1, 'library', { now: NOW });
     await fillDone(C1);
     ok(Array.isArray(lib) && lib.length === 0, 'AI down: empty list, no error');
+
+    console.log('\nCard questions made ahead while the library is used (14 Dec)');
+    reset();
+    const LIB_ROWS = [{ id: 'l1', batch_id: 'b1', question: 'What does coatings consolidation mean for Asian Paints?', area: 'market', category: 'Market Dynamics', item_ids: [], sort_order: 0, created_at: new Date(NOW).toISOString() }];
+    useLibraryStore({ async savedSet() { return LIB_ROWS; }, async saveSet() {} }, NO_ITEMS);
+    const ahead1 = item('policy', 'Customs rule on sealants', { module_id: '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960', impact_level: 'High', source_published_date: iso(1) });
+    const ahead3 = item('sustainability', 'Plant runs on solar power', { source_published_date: iso(1) });
+    saveQ('sustainability', ahead3, ['Which paint makers are moving plants to solar power?']);
+    let openGate; makeGate = new Promise((res) => { openGate = res; });   // a slow AI
+    lib = await Promise.race([starterQuestions(C1, 'library', { now: NOW }), new Promise((res) => setTimeout(() => res('waited'), 300))]);
+    ok(Array.isArray(lib) && lib.length === 1 && lib[0].question === LIB_ROWS[0].question, 'the library is shown at once, never waits for the cards being made', lib);
+    openGate(); makeGate = null;
+    await fillDone(C1);
+    ok(calls.make.join() === `policy:${ahead1.id}`, 'the top card without questions gets them made in the background; a card with valid questions is left alone', calls.make);
+    const aheadReads = calls.list;
+    await starterQuestions(C1, 'library', { now: NOW + 1000 });
+    await fillDone(C1);
+    ok(calls.list === aheadReads && calls.make.length === 1, 'looked at once per STARTER_FILL_GAP_MS per client (no reads on every page load)', { reads: calls.list - aheadReads });
+    const ahead2 = item('policy', 'New rule on paint labels', { module_id: '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960', impact_level: 'High', source_published_date: iso(1) });
+    await starterQuestions(C1, 'library', { now: NOW + cfg.STARTER_FILL_GAP_MS + 2000 });
+    await fillDone(C1);
+    ok(calls.make.includes(`policy:${ahead2.id}`), 'a new card is made ahead after STARTER_FILL_GAP_MS', calls.make);
+    reset(); makeFails = true;
+    item('policy', 'Rule while the AI is down', { module_id: '777a2b2e-8bb2-44ef-a4f2-1c0c1e03b960', source_published_date: iso(1) });
+    lib = await starterQuestions(C1, 'library', { now: NOW });
+    await fillDone(C1);
+    ok(lib.length === 1, 'AI down while making ahead: the library still shows, no error');
+    useLibraryStore(EMPTY_LIBRARY, NO_ITEMS);
 
     console.log('\nOnly this client, every area on its own');
     reset();

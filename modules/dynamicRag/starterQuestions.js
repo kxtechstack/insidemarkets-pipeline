@@ -100,8 +100,9 @@ const db = () => store || realStore();
 
 const cache = new Map();   // clientId -> { at, list }
 const fills = new Map();   // clientId -> { running, lastAt }
+const prefills = new Map();   // clientId -> { at, done }  (the card questions made ahead, 14 Dec)
 /** Tests: forget every kept list and fill. */
-function resetStarterQuestions() { cache.clear(); fills.clear(); }
+function resetStarterQuestions() { cache.clear(); fills.clear(); prefills.clear(); }
 
 // ── 1. The items of one area, newest important first ──────────────────────
 function pickItems(rows, now) {
@@ -156,6 +157,30 @@ function startFill(clientId, needsByArea, now) {
       }
     }
   })().finally(() => { f.running = false; cache.delete(clientId); });
+  return true;
+}
+
+// 14 Dec (Sneha): "Explore Decision Intelligence" on a card waited for the AI
+// the first time the card was opened. The newest important cards of every tab
+// get their questions made AHEAD, in the background, the same way as above
+// (at most STARTER_NEW_PER_FILL AI calls, cards without valid questions only),
+// looked at once per STARTER_FILL_GAP_MS per client. Started when the
+// suggested questions are read (the landing page and the chat page).
+function prefillCards(clientId, now) {
+  const last = prefills.get(clientId);
+  if (last && now - last.at < STARTER_FILL_GAP_MS) return false;
+  const p = { at: now, done: null };
+  prefills.set(clientId, p);
+  p.done = (async () => {
+    const needsByArea = [];
+    for (const area of AREAS) {
+      try { needsByArea.push((await areaQuestions(area, clientId, now)).needs); } catch (e) {
+        console.warn(`[StarterQuestions] ${area.label}: cards not looked at (${e.message})`);
+        needsByArea.push([]);
+      }
+    }
+    startFill(clientId, needsByArea, now);
+  })().catch((e) => console.warn(`[StarterQuestions] cards not made ahead (${e.message})`));
   return true;
 }
 
@@ -238,6 +263,7 @@ async function starterQuestions(clientId, surface = 'library', { now = Date.now(
     console.warn(`[StarterQuestions] library not read (${e.message})`);
   }
   if (library.length) {
+    prefillCards(clientId, now);   // not awaited: the screen never waits
     const list = library.map((q, n) => ({
       id: q.id || `library:${n}`, category: q.category, title: '', question: q.question, description: null,
       icon_name: q.area, area: q.area, item_id: (q.item_ids || [])[0] || null,
@@ -259,7 +285,10 @@ async function starterQuestions(clientId, surface = 'library', { now = Date.now(
 }
 
 /** Tests: wait for a running background fill of a client. */
-async function fillDone(clientId) { const f = fills.get(clientId); if (f && f.done) await f.done; }
+async function fillDone(clientId) {
+  const p = prefills.get(clientId); if (p && p.done) await p.done;
+  const f = fills.get(clientId); if (f && f.done) await f.done;
+}
 
 /** The rows of one area as its tab lists them (used by libraryQuestions.js). */
 function listRowsOf(area, clientId, limit) { return db().listRows(area, String(clientId), limit); }

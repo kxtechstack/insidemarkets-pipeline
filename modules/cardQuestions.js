@@ -17,8 +17,12 @@
  *        - shape: ends with ?, not too short / long, does not name our client,
  *          not a copy of the card title, not the same as another question
  *        - DATA: the client's news is searched by meaning for the question;
- *          kept only when at least CARD_Q_MIN_NEWS different news items are
- *          close (score >= CARD_Q_MIN_SCORE). So the DI chat can answer it.
+ *          kept only when at least CARD_Q_MIN_ALL_NEWS news items are close
+ *          (score >= CARD_Q_MIN_SCORE), the card's OWN news counted too
+ *          (14 Dec: not counting it hid 48% of the cards; a card with one
+ *          article had no question at all). So the DI chat can answer it.
+ *        The checks of all questions run at the same time (14 Dec: one after
+ *        another took about 6 s while the user waited).
  *   6. The best 2 are saved with the stamp. None passed -> saved as "none"
  *      (section hidden, no new AI call until the card changes).
  *      AI down / prompt missing -> nothing saved, section hidden, tried again next open.
@@ -46,7 +50,8 @@ const NEWS_COLLECTION = process.env.POLICY_QDRANT_COLLECTION || 'policy_articles
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const CARD_Q_SHOW = 2;                                              // questions on screen
 const CARD_Q_MIN_SCORE = num(process.env.CARD_Q_MIN_SCORE, 0.6);    // how close a news item must be to the question (0.5 let in general news of the same industry)
-const CARD_Q_MIN_NEWS = num(process.env.CARD_Q_MIN_NEWS, 2);        // how many such news items are needed, NOT counting the card's own news
+const CARD_Q_MIN_NEWS = num(process.env.CARD_Q_MIN_NEWS, 2);        // before 14 Dec: news items needed NOT counting the card's own news (no longer used by the cards)
+const CARD_Q_MIN_ALL_NEWS = num(process.env.CARD_Q_MIN_ALL_NEWS, 1); // close news items needed, the card's OWN news counted too (14 Dec)
 const CARD_Q_MIN_ABOUT = num(process.env.CARD_Q_MIN_ABOUT, 0.4);    // how close the question must be to the CARD itself (2nd check: 0.4 keeps on-topic, drops drift)
 const SUMMARY_CHARS = 1500;                                         // card text given to the AI
 const Q_MIN_CHARS = 15;
@@ -243,22 +248,34 @@ async function makeQuestions(tab, card) {
   const client = await clientName(card.clientId);
   const made = await writeCandidates(tab, card, client);
   if (made.failed) return { questions: [], checked: [], failed: made.failed };
+  // the card as text, and its title alone: a long or odd summary can hide what the card is about
+  const [cardVec, titleVec] = await Promise.all([embed(`${card.title}. ${card.summary.slice(0, 600)}`), embed(card.title)]);
+  // every question looked up at the same time (an error stops the whole card, as before: nothing is saved)
+  const looks = await Promise.all(made.questions.map(async (q) => {
+    const qVec = await embed(q);
+    const about = Math.max(dot(qVec, cardVec), dot(qVec, titleVec));
+    // the news search only for a question about this card; the card's own news counts too
+    const news = about >= CARD_Q_MIN_ABOUT ? await newsFor(qVec, card.clientId) : null;
+    return { q, about, news };
+  }));
+  return pickQuestions(looks, card, client);
+}
+
+/**
+ * The checks and the pick, from the looked-up closeness and news (no database, no AI).
+ * @param looks [{ q, about, news: { count, best } | null }] in the AI's order
+ */
+function pickQuestions(looks, card, client) {
   const checked = [];
   const passed = [];
-  // the card as text, and its title alone: a long or odd summary can hide what the card is about
-  const cardVec = await embed(`${card.title}. ${card.summary.slice(0, 600)}`);
-  const titleVec = await embed(card.title);
-  for (const q of made.questions) {
+  for (const { q, about, news } of looks) {
     const why = shapeProblem(q, card, client, passed.map((p) => p.q));
     if (why) { checked.push({ q, kept: false, why }); continue; }
-    const qVec = await embed(q);
     // 1st check: the question must be about THIS card (the AI sometimes drifts to another topic)
-    const about = Math.max(dot(qVec, cardVec), dot(qVec, titleVec));
-    if (about < CARD_Q_MIN_ABOUT) { checked.push({ q, kept: false, why: 'not about this card', about }); continue; }
+    if (about < CARD_Q_MIN_ABOUT || !news) { checked.push({ q, kept: false, why: 'not about this card', about }); continue; }
     // 2nd check: the client's news must hold the answer
-    const news = await newsFor(qVec, card.clientId, card.ownArticles);
-    if (news.count < CARD_Q_MIN_NEWS) {
-      checked.push({ q, kept: false, why: `only ${news.count} other close news item(s) in the data`, about, ...news });
+    if (news.count < CARD_Q_MIN_ALL_NEWS) {
+      checked.push({ q, kept: false, why: `only ${news.count} close news item(s) in the data (the card's own news counted)`, about, ...news });
       continue;
     }
     passed.push({ q, about, ...news });
@@ -317,7 +334,8 @@ function registerCardQuestionsRoute(app) {
 }
 
 module.exports = {
-  registerCardQuestionsRoute, questionsForCard, readQuestions, CARD_Q_MIN_SCORE, CARD_Q_MIN_NEWS, CARD_Q_MIN_ABOUT,
+  registerCardQuestionsRoute, questionsForCard, readQuestions, CARD_Q_MIN_SCORE, CARD_Q_MIN_NEWS, CARD_Q_MIN_ALL_NEWS, CARD_Q_MIN_ABOUT,
+  pickQuestions,                                // the checks and the pick (tests)
   TABLES, cardTextOf, stampOf, readSavedMany,   // used by the DI chat's starter questions
   embed, newsFor,                               // used by the DI chat's suggested next questions (the same data check)
 };

@@ -16,7 +16,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const { createClient } = require('@supabase/supabase-js');
-const { questionsForCard, CARD_Q_MIN_SCORE, CARD_Q_MIN_NEWS, CARD_Q_MIN_ABOUT } = require('../modules/cardQuestions');
+const { questionsForCard, CARD_Q_MIN_SCORE, CARD_Q_MIN_ALL_NEWS, CARD_Q_MIN_ABOUT } = require('../modules/cardQuestions');
 const { TABS } = require('../modules/similarItems');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
@@ -44,7 +44,7 @@ async function randomIds(tab) {
 (async () => {
   const [tabArg, idArg] = process.argv.slice(2);
   if (!CLIENT && !idArg) { console.error('Set DR_TEST_CLIENT_ID in .env, or give a tab and an id.'); process.exit(1); }
-  out(`Bar: question-to-card closeness >= ${CARD_Q_MIN_ABOUT}, and ${CARD_Q_MIN_NEWS}+ news items with closeness >= ${CARD_Q_MIN_SCORE}`);
+  out(`Bar: question-to-card closeness >= ${CARD_Q_MIN_ABOUT}, and ${CARD_Q_MIN_ALL_NEWS}+ news items with closeness >= ${CARD_Q_MIN_SCORE} (the card's own news counted)`);
   for (const tab of tabArg ? [tabArg] : TABS) {
     if (!TABS.includes(tab)) { console.error(`Unknown tab ${tab}. Use: ${TABS.join(', ')}`); process.exit(1); }
     const items = idArg ? [{ id: idArg, title: '' }] : await randomIds(tab);
