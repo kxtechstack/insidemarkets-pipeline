@@ -230,6 +230,20 @@ function homePick(list, now) {
 async function starterQuestions(clientId, surface = 'library', { now = Date.now() } = {}) {
   if (!clientId) return [];
   clientId = String(clientId);
+  // 14 Dec (Sneha): the library is made from the client's LATEST news
+  // (libraryQuestions.js, major questions, saved in dr_library_questions).
+  // The card questions below are used only while no such set is saved yet.
+  let library = [];
+  try { library = await require('./libraryQuestions').libraryQuestions(clientId, AREAS, { now }); } catch (e) {
+    console.warn(`[StarterQuestions] library not read (${e.message})`);
+  }
+  if (library.length) {
+    const list = library.map((q, n) => ({
+      id: q.id || `library:${n}`, category: q.category, title: '', question: q.question, description: null,
+      icon_name: q.area, area: q.area, item_id: (q.item_ids || [])[0] || null,
+    }));
+    return surface === 'home' ? homePick(list, now) : list;
+  }
   let kept = cache.get(clientId);
   if (!kept || now - kept.at > STARTER_CACHE_MS) {
     try {
@@ -247,4 +261,7 @@ async function starterQuestions(clientId, surface = 'library', { now = Date.now(
 /** Tests: wait for a running background fill of a client. */
 async function fillDone(clientId) { const f = fills.get(clientId); if (f && f.done) await f.done; }
 
-module.exports = { starterQuestions, useStarterStore, resetStarterQuestions, fillDone, pickItems, AREAS };
+/** The rows of one area as its tab lists them (used by libraryQuestions.js). */
+function listRowsOf(area, clientId, limit) { return db().listRows(area, String(clientId), limit); }
+
+module.exports = { starterQuestions, useStarterStore, resetStarterQuestions, fillDone, pickItems, listRowsOf, AREAS };

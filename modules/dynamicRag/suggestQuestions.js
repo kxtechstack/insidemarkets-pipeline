@@ -205,17 +205,28 @@ async function dataFor(q, clientId, names, deps) {
   }
 }
 
-/** Starter questions not already asked (and not already kept). */
-async function startersFor(clientId, notThese, n, deps) {
+/**
+ * Starter questions not already asked (and not already kept).
+ * 14 Dec (Sneha): after "hi" and then "thanks" the same 3 came twice. So the
+ * ones already SUGGESTED in this chat are left out too, and the list is read
+ * from a different place for each reply (offset = the number of questions so
+ * far). Only when every starter was already suggested may they come again.
+ */
+async function startersFor(clientId, notThese, n, deps, { shownBefore = [], offset = 0 } = {}) {
   if (n <= 0) return [];
   let list = [];
   try { list = await deps.starters(clientId); } catch (e) { list = []; }
+  const qs = list.map((s) => s && s.question).filter(Boolean);
+  if (!qs.length) return [];
+  const start = offset % qs.length;
+  const turned = [...qs.slice(start), ...qs.slice(0, start)];
   const out = [];
-  for (const s of list) {
-    if (out.length >= n) break;
-    const q = s && s.question;
-    if (!q || sameAsAny(q, [...notThese, ...out])) continue;
-    out.push(q);
+  for (const avoidShown of [true, false]) {
+    for (const q of turned) {
+      if (out.length >= n) break;
+      if (sameAsAny(q, [...notThese, ...out]) || (avoidShown && sameAsAny(q, shownBefore))) continue;
+      out.push(q);
+    }
   }
   return out;
 }
@@ -241,6 +252,10 @@ async function suggestionsFor(who, conversationId, requestId, deps = {}) {
   const latest = turns.find((t) => t.request_id === requestId);
   if (!latest) return none('the question of this reply was not found');
   const asked = askedIn(turns);
+  // suggestions already shown under earlier replies of this chat
+  const shownBefore = upTo.filter((r) => r.role === 'assistant' && r.id !== reply.id && Array.isArray(r.suggestions))
+    .flatMap((r) => r.suggestions.map((x) => x && x.question)).filter(Boolean);
+  const starterOpts = { shownBefore, offset: upTo.filter((r) => r.role === 'user').length };
   const realAnswer = latest.status === 'answered' && latest.answer && !(latest.state && latest.state.about_answer);
 
   const finish = async (questions, why, checked = [], save = true) => {
@@ -253,7 +268,7 @@ async function suggestionsFor(who, conversationId, requestId, deps = {}) {
   };
 
   if (!realAnswer) {
-    const qs = await startersFor(who.clientId, asked, SUGGEST_SHOW, d);
+    const qs = await startersFor(who.clientId, asked, SUGGEST_SHOW, d, starterOpts);
     return finish(qs.map((question) => ({ question, kind: 'starter' })), `not an answer (${latest.status || 'reply'}): starter questions`, [], qs.length > 0);
   }
 
@@ -303,7 +318,7 @@ async function suggestionsFor(who, conversationId, requestId, deps = {}) {
 
   let fill = [];
   if (kept.length < SUGGEST_MIN_SHOW) {
-    fill = (await startersFor(who.clientId, [...asked, ...kept.map((k) => k.question)], SUGGEST_SHOW - kept.length, d))
+    fill = (await startersFor(who.clientId, [...asked, ...kept.map((k) => k.question)], SUGGEST_SHOW - kept.length, d, starterOpts))
       .map((question) => ({ question, kind: 'starter' }));
   }
   const questions = [...kept, ...fill];

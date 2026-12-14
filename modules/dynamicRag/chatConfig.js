@@ -113,6 +113,26 @@ module.exports = {
   STARTER_FILL_GAP_MS: 30 * 60 * 1000,
   // The list of a client is kept this long before it is read again
   STARTER_CACHE_MS: 10 * 60 * 1000,
+  // ── The Question Library from the latest news (libraryQuestions.js) ──
+  // 14 Dec (Sneha): questions from the client's newest items of all areas;
+  // the last 24 hours, widened a day at a time while there are fewer than
+  // LIBRARY_MIN_ITEMS items (at most LIBRARY_MAX_DAYS). Major questions only.
+  // Saved in public.dr_library_questions; made again in the background when
+  // older than LIBRARY_REFRESH_MS.
+  LIBRARY_PROMPT_ID: 'dynamic_rag_library_questions_v1',
+  LIBRARY_SIZE: 30,                 // the screen shows them in 2 columns of 15
+  LIBRARY_MIN_ITEMS: 30,
+  LIBRARY_MAX_DAYS: 7,
+  LIBRARY_ITEMS_PER_CALL: 10,       // items per AI call (areas mixed)
+  LIBRARY_MAX_CALLS: 6,             // AI calls per new set
+  LIBRARY_MIN_NEWS: 2,              // close client news items needed (card question closeness)
+  LIBRARY_REFRESH_MS: 24 * 60 * 60 * 1000,   // 14 Dec (Sneha): once a day is enough (fewer AI calls)
+  LIBRARY_MIN_REPLACE: 10,          // a new set replaces a saved one only with at least this many questions (or as many as the saved one) ...
+  LIBRARY_MAX_KEEP_MS: 3 * 24 * 60 * 60 * 1000, // ... unless the saved one is older than this
+  LIBRARY_TIMEOUT_MS: 30000,
+  LIBRARY_MIN_CHARS: 25,
+  LIBRARY_MAX_WORDS: 22,
+  LIBRARY_ITEM_CHARS: 300,          // summary characters per item given to the AI
   // ── Suggested next questions under a reply (suggestQuestions.js) ──────
   // Same switch (DR_SUGGESTIONS=on). Asked for by the screen AFTER the reply
   // shows; saved with the reply (payload.suggestions).

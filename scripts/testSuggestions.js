@@ -84,8 +84,16 @@ function reset() {
 }
 const quiet = (fn) => async (...a) => { const w = console.warn; console.warn = () => {}; try { return await fn(...a); } finally { console.warn = w; } };
 
+// The library from the latest news (libraryQuestions.js): empty in the starter
+// tests below, so they test the card-question path; tested on its own after.
+const { useLibraryStore } = require('../modules/dynamicRag/libraryQuestions');
+const EMPTY_LIBRARY = { async savedSet() { return []; }, async saveSet() {} };
+const NO_ITEMS = { listRows: async () => [], cardText: () => ({ title: '', summary: '' }), getPrompt: async () => null };
+
 async function main() {
   const warn = console.warn; console.warn = () => {};
+  const log = console.log;
+  useLibraryStore(EMPTY_LIBRARY, NO_ITEMS);
   try {
     console.log('\nPicking the items of an area');
     const rows = [
@@ -241,6 +249,8 @@ async function main() {
     useHistoryStore(null);
 
     await testNextQuestions();
+    console.log = (...a) => { if (!String(a[0]).startsWith('[LibraryQuestions]')) log(...a); };
+    try { await testLibrary(); } finally { console.log = log; }
   } finally {
     console.warn = warn;
   }
@@ -358,8 +368,8 @@ async function testNextQuestions() {
   fresh();
   aiReply = JSON.stringify({ questions: [GOOD1, NO_DATA] });
   r = await suggestionsFor(who, CHAT, 'r2', deps);
-  ok(qs(r).join(' | ') === `answer:${GOOD1} | starter:Which paint firms raised prices in India recently? | starter:Which regulators reviewed the coatings merger?`,
-    '1 from the answer + 2 starter questions (one already asked is skipped)', qs(r));
+  ok(qs(r).join(' | ') === `answer:${GOOD1} | starter:Which regulators reviewed the coatings merger? | starter:Where are decorative coatings companies expanding capacity?`,
+    '1 from the answer + 2 starter questions (read from place 2: 2 questions asked so far)', qs(r));
 
   fresh();
   aiThrows = true;
@@ -382,9 +392,16 @@ async function testNextQuestions() {
   console.log('\nAfter a question asked back, a greeting or a refusal');
   fresh();
   r = await suggestionsFor(who, CHAT, 'r1', deps);
-  ok(qs(r).join(' | ') === 'starter:Which paint firms raised prices in India recently? | starter:Which regulators reviewed the coatings merger? | starter:Where are decorative coatings companies expanding capacity?',
-    '3 starter questions, not one already asked', qs(r));
+  ok(qs(r).join(' | ') === 'starter:Which regulators reviewed the coatings merger? | starter:Where are decorative coatings companies expanding capacity? | starter:Which ESG ratings did paint companies receive this year?',
+    '3 starter questions, not one already asked (read from place 1)', qs(r));
   ok(aiCalls === 0 && savedTo.join() === 'a1', 'no AI call; saved with that reply');
+
+  fresh();
+  rows[0].status = 'reject';   // "thanks" after "hi": not the same 3 again
+  rows[2].suggestions = [{ question: 'Which regulators reviewed the coatings merger?' }, { question: 'Where are decorative coatings companies expanding capacity?' }, { question: 'Which ESG ratings did paint companies receive this year?' }];
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(r.questions[0].question === 'Which paint firms raised prices in India recently?' && r.questions.length === 3,
+    'starters already suggested in this chat come last (only when nothing else is left)', qs(r));
 
   fresh();
   rows[0].turn = { ...rows[0].turn, about_answer: true };
@@ -414,6 +431,160 @@ async function testNextQuestions() {
   ok(code === 'CONVERSATION_NOT_FOUND', 'the route: a bad chat id = the same refusal', code);
   useHistoryStore(null);
   useSuggestStore(null);
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════
+// The Question Library from the latest news (libraryQuestions.js)
+// ═════════════════════════════════════════════════════════════════════════
+async function testLibrary() {
+  const lib = require('../modules/dynamicRag/libraryQuestions');
+  const { AREAS } = require('../modules/dynamicRag/starterQuestions');
+  const CL = uuid();
+  const NAME_WORDS = new Set(['berger', 'paints', 'nippon', 'paint', 'jsw', 'dulux', 'akzonobel', 'axalta', 'india', 'asian', 'zenith', 'kenya']);
+  const isCommon = (w) => /^[a-z]+$/.test(w) && !NAME_WORDS.has(w);
+  const client = { names: ['Asian Paints', 'Berger Paints', 'JSW Dulux'], companies: [{ name: 'Asian Paints', kind: 'own company' }, { name: 'Berger Paints', kind: 'competitor' }, { name: 'JSW Dulux', kind: 'competitor' }] };
+  let rowsByList; let saved; let aiReplies; let aiCalls; let NEWS; let aiGate = Promise.resolve();
+  const T = Date.parse('2026-12-14T12:00:00Z');
+  const hoursAgo = (h) => new Date(T - h * 3600 * 1000).toISOString();
+  function add(tab, title, hours, summary = '') {
+    const area = AREAS.find((a) => a.tab === tab);
+    const row = { id: uuid(), client_id: CL, title, summary: summary || `${title}.`, published_date: hoursAgo(hours) };
+    (rowsByList[area.list] = rowsByList[area.list] || []).push(row);
+    return row;
+  }
+  const libStore = {
+    async savedSet() { return saved.slice().sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); },
+    async saveSet(clientId, batchId, rows) {
+      const at = new Date(T).toISOString();
+      rows.forEach((r, i) => saved.push({ ...r, id: uuid(), batch_id: batchId, sort_order: i, created_at: at }));
+      saved = saved.filter((r) => r.batch_id === batchId);
+    },
+  };
+  const libDeps = {
+    listRows: async (area) => (rowsByList[area.list] || []).slice(),
+    cardText: (r) => ({ title: r.title, summary: r.summary }),
+    getPrompt: async () => 'PROMPT',
+    askAI: async () => { aiCalls += 1; await aiGate; const r = aiReplies.shift(); if (r instanceof Error) throw r; return r || '{"questions": []}'; },
+    isCommon,
+    loadClient: async () => client,
+    newsFor: async (q) => ({ count: NEWS.has(q) ? NEWS.get(q) : 3, best: 0.7 }),
+  };
+  function fresh() { rowsByList = {}; saved = []; aiReplies = []; aiCalls = 0; NEWS = new Map(); lib.useLibraryStore(libStore, libDeps); }
+  const reply = (list) => JSON.stringify({ questions: list.map((q) => (typeof q === 'string' ? { question: q, items: [1] } : q)) });
+
+  console.log('\nLibrary: the latest items, widened a day at a time');
+  fresh();
+  for (let i = 0; i < 5; i++) add('policy', `Policy today ${i}`, 2 + i);
+  for (let i = 0; i < 10; i++) add('market', `Market yesterday ${i}`, 30 + i);
+  for (let i = 0; i < 30; i++) add('competitor', `Competitor older ${i}`, 50 + i * 0.5);
+  let li = await lib.latestItems(CL, AREAS, T, libDeps);
+  ok(li.days === 3, `too few in 1 and 2 days (5, 15 < ${cfg.LIBRARY_MIN_ITEMS}): 3 days`, li.days);
+  ok(li.items[0].title === 'Policy today 0', 'newest first');
+  fresh();
+  for (let i = 0; i < 80; i++) add('policy', `Policy today ${i}`, 1 + i * 0.25);
+  li = await lib.latestItems(CL, AREAS, T, libDeps);
+  ok(li.days === 1, 'enough today: today only', li.days);
+  ok(li.items.length === cfg.LIBRARY_ITEMS_PER_CALL * cfg.LIBRARY_MAX_CALLS, 'at most LIBRARY_ITEMS_PER_CALL x LIBRARY_MAX_CALLS items', li.items.length);
+  fresh();
+  for (let i = 0; i < 4; i++) add('policy', `Policy ${i}`, 24 * 6 + i);
+  add('policy', 'Too old', 24 * 9);
+  li = await lib.latestItems(CL, AREAS, T, libDeps);
+  ok(li.days === cfg.LIBRARY_MAX_DAYS && li.items.length === 4, `little data: at most LIBRARY_MAX_DAYS (${cfg.LIBRARY_MAX_DAYS}) days back`, { days: li.days, n: li.items.length });
+  fresh();
+  const d1 = add('policy', 'Dup item', 1); d1.is_duplicate = true;
+  li = await lib.latestItems(CL, AREAS, T, libDeps);
+  ok(li.items.length === 0, 'duplicates are left out');
+  const groups = lib.groupsOf([...Array(6)].map((_, i) => ({ area: AREAS[i % 2], id: String(i) })));
+  ok(groups[0].map((g) => g.area.tab).join() === 'competitor,market,competitor,market,competitor,market', 'groups mix the areas');
+
+  console.log('\nLibrary: only major questions the data answers');
+  fresh();
+  const items = ['Berger Paints opens a new plant in India', 'JSW Dulux buys a coatings maker', 'AkzoNobel and Axalta agree a merger'];
+  add('competitor', items[0], 2); add('market', items[1], 3); add('policy', items[2], 4);
+  const MAJOR1 = 'What does the AkzoNobel and Axalta merger mean for Asian Paints?';
+  const MAJOR2 = 'Which competitors are adding plant capacity in India and why?';
+  const MAJOR3 = 'How is JSW Dulux changing the coatings market with acquisitions?';
+  const HOW_MUCH = 'How much did JSW Dulux pay for the coatings maker?';
+  const WHEN = 'When will the AkzoNobel and Axalta merger complete?';
+  const WHAT_AMOUNT = 'What amount was paid in the JSW Dulux coatings deal?';
+  const NEW_NAME = 'What does the Zenith deal in Kenya mean for Asian Paints?';
+  const NO_DATA = 'What risks does the new plant of Berger Paints bring for dealers?';
+  const SHORT = 'Berger plant?';
+  const SAME = 'What does the Axalta and AkzoNobel merger mean for Asian Paints?';
+  NEWS.set(NO_DATA, 1);
+  aiReplies = [reply([MAJOR1, HOW_MUCH, WHEN, WHAT_AMOUNT, NEW_NAME, NO_DATA, SHORT, SAME, { question: MAJOR2, items: [1] }, { question: MAJOR3, items: [2] }])];
+  let made = await lib.makeSet(CL, AREAS, T);
+  const why = (q) => (made.checked.find((c) => c.q === q) || {}).why || '';
+  ok(made.kept.map((k) => k.question).sort().join(' | ') === [MAJOR1, MAJOR2, MAJOR3].sort().join(' | '), 'only the major, new, data-backed questions are kept', made.checked);
+  ok(/small-fact/.test(why(HOW_MUCH)) && /small-fact/.test(why(WHEN)) && /small-fact/.test(why(WHAT_AMOUNT)), '"how much", "when", "what amount" questions are refused');
+  ok(/not typed/.test(why(NEW_NAME)), 'a name not in the items or the client list is refused', why(NEW_NAME));
+  ok(/only 1 close news/.test(why(NO_DATA)), 'a question the data cannot answer is refused', why(NO_DATA));
+  ok(/not a full question/.test(why(SHORT)), 'a too short question is refused');
+  ok(/same as another/.test(why(SAME)), 'the same question twice is kept once');
+  fresh();
+  add('policy', items[2], 4);
+  aiReplies = [reply(['What does the AkzoNobel and Axalta merger mean for the reader company?'])];
+  const madeR = await lib.makeSet(CL, AREAS, T);
+  ok(madeR.kept.length === 1 && madeR.kept[0].question === 'What does the AkzoNobel and Axalta merger mean for Asian Paints?', '"the reader company" becomes its name', madeR.kept);
+  const m2 = made.kept.find((k) => k.question === MAJOR2);
+  ok(m2 && m2.area === 'competitor' && m2.category === 'Competitive Intelligence', "a question's area is the area of the item it names", m2);
+
+  fresh();
+  for (let i = 0; i < 60; i++) add(['competitor', 'market', 'policy'][i % 3], `Item ${i} about coatings demand in India`, 1 + i * 0.2);
+  for (let c = 0; c < 10; c++) aiReplies.push(reply([...Array(8)].map((_, k) => ({ question: `What does change number ${c * 8 + k} in coatings demand mean for Asian Paints dealers ${c}x${k}?`, items: [1 + (k % 10)] }))));
+  made = await lib.makeSet(CL, AREAS, T);
+  ok(aiCalls <= cfg.LIBRARY_MAX_CALLS, `at most LIBRARY_MAX_CALLS (${cfg.LIBRARY_MAX_CALLS}) AI calls`, aiCalls);
+
+  fresh();
+  aiReplies = [new Error('AI down')];
+  add('policy', 'A rule changes in India', 1);
+  made = await lib.makeSet(CL, AREAS, T);
+  ok(made.kept.length === 0 && made.checked.some((c) => /failed/.test(c.why)), 'AI down: nothing kept, no error');
+
+  console.log('\nLibrary: saved, read, made again in the background');
+  fresh();
+  add('competitor', items[0], 2); add('market', items[1], 3); add('policy', items[2], 4);
+  aiReplies = [reply([MAJOR1, { question: MAJOR2, items: [1] }, { question: MAJOR3, items: [2] }])];
+  let openGate; aiGate = new Promise((r) => { openGate = r; });   // a slow AI
+  let got = await Promise.race([lib.libraryQuestions(CL, AREAS, { now: T }), new Promise((r) => setTimeout(() => r('waited'), 300))]);
+  ok(Array.isArray(got) && got.length === 0, 'nothing saved yet: empty at once, never waits for the AI (the card questions are used meanwhile)', got);
+  openGate(); aiGate = Promise.resolve();
+  await lib.libraryDone(CL);
+  got = await lib.libraryQuestions(CL, AREAS, { now: T + 1000 });
+  ok(got.length === 3 && aiCalls === 1, 'the next read: the saved set', { n: got.length, aiCalls });
+  got = await lib.libraryQuestions(CL, AREAS, { now: T + 4 * 3600 * 1000 });
+  await lib.libraryDone(CL);
+  ok(aiCalls === 1, 'within LIBRARY_REFRESH_MS: not made again');
+  aiReplies = [new Error('AI down')];
+  got = await lib.libraryQuestions(CL, AREAS, { now: T + cfg.LIBRARY_REFRESH_MS + 1000 });
+  await lib.libraryDone(CL);
+  ok(aiCalls === 2 && got.length === 3, 'older than LIBRARY_REFRESH_MS: made again in the background; the old set shows meanwhile');
+  got = await lib.libraryQuestions(CL, AREAS, { now: T + cfg.LIBRARY_REFRESH_MS + 2000 });
+  ok(got.length === 3, 'a failed new set keeps the old one');
+
+  console.log('\nLibrary: a new set replaces the saved one only when it is not much smaller');
+  ok(cfg.LIBRARY_REFRESH_MS === 24 * 3600 * 1000, 'made again once a day (24 hours)');
+  const D = 24 * 3600 * 1000;
+  ok(lib.replaces(5, 0, 0, T), 'nothing saved: any new set is saved');
+  ok(!lib.replaces(0, 30, T - D, T) && !lib.replaces(0, 0, 0, T) && !lib.replaces(0, 30, 0, T), 'an empty new set is never saved');
+  ok(!lib.replaces(8, 30, T - D, T), 'fewer than LIBRARY_MIN_REPLACE (and fewer than the saved 30): the saved set stays');
+  ok(lib.replaces(cfg.LIBRARY_MIN_REPLACE, 30, T - D, T), 'LIBRARY_MIN_REPLACE or more: replaces');
+  ok(lib.replaces(3, 3, T - D, T) && !lib.replaces(2, 3, T - D, T), 'a small saved set: replaced by one at least as big');
+  ok(lib.replaces(2, 30, T - cfg.LIBRARY_MAX_KEEP_MS - 1000, T), 'the saved set older than LIBRARY_MAX_KEEP_MS: any new set replaces it');
+  aiReplies = [reply([{ question: MAJOR2, items: [1] }])];   // 1 new question vs the saved 3
+  got = await lib.libraryQuestions(CL, AREAS, { now: T + cfg.LIBRARY_REFRESH_MS + cfg.LIBRARY_REFRESH_MS / 4 + 5000 });
+  await lib.libraryDone(CL);
+  got = await lib.libraryQuestions(CL, AREAS, { now: T + cfg.LIBRARY_REFRESH_MS + cfg.LIBRARY_REFRESH_MS / 4 + 6000 });
+  ok(aiCalls === 3 && got.length === 3, 'live: a much smaller new set does not replace the saved one', { aiCalls, n: got.length });
+
+  console.log('\nLibrary: what the screen gets');
+  const { starterQuestions } = require('../modules/dynamicRag/starterQuestions');
+  const list = await starterQuestions(CL, 'library', { now: T + 3000 });
+  ok(list.length === 3 && list.every((q) => q.category && q.area && q.question && q.description === null), 'the library list comes from the saved set (same reply shape)', list);
+  const home = await starterQuestions(CL, 'home', { now: T + 3000 });
+  ok(home.length === 3 && home[0].area !== home[1].area, 'home: from the library, different areas first', home.map((q) => q.area));
+  lib.useLibraryStore(EMPTY_LIBRARY, NO_ITEMS);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
