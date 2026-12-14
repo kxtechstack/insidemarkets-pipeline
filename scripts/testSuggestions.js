@@ -522,6 +522,8 @@ async function testLibrary() {
   const why = (q) => (made.checked.find((c) => c.q === q) || {}).why || '';
   ok(made.kept.map((k) => k.question).sort().join(' | ') === [MAJOR1, MAJOR2, MAJOR3, RARE].sort().join(' | '), 'only the major, new, data-backed questions are kept', made.checked);
   ok(made.kept.some((k) => k.question === RARE), 'an ordinary word in small letters the word list does not know ("reshape") is not refused', why(RARE));
+  ok(lib.shapeProblem('Which companies in the items are consolidating coatings businesses, and why?') && lib.shapeProblem('How do these item launches change coatings demand in India?') && !lib.shapeProblem('Which companies are consolidating coatings businesses in India, and why?'), 'a question about "the items" (the list given to the AI) is refused');
+  ok(cfg.LIBRARY_SIZE === 20, 'the library keeps 20 questions');
   ok(/not typed/.test(why(NEW_NUMBER)), 'a number not in the items is still refused', why(NEW_NUMBER));
   ok(/not typed/.test(why(NEW_NAME_RARE)) && /zenith/.test(why(NEW_NAME_RARE)) && !/reveal/.test(why(NEW_NAME_RARE)), 'a capitalised name is still refused; only it is named', why(NEW_NAME_RARE));
   ok(lib.smallLetterWords("How could JSW Paints' move reshape the dealer-led market?").has('reshape') && !lib.smallLetterWords('How could JSW Paints reshape paints?').has('paints'), 'small-letter words: a word also written with a capital is not one');

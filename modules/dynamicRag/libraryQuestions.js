@@ -139,8 +139,14 @@ function groupsOf(items) {
   return groups;
 }
 
+// what the message to the AI calls the news it lists; a question that talks
+// about "the items" talks about that list, not about the market (14 Dec VPS:
+// "Which companies in the items are consolidating...")
+const LIST_WORD = 'items';
+const LIST_WORD_RE = new RegExp(`\\b${LIST_WORD.replace(/s$/, '')}s?\\b`, 'i');
+
 function aiMessage(group, clientName, companies) {
-  const lines = ['Latest items of the reader company data:'];
+  const lines = [`Latest ${LIST_WORD} of the reader company data:`];
   group.forEach((it, i) => lines.push(`${i + 1}. [${it.area.label}] ${it.title}${it.summary ? ` - ${cut(it.summary, LIBRARY_ITEM_CHARS)}` : ''}`));
   if (clientName) lines.push('', `Reader company: ${clientName}`);
   if (companies.length) lines.push(`Known companies: ${companies.join(', ')}`);
@@ -179,6 +185,7 @@ function shapeProblem(q) {
   if (q.length < LIBRARY_MIN_CHARS || !q.endsWith('?')) return 'not a full question';
   if (words.length > LIBRARY_MAX_WORDS) return 'too long';
   if (SMALL_FACT_START.test(q)) return 'a small-fact question (one number, date or amount)';
+  if (LIST_WORD_RE.test(q)) return `talks about "the ${LIST_WORD}" (the list given to the AI)`;
   return null;
 }
 

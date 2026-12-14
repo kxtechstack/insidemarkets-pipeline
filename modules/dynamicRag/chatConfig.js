@@ -120,7 +120,7 @@ module.exports = {
   // Saved in public.dr_library_questions; made again in the background when
   // older than LIBRARY_REFRESH_MS.
   LIBRARY_PROMPT_ID: 'dynamic_rag_library_questions_v1',
-  LIBRARY_SIZE: 30,                 // the screen shows them in 2 columns of 15
+  LIBRARY_SIZE: 20,                 // 14 Dec (Sneha): 20 is enough; the screen shows them in 2 columns of 10
   LIBRARY_MIN_ITEMS: 30,
   LIBRARY_MAX_DAYS: 7,
   LIBRARY_ITEMS_PER_CALL: 10,       // items per AI call (areas mixed)
