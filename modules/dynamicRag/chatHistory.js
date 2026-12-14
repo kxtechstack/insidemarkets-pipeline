@@ -30,6 +30,7 @@ const { ChatError } = require('./chatError');
 const { whoIsAsking } = require('./chatAccess');
 const { HISTORY_MAX_CHATS, HISTORY_MAX_MESSAGES, SUGGESTIONS_ON } = require('./chatConfig');
 const { starterQuestions } = require('./starterQuestions');
+const { suggestionsFor } = require('./suggestQuestions');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOT_FOUND = () => new ChatError(404, 'CONVERSATION_NOT_FOUND', 'This chat could not be found.');
@@ -50,7 +51,7 @@ function realStore() {
         .eq('id', id).maybeSingle(), 'chat lookup');
     },
     async messages(conversationId, limit) {
-      return must(await supabase.from('dr_messages').select('id, role, content, created_at, payload')
+      return must(await supabase.from('dr_messages').select('id, request_id, role, content, created_at, payload')
         .eq('conversation_id', conversationId).order('created_at', { ascending: true }).limit(limit), 'messages') || [];
     },
     async hide(id) {
@@ -90,7 +91,8 @@ async function openChat(who, id) {
   const rows = await db().messages(c.id, HISTORY_MAX_MESSAGES);
   return {
     conversation: { id: c.id, title: c.title || '', updated_at: c.updated_at },
-    messages: rows.map((m) => ({ id: m.id, role: m.role, content: m.content || '', created_at: m.created_at, payload: m.payload || null })),
+    // request_id (14 Dec): the screen asks for a reply's suggested next questions with it
+    messages: rows.map((m) => ({ id: m.id, request_id: m.request_id || null, role: m.role, content: m.content || '', created_at: m.created_at, payload: m.payload || null })),
   };
 }
 
@@ -117,6 +119,22 @@ async function suggestedQuestions(who, surface) {
   };
 }
 
+// 14 Dec: the suggested next questions under one reply of my own chat.
+// Off (no DR_SUGGESTIONS=on) = always an empty list. Another person's chat
+// or a bad id = the same "This chat could not be found." as opening it.
+async function nextQuestions(who, id, requestId) {
+  if (!SUGGESTIONS_ON) return { questions: [] };
+  await ownChat(who, id);
+  try {
+    const r = await suggestionsFor(who, String(id), String(requestId || ''));
+    console.log(`[DynamicRAG] suggestions ${r.from} | ${r.questions.length} | ${r.why}`);
+    return { questions: r.questions };
+  } catch (e) {
+    console.warn(`[DynamicRAG] suggestions failed: ${e.message}`);
+    return { questions: [] };
+  }
+}
+
 // ── The web addresses ────────────────────────────────────────────────────
 function send(res, fn) {
   return fn().then((out) => res.json(out)).catch((err) => {
@@ -131,6 +149,8 @@ function registerChatHistoryRoutes(app) {
   app.get('/dynamic-rag/conversations/:id', (req, res) => send(res, async () => openChat(await whoIsAsking(req), req.params.id)));
   app.delete('/dynamic-rag/conversations/:id', (req, res) => send(res, async () => deleteChat(await whoIsAsking(req), req.params.id)));
   app.get('/dynamic-rag/suggested-questions', (req, res) => send(res, async () => suggestedQuestions(await whoIsAsking(req), req.query.surface)));
+  // 14 Dec: 2-3 suggested next questions under a reply (only with DR_SUGGESTIONS=on)
+  app.get('/dynamic-rag/conversations/:id/suggestions', (req, res) => send(res, async () => nextQuestions(await whoIsAsking(req), req.params.id, req.query.requestId)));
 }
 
-module.exports = { registerChatHistoryRoutes, listChats, openChat, deleteChat, suggestedQuestions, useHistoryStore };
+module.exports = { registerChatHistoryRoutes, listChats, openChat, deleteChat, suggestedQuestions, nextQuestions, useHistoryStore };

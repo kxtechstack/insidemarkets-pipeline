@@ -9,6 +9,8 @@
 
 require('dotenv').config({ quiet: true });   // the modules read the .env when loaded (nothing here uses the database)
 process.env.DR_SUGGESTIONS = 'on';   // before the chat files are read
+process.env.DR_CUSTOM_SOURCES = 'on';  // the document and SEC data checks are tested too
+process.env.DR_SEC_SOURCES = 'on';
 
 const crypto = require('crypto');
 const {
@@ -237,11 +239,181 @@ async function main() {
     try { await suggestedQuestions({ clientId: 'not-a-uuid', userId: uuid() }, 'home'); } catch (e) { threw = e.code === 'MISSING_FIELDS'; }
     ok(threw, 'a bad client still gets the same refusal as before');
     useHistoryStore(null);
+
+    await testNextQuestions();
   } finally {
     console.warn = warn;
   }
   console.log(`\nSuggestions: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════
+// Suggested next questions under a reply (suggestQuestions.js)
+// ═════════════════════════════════════════════════════════════════════════
+async function testNextQuestions() {
+  const { suggestionsFor, useSuggestStore, readSuggestions } = require('../modules/dynamicRag/suggestQuestions');
+  const { nextQuestions, useHistoryStore } = require('../modules/dynamicRag/chatHistory');
+
+  const CL = uuid(); const U = uuid(); const OTHER = uuid(); const CHAT = uuid();
+  // words that are names (not common English) in this fake world
+  const NAME_WORDS = new Set(['berger', 'paints', 'nippon', 'paint', 'kansai', 'nerolac', 'hindupur', 'pune', 'zenith', 'coatings', 'india', 'asian']);
+  const isCommon = (w) => /^[a-z]+$/.test(w) && !NAME_WORDS.has(w);
+  const client = {
+    names: ['Asian Paints', 'Berger Paints', 'Nippon Paint', 'Kansai Nerolac'],
+    companies: [{ name: 'Asian Paints', kind: 'own company' }, { name: 'Berger Paints', kind: 'competitor' }, { name: 'Nippon Paint', kind: 'competitor' }, { name: 'Kansai Nerolac', kind: 'competitor' }],
+    industry: 'Paints',
+  };
+  let rows; let savedTo; let aiCalls; let aiReply; let aiThrows; let prompt;
+  const NEWS = new Map(); const DOCS = new Map();
+  const t0 = Date.parse('2026-12-14T09:00:00Z');
+  const at = (k) => new Date(t0 + k * 1000).toISOString();
+  function chatRows() {
+    // newest first, as the table gives them
+    return [
+      { id: 'a2', request_id: 'r2', role: 'assistant', content: 'Here is what Berger Paints is doing.', created_at: at(4), status: 'answered',
+        summary: 'Berger Paints opened a plant in Hindupur and plans a price hike in 2026 [1][2].',
+        sections: [{ kind: 'points', title: 'Summary', points: [{ text: 'Berger Paints opened a new plant in Hindupur', sources: [1] }, { text: 'Berger Paints plans a 3 percent price hike in 2026', sources: [2] }] }],
+        sources: [{ n: 1, title: 'Berger Paints inaugurates Hindupur plant' }, { n: 2, title: 'Berger Paints considers price hike' }],
+        turn: { question: 'What is Berger Paints doing?', companies: ['Berger Paints'], places: ['India'] }, suggestions: null },
+      { id: 'u2', request_id: 'r2', role: 'user', content: 'and Berger?', created_at: at(3) },
+      { id: 'a1', request_id: 'r1', role: 'assistant', content: 'Which company, product, place or topic?', created_at: at(2), status: 'clarification', suggestions: null },
+      { id: 'u1', request_id: 'r1', role: 'user', content: 'tell me something', created_at: at(1) },
+    ];
+  }
+  const suggestStore = {
+    async messages(conv, cl, us) { return conv === CHAT && cl === CL && us === U ? rows : []; },
+    async saveSuggestions(id, cl, us, list) {
+      const r = rows.find((x) => x.id === id && cl === CL && us === U);
+      r.suggestions = list; savedTo.push(id);
+    },
+  };
+  const starterList = [
+    { question: 'Which paint firms raised prices in India recently?' },
+    { question: 'tell me something' },   // the same as a question already asked
+    { question: 'Which regulators reviewed the coatings merger?' },
+    { question: 'Where are decorative coatings companies expanding capacity?' },
+    { question: 'Which ESG ratings did paint companies receive this year?' },
+  ];
+  const deps = {
+    getPrompt: async () => prompt,
+    askAI: async () => { aiCalls++; if (aiThrows) throw new Error('AI down'); return aiReply; },
+    isCommon,
+    loadClient: async () => client,
+    sameStory,
+    starters: async () => starterList,
+    newsFor: async (q) => ({ count: NEWS.has(q) ? NEWS.get(q) : 0, best: 0.7 }),
+    docsFor: async (q) => (DOCS.has(q) ? DOCS.get(q) : null),
+    secFor: async (q, names) => /revenue/i.test(q) && names.includes('Nippon Paint'),
+  };
+  function fresh() {
+    rows = chatRows(); savedTo = []; aiCalls = 0; aiThrows = false; prompt = 'PROMPT';
+    useSuggestStore(suggestStore);
+  }
+  const who = { clientId: CL, userId: U };
+  const qs = (r) => r.questions.map((x) => `${x.kind}:${x.question}`);
+
+  const GOOD1 = 'Where is Berger Paints building new plants?';
+  const GOOD2 = 'How did Nippon Paint respond to the price hike?';
+  const ASKED = 'What is Berger Paints doing?';
+  const UNKNOWN_NAME = 'What is Zenith Coatings doing in Pune?';
+  const NEW_NUMBER = 'Which rules affect paint makers in 2031?';
+  const NO_DATA = 'What did Berger Paints say about the price hike?';
+  const DOC_ONLY = 'What does the annual report say about the new plant?';
+  const SEC_ONLY = 'What was the revenue of Nippon Paint in 2026?';
+  NEWS.set(GOOD1, 5); NEWS.set(GOOD2, 3); NEWS.set(NO_DATA, 1); NEWS.set(ASKED, 9); NEWS.set(UNKNOWN_NAME, 9); NEWS.set(NEW_NUMBER, 9);
+  DOCS.set(DOC_ONLY, 0.7);
+
+  console.log('\nThe same question (repeat check)');
+  const { sameQuestion } = require('../modules/dynamicRag/suggestQuestions');
+  ok(sameQuestion('Which paint firms raised prices in India recently?', 'Which paint companies raised prices in India recently?'), 'one word changed: the same question');
+  ok(!sameQuestion('What is Berger Paints doing?', 'Where is Berger Paints building new plants?'), 'the same company, another question: not the same');
+  ok(!sameQuestion('What are the rules for packaging in India?', 'What are the rules for packaging in Kenya?'), 'another place: not the same');
+
+  console.log('\nNext questions after an answer');
+  fresh();
+  aiReply = JSON.stringify({ questions: [ASKED, GOOD1, UNKNOWN_NAME, GOOD2, NEW_NUMBER, NO_DATA, GOOD1, 'Tell me'] });
+  let r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(qs(r).join(' | ') === `answer:${GOOD1} | answer:${GOOD2}`, 'only questions that pass every check are kept, in the AI order', { q: qs(r), checked: r.checked });
+  const why = (q) => (r.checked.find((c) => c.q === q) || {}).why || '';
+  ok(/already asked/.test(why(ASKED)), 'a question already asked in this chat is refused', why(ASKED));
+  ok(/not typed/.test(why(UNKNOWN_NAME)), 'a name not in this chat, the answer or the client list is refused', why(UNKNOWN_NAME));
+  ok(/2031/.test(why(NEW_NUMBER)), 'a number not in the chat or the answer is refused', why(NEW_NUMBER));
+  ok(/only 1 close news/.test(why(NO_DATA)), 'a question the data cannot answer is refused', why(NO_DATA));
+  ok(r.checked.filter((c) => c.q === GOOD1).length === 2 && r.checked.some((c) => c.q === GOOD1 && /same as another/.test(c.why)), 'the same suggestion twice is kept once');
+  ok(/not a full question/.test(why('Tell me')), 'not a full question is refused');
+  ok(savedTo.join() === 'a2' && rows[0].suggestions.length === 2, 'saved with the reply');
+  ok(aiCalls === 1, 'one AI call');
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(r.from === 'saved' && aiCalls === 1 && r.questions.length === 2, 'asked again: the saved ones, no AI call');
+
+  console.log('\nDocuments and SEC numbers count as data (when their switches are on)');
+  fresh();
+  aiReply = JSON.stringify({ questions: [DOC_ONLY, SEC_ONLY, NO_DATA] });
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(qs(r).join(' | ') === `answer:${DOC_ONLY} | answer:${SEC_ONLY}`, 'a close document piece, or SEC numbers for a company named, is enough', { q: qs(r), checked: r.checked });
+
+  console.log('\nFewer than 2 from the answer: starter questions fill up');
+  fresh();
+  aiReply = JSON.stringify({ questions: [GOOD1, NO_DATA] });
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(qs(r).join(' | ') === `answer:${GOOD1} | starter:Which paint firms raised prices in India recently? | starter:Which regulators reviewed the coatings merger?`,
+    '1 from the answer + 2 starter questions (one already asked is skipped)', qs(r));
+
+  fresh();
+  aiThrows = true;
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(r.questions.length === 3 && r.questions.every((x) => x.kind === 'starter') && savedTo.length === 0, 'AI down: starter questions, nothing saved (tried again next time)', { q: qs(r), saved: savedTo });
+  aiThrows = false;
+  aiReply = JSON.stringify({ questions: [GOOD1, GOOD2] });
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(qs(r).join(' | ') === `answer:${GOOD1} | answer:${GOOD2}` && savedTo.join() === 'a2', 'the next time the AI is up: from the answer, saved');
+
+  fresh();
+  prompt = null;
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(r.questions.every((x) => x.kind === 'starter') && aiCalls === 0 && savedTo.length === 0 && /prompt/.test(r.why), 'prompt missing: no AI call, starter questions, nothing saved', r.why);
+
+  fresh();
+  aiReply = 'Sure! Here you go: "Where is Berger Paints building new plants?" and "How did Nippon Paint respond to the price hike?"';
+  ok(readSuggestions(aiReply).length === 2, 'a reply that is not JSON: the quoted questions are read');
+
+  console.log('\nAfter a question asked back, a greeting or a refusal');
+  fresh();
+  r = await suggestionsFor(who, CHAT, 'r1', deps);
+  ok(qs(r).join(' | ') === 'starter:Which paint firms raised prices in India recently? | starter:Which regulators reviewed the coatings merger? | starter:Where are decorative coatings companies expanding capacity?',
+    '3 starter questions, not one already asked', qs(r));
+  ok(aiCalls === 0 && savedTo.join() === 'a1', 'no AI call; saved with that reply');
+
+  fresh();
+  rows[0].turn = { ...rows[0].turn, about_answer: true };
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(r.questions.every((x) => x.kind === 'starter') && aiCalls === 0, 'a reply about the answer ("make it shorter"): starter questions');
+
+  fresh();
+  rows[0].status = 'nothing_found';
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(r.questions.every((x) => x.kind === 'starter') && aiCalls === 0, 'nothing found: starter questions');
+
+  console.log('\nOnly my own chat');
+  fresh();
+  r = await suggestionsFor({ clientId: CL, userId: OTHER }, CHAT, 'r2', deps);
+  ok(r.questions.length === 0 && aiCalls === 0 && savedTo.length === 0, "another user's chat: nothing read, nothing made");
+  r = await suggestionsFor(who, CHAT, 'no-such-request', deps);
+  ok(r.questions.length === 0 && aiCalls === 0, 'a reply not in this chat: nothing');
+  r = await suggestionsFor(who, 'not-a-chat', 'r2', deps);
+  ok(r.questions.length === 0, 'a bad chat id: nothing');
+
+  useHistoryStore({ async conversation(id) { return id === CHAT ? { id: CHAT, client_id: CL, user_id: U, deleted_at: null } : null; } });
+  let code = null;
+  try { await nextQuestions({ clientId: CL, userId: OTHER }, CHAT, 'r2'); } catch (e) { code = e.code; }
+  ok(code === 'CONVERSATION_NOT_FOUND', 'the route: another person\'s chat = "This chat could not be found."', code);
+  code = null;
+  try { await nextQuestions({ clientId: CL, userId: U }, 'not-a-uuid', 'r2'); } catch (e) { code = e.code; }
+  ok(code === 'CONVERSATION_NOT_FOUND', 'the route: a bad chat id = the same refusal', code);
+  useHistoryStore(null);
+  useSuggestStore(null);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

@@ -113,6 +113,25 @@ module.exports = {
   STARTER_FILL_GAP_MS: 30 * 60 * 1000,
   // The list of a client is kept this long before it is read again
   STARTER_CACHE_MS: 10 * 60 * 1000,
+  // ── Suggested next questions under a reply (suggestQuestions.js) ──────
+  // Same switch (DR_SUGGESTIONS=on). Asked for by the screen AFTER the reply
+  // shows; saved with the reply (payload.suggestions).
+  // Which row of the prompts table tells the AI how to write them.
+  SUGGEST_PROMPT_ID: 'dynamic_rag_suggest_questions_v1',
+  // How many are shown; fewer than SUGGEST_MIN_SHOW from the answer ->
+  // starter questions fill up to SUGGEST_SHOW
+  SUGGEST_SHOW: 3,
+  SUGGEST_MIN_SHOW: 2,
+  // The AI call: its time limit (slow = starter questions only, tried again next time)
+  SUGGEST_TIMEOUT_MS: 20000,
+  // A suggestion must be a full question: at least this many characters, at most this many words
+  SUGGEST_MIN_CHARS: 15,
+  SUGGEST_MAX_WORDS: 20,
+  // How many different close news items of the client it needs (same
+  // closeness as the card questions, CARD_Q_MIN_SCORE)
+  SUGGEST_MIN_NEWS: 2,
+  // How many questions of the chat are read (the AI never repeats them)
+  SUGGEST_TURNS: 5,
 
   // ── Step 5 (understandQuery.js) ────────────────────────────────────────
   // Which row of the prompts table holds the Step 5 instruction for the AI.

@@ -319,4 +319,5 @@ function registerCardQuestionsRoute(app) {
 module.exports = {
   registerCardQuestionsRoute, questionsForCard, readQuestions, CARD_Q_MIN_SCORE, CARD_Q_MIN_NEWS, CARD_Q_MIN_ABOUT,
   TABLES, cardTextOf, stampOf, readSavedMany,   // used by the DI chat's starter questions
+  embed, newsFor,                               // used by the DI chat's suggested next questions (the same data check)
 };
