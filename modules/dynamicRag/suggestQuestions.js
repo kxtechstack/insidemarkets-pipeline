@@ -44,6 +44,9 @@ const {
 const { turnsFrom, checkRewrite } = require('./followUp');
 const answerParts = require('./followUpAnswer');
 const { starterQuestions } = require('./starterQuestions');
+// 14 Dec (Sneha): the suggestions under a reply follow the library's rules for
+// MAJOR questions: no small-fact question, an ordinary small-letter word is fine
+const { SMALL_FACT_START, smallLetterWords } = require('./libraryQuestions');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const plain = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -150,6 +153,7 @@ function shapeProblem(q) {
   const words = q.split(/\s+/).filter(Boolean);
   if (q.length < SUGGEST_MIN_CHARS || !q.endsWith('?')) return 'not a full question';
   if (words.length > SUGGEST_MAX_WORDS) return 'too long';
+  if (SMALL_FACT_START.test(q)) return 'a small-fact question (one number, date or amount)';
   return null;
 }
 
@@ -300,12 +304,15 @@ async function suggestionsFor(who, conversationId, requestId, deps = {}) {
   const checked = [];
   const passed = [];
   for (const raw of candidates) {
-    const q = String(raw || '').replace(/\s+/g, ' ').trim();
+    let q = String(raw || '').replace(/\s+/g, ' ').trim();
+    // the AI sometimes copies the words of the prompt: "the reader company" -> its name
+    if (own && own.name) q = q.replace(/\b(the )?reader company\b/gi, own.name);
     const shape = shapeProblem(q);
     if (shape) { checked.push({ q, kept: false, why: shape }); continue; }
     if (sameAsAny(q, asked)) { checked.push({ q, kept: false, why: 'already asked in this chat' }); continue; }
     if (sameAsAny(q, passed.map((p) => p.q))) { checked.push({ q, kept: false, why: 'the same as another suggestion' }); continue; }
-    const nameCheck = checkRewrite('', q, allowed, [], { isCommon: d.isCommon });
+    const small = smallLetterWords(q);
+    const nameCheck = checkRewrite('', q, allowed, [], { isCommon: (w) => small.has(String(w).toLowerCase()) || d.isCommon(w) });
     if (!nameCheck.ok) { checked.push({ q, kept: false, why: nameCheck.problems.join('; ') }); continue; }
     const data = await dataFor(q, who.clientId, names, d);
     if (!data.ok) { checked.push({ q, kept: false, why: data.why }); continue; }

@@ -56,6 +56,7 @@ const cut = (t, n) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); r
 
 // A small-fact question: it asks for one number, one date or one amount.
 // (Grammar only: how a question starts, nothing about any industry.)
+// shared with suggestQuestions.js (the suggestions under a reply, 14 Dec)
 const SMALL_FACT_START = /^(how (much|many|long|old|big|large)|when\b|what (amount|date|day|year|month|time|percentage|percent|price|figure|number|sum)\b|on what date|in (what|which) (year|month))/i;
 
 // ── The table and the helpers (tests give fakes) ─────────────────────────
@@ -323,4 +324,4 @@ async function libraryQuestions(clientId, areas, { now = Date.now() } = {}) {
 /** Tests: wait for a running background refresh. */
 async function libraryDone(clientId) { const p = making.get(String(clientId)); if (p) await p; }
 
-module.exports = { libraryQuestions, libraryDone, useLibraryStore, replaces, smallLetterWords, makeSet, latestItems, groupsOf, readQuestions, shapeProblem, sameQuestion };
+module.exports = { libraryQuestions, libraryDone, useLibraryStore, replaces, smallLetterWords, SMALL_FACT_START, makeSet, latestItems, groupsOf, readQuestions, shapeProblem, sameQuestion };

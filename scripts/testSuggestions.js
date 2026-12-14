@@ -269,7 +269,7 @@ async function testNextQuestions() {
   const CL = uuid(); const U = uuid(); const OTHER = uuid(); const CHAT = uuid();
   // words that are names (not common English) in this fake world
   const NAME_WORDS = new Set(['berger', 'paints', 'nippon', 'paint', 'kansai', 'nerolac', 'hindupur', 'pune', 'zenith', 'coatings', 'india', 'asian']);
-  const isCommon = (w) => /^[a-z]+$/.test(w) && !NAME_WORDS.has(w);
+  const isCommon = (w) => /^[a-z]+$/.test(w) && !NAME_WORDS.has(w) && w !== 'reshape';   // "reshape": an ordinary word the word list may not know
   const client = {
     names: ['Asian Paints', 'Berger Paints', 'Nippon Paint', 'Kansai Nerolac'],
     companies: [{ name: 'Asian Paints', kind: 'own company' }, { name: 'Berger Paints', kind: 'competitor' }, { name: 'Nippon Paint', kind: 'competitor' }, { name: 'Kansai Nerolac', kind: 'competitor' }],
@@ -357,6 +357,19 @@ async function testNextQuestions() {
   ok(aiCalls === 1, 'one AI call');
   r = await suggestionsFor(who, CHAT, 'r2', deps);
   ok(r.from === 'saved' && aiCalls === 1 && r.questions.length === 2, 'asked again: the saved ones, no AI call');
+
+  console.log('\nMajor questions only (as the library, 14 Dec)');
+  const HOW_MANY = 'How many plants does Berger Paints run in India?';
+  const WHEN_Q = 'When will Berger Paints raise prices in 2026?';
+  const RESHAPE = 'How could the Hindupur plant reshape Berger Paints supply in India?';
+  const READER = 'What does the Hindupur plant mean for the reader company?';
+  const READER_FIXED = 'What does the Hindupur plant mean for Asian Paints?';
+  [HOW_MANY, WHEN_Q, RESHAPE, READER_FIXED].forEach((q) => NEWS.set(q, 9));
+  fresh();
+  aiReply = JSON.stringify({ questions: [HOW_MANY, WHEN_Q, RESHAPE, READER] });
+  r = await suggestionsFor(who, CHAT, 'r2', deps);
+  ok(/small-fact/.test(why(HOW_MANY)) && /small-fact/.test(why(WHEN_Q)), '"how many" and "when" questions are refused under a reply too', r.checked);
+  ok(qs(r).slice(0, 2).join(' | ') === `answer:${RESHAPE} | answer:${READER_FIXED}`, 'an ordinary small-letter word ("reshape") is fine; "the reader company" becomes the client name', { q: qs(r), checked: r.checked });
 
   console.log('\nDocuments and SEC numbers count as data (when their switches are on)');
   fresh();
