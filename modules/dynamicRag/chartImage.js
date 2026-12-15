@@ -75,7 +75,18 @@ function money(millions) {
 }
 
 const titleOf = (chart) => ({ display: true, text: chart.title, font: { size: 15, weight: '600' }, color: TEXT, padding: { bottom: chart.note ? 2 : 10 } });
-const subtitleOf = (chart) => ({ display: Boolean(chart.note), text: chart.note || '', font: { size: 11, weight: '400' }, color: '#333333', padding: { bottom: 10 } });
+// 15 Dec: a chart from documents has a longer note: it is cut into lines
+// (one long line was drawn tiny). SEC chart notes stay exactly as before.
+function noteLines(text, max = 115) {
+  const lines = [];
+  let line = '';
+  for (const w of String(text || '').split(/\s+/).filter(Boolean)) {
+    if (line && (line + ' ' + w).length > max) { lines.push(line); line = w; } else line = line ? `${line} ${w}` : w;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+const subtitleOf = (chart) => ({ display: Boolean(chart.note), text: chart.from_documents ? noteLines(chart.note) : (chart.note || ''), font: { size: 11, weight: '400' }, color: '#333333', padding: { bottom: 10 } });
 const moneyAxis = (label, fmt = money) => ({ ticks: { callback: (v) => fmt(v), color: TEXT }, grid: { color: GRID }, ...(label ? { title: { display: true, text: label, color: TEXT } } : {}) });
 // how a chart writes its values: million USD (SEC), or as given (documents)
 function valueWriter(chart) {
@@ -249,7 +260,7 @@ async function drawCharts(charts, { timeoutMs = DRAW_TIMEOUT_MS } = {}) {
   return problems;
 }
 
-module.exports = { drawChart, drawCharts, chartConfig, money, valueWriter };
+module.exports = { drawChart, drawCharts, chartConfig, money, valueWriter, noteLines };
 
 // Started as the drawing process ("node chartImage.js --draw"): read the
 // chart data, draw each chart, print the pictures as one JSON list

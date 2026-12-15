@@ -159,6 +159,19 @@ const row = (o) => ({ company: 'Asian Paints', measure: 'Revenue from Operations
     const { rows: r2 } = dc.checkRows([row({ main: true })], docs, POINTS);
     return (eq(c.series[0].values, [10, 11]) && c.title === 'A: Revenue from operations (INR crore)' && r2[0].main === false) || { c, r2 };
   });
+  await check('TEST 15 Dec: Berger in crore + Indigo in lakh, 2 years each -> shown in CRORE (the biggest scale), never "1,188,025 lakh"', async () => {
+    const mk = (c, y, v, scale) => ({ company: c, measure: 'Revenue', period: `FY ${y}`, kind: 'year', value: v, scale, currency: '', source: 1, years: [y], doc: 'd', metric: 'revenue', main: true });
+    const c = dc.chartsFromRows([mk('Indigo', 2025, 134067.29, 'lakh'), mk('Indigo', 2026, 140501.68, 'lakh'), mk('Berger', 2025, 11544.71, 'crore'), mk('Berger', 2026, 11880.25, 'crore')], {}).charts[0];
+    return (c.unit === 'crore' && eq(c.series.find((s) => s.name === 'Indigo').values, [1340.67, 1405.02]) && eq(c.series.find((s) => s.name === 'Berger').values, [11544.71, 11880.25])) || c;
+  });
+  await check('a long note of a document chart is drawn on several lines; an SEC chart note is exactly as before', async () => {
+    const ci = require('../modules/dynamicRag/chartImage');
+    const long = 'word '.repeat(60).trim();
+    const doc = ci.chartConfig({ kind: 'bar', title: 't', labels: ['A'], series: [{ name: 'x', values: [1] }], note: long, from_documents: true, value_text: { prefix: '', suffix: ' cr' } });
+    const sec = ci.chartConfig({ kind: 'bar', title: 't', labels: ['A'], series: [{ name: 'x', values: [1] }], note: long });
+    const lines = doc.options.plugins.subtitle.text;
+    return (Array.isArray(lines) && lines.length === 3 && lines.every((l) => l.length <= 115) && lines.join(' ') === long && sec.options.plugins.subtitle.text === long) || { lines, sec: sec.options.plugins.subtitle.text };
+  });
   await check('several companies over several years -> a line per company', async () => {
     const mk = (c, y, v) => ({ company: c, measure: 'Revenue', period: `FY ${y}`, kind: 'year', value: v, scale: 'crore', currency: 'INR', source: 1, years: [y], doc: 'd' });
     const c = dc.chartsFromRows([mk('A', 2024, 1), mk('A', 2025, 2), mk('B', 2025, 3)], {}).charts[0];

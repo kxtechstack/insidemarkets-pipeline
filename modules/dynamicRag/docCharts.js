@@ -204,8 +204,9 @@ function chartsFromRows(rows, { question = '', title = '' } = {}) {
   if (!ranked.length) return { charts: [], left_out: rows.length };
   const g = ranked[0];
   // the scale used most in the group; the others converted to it (same currency only)
-  const scales = g.map((r) => r.scale);
-  const target = scales.sort((a, b) => scales.filter((x) => x === b).length - scales.filter((x) => x === a).length)[0];
+  // 15 Dec (TEST: Berger in crore + Indigo in lakh came out as "1,188,025
+  // lakh"): the BIGGEST scale used is shown, so the numbers stay short
+  const target = g.map((r) => r.scale).sort((a, b) => SCALES[b] - SCALES[a])[0];
   const conv = (r) => Math.round((r.value * SCALES[r.scale] / SCALES[target]) * 100) / 100;
   const currency = g[0].currency;
   // (no "currency not stated" in the title: the note says the numbers are as reported)
@@ -301,7 +302,7 @@ async function docCharts(ctx) {
   const checked = checkRows(parsed.rows, docs, docPoints.map((p) => p.text).join('\n'));
   if (checked.dropped.length) out.notes.push(`document chart: ${checked.dropped.length} row(s) left out (${[...new Set(checked.dropped.map((d) => d.why))].join('; ')})`);
   const made = chartsFromRows(checked.rows, { question: ctx.question });
-  if (made.charts.length && made.left_out) made.charts[0].note += ` ${made.left_out} other number(s) were not charted (another measure, currency or kind of period).`;
+  if (made.charts.length && made.left_out) made.charts[0].note += ` ${made.left_out} other number(s) not charted.`;
   out.charts = made.charts;
   out.checked = checked;
   return out;
