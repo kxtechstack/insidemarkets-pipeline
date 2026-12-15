@@ -127,6 +127,38 @@ const row = (o) => ({ company: 'Asian Paints', measure: 'Revenue from Operations
     const made = dc.chartsFromRows([mk('A', 10), mk('A', 12), mk('B', 5)], {});
     return made.charts.length === 0 || made;
   });
+  await check('TEST 15 Dec: same size groups -> the consolidated figure is charted (not "sale of products", not standalone)', async () => {
+    const mk = (m, y, v) => ({ company: 'Asian Paints', measure: m, period: `FY ${y}`, kind: 'year', value: v, scale: 'crore', currency: '', source: 1, years: [y], doc: 'd' });
+    const rows = [mk('Revenue from sale of products and services', 2025, 29421.1), mk('Revenue from sale of products and services', 2026, 30680.2),
+      mk('Revenue from operations (standalone)', 2025, 29552.65), mk('Revenue from operations (standalone)', 2026, 30769.48),
+      mk('Consolidated revenue from operations', 2025, 33905.62), mk('Consolidated revenue from operations', 2026, 35583.54)];
+    const c = dc.chartsFromRows(rows, { question: 'Give me Asian Paints revenue for the last 2 years' }).charts[0];
+    return (eq(c.series[0].values, [33905.62, 35583.54]) && c.title === 'Asian Paints: Consolidated revenue from operations (crore)' && !/not stated/.test(c.title)) || c;
+  });
+  await check('same size, none consolidated -> the measure closest to the question words; more companies beat one company', async () => {
+    const mk = (co, m, y, v) => ({ company: co, measure: m, period: `FY ${y}`, kind: 'year', value: v, scale: 'crore', currency: 'INR', source: 1, years: [y], doc: 'd' });
+    const a = dc.chartsFromRows([mk('A', 'Other income', 2025, 1), mk('A', 'Other income', 2026, 2), mk('A', 'Net sales', 2025, 5), mk('A', 'Net sales', 2026, 6)], { question: 'A net sales trend' }).charts[0];
+    const b = dc.chartsFromRows([mk('A', 'Net sales', 2025, 5), mk('A', 'Net sales', 2026, 6), mk('A', 'Profit', 2026, 1), mk('B', 'Profit', 2026, 2)], { question: 'net sales and profit of A and B' }).charts[0];
+    return (eq(a.series[0].values, [5, 6]) && b.kind === 'bar' && eq(b.labels, ['A', 'B'])) || { a, b };
+  });
+  await check('main figures (Sneha 15 Dec): Berger and Indigo main revenue are ONE measure though named differently -> a bar, lakh made crore, each line named in the note', async () => {
+    const { rows } = dc.checkRows([
+      row({ company: 'Berger Paints', measure: 'Revenue from Operations', period: 'year ended 31 March 2025', value: '11,544.71', source: 2, metric: 'revenue', main: true }),
+      row({ company: 'Indigo Paints', measure: 'Total revenue from operations (consolidated)', period: 'year ended March 31, 2025', value: '1,40,501.68', scale: 'lakhs', source: 3, metric: 'revenue', main: 'true' }),
+      row({ company: 'Berger Paints', measure: 'Gross revenue', period: 'year ended 31 March 2025', value: '11,544.71', source: 2 }),
+    ], docs, POINTS);
+    const c = dc.chartsFromRows(rows, { question: 'all competitors revenue last year' }).charts[0] || {};
+    return (c.kind === 'bar' && eq(c.labels, ['Berger Paints', 'Indigo Paints']) && eq(c.series[0].values, [11544.71, 1405.02]) && /^Revenue: Berger Paints vs Indigo Paints/.test(c.title)
+      && /Main figure of each company: Berger Paints: Revenue from Operations; Indigo Paints: Total revenue from operations \(consolidated\)/.test(c.note)) || c;
+  });
+  await check('a main group is charted before a bigger group of other lines; main without a metric is not main', async () => {
+    const mk = (m, y, v, extra) => ({ company: 'A', measure: m, period: `FY ${y}`, kind: 'year', value: v, scale: 'crore', currency: 'INR', source: 1, years: [y], doc: 'd', metric: '', main: false, ...extra });
+    const rows = [mk('Sale of products', 2024, 1), mk('Sale of products', 2025, 2), mk('Sale of products', 2026, 3),
+      mk('Revenue from operations', 2025, 10, { metric: 'revenue', main: true }), mk('Revenue from operations', 2026, 11, { metric: 'revenue', main: true })];
+    const c = dc.chartsFromRows(rows, {}).charts[0];
+    const { rows: r2 } = dc.checkRows([row({ main: true })], docs, POINTS);
+    return (eq(c.series[0].values, [10, 11]) && c.title === 'A: Revenue from operations (INR crore)' && r2[0].main === false) || { c, r2 };
+  });
   await check('several companies over several years -> a line per company', async () => {
     const mk = (c, y, v) => ({ company: c, measure: 'Revenue', period: `FY ${y}`, kind: 'year', value: v, scale: 'crore', currency: 'INR', source: 1, years: [y], doc: 'd' });
     const c = dc.chartsFromRows([mk('A', 2024, 1), mk('A', 2025, 2), mk('B', 2025, 3)], {}).charts[0];

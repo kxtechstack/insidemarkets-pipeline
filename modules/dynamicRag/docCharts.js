@@ -153,7 +153,12 @@ function checkRows(rows, docs, pointsText) {
       const currency = currencyOf(r.currency);
       if (currency === null) return 'currency not known';
       if (currency && !CURRENCIES[currency].words.test(doc.text)) return 'currency not written in the document';
-      kept.push({ company, measure, period, kind, value, scale, currency, source: Number(r.source), years: yearsOf(period), doc: doc.name });
+      // 15 Dec (Sneha: "it should give the main revenue"): the AI says which
+      // asked measure the row is (metric) and whether it is the company's
+      // MAIN figure for it (total revenue, profit for the year, total assets)
+      const metric = clean(r.metric, 60);
+      const main = (r.main === true || String(r.main).toLowerCase() === 'true') && Boolean(metric);
+      kept.push({ company, measure, period, kind, value, scale, currency, source: Number(r.source), years: yearsOf(period), doc: doc.name, metric, main });
       return null;
     })();
     if (why) dropped.push({ row: r, why });
@@ -169,7 +174,10 @@ function checkRows(rows, docs, pointsText) {
 function chartsFromRows(rows, { question = '', title = '' } = {}) {
   const groups = new Map();
   for (const r of rows) {
-    const key = [r.currency || '-', measureKey(r.measure), r.kind, r.scale ? 'scaled' : 'plain'].join('|');
+    // the MAIN figures of the companies are one measure whatever each report
+    // calls its line ("Revenue from operations", "Total revenue from operations")
+    const key = r.main ? ['main', r.currency || '-', measureKey(r.metric), r.kind, r.scale ? 'scaled' : 'plain'].join('|')
+      : [r.currency || '-', measureKey(r.measure), r.kind, r.scale ? 'scaled' : 'plain'].join('|');
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(r);
   }
@@ -183,7 +191,16 @@ function chartsFromRows(rows, { question = '', title = '' } = {}) {
     }
     return [...by.values()].filter((xs) => xs.every((x) => x.value * SCALES[x.scale] === xs[0].value * SCALES[xs[0].scale])).map((xs) => xs[0]);
   };
-  const ranked = [...groups.values()].map(tidy).filter((g) => g.length >= 2).sort((a, b) => b.length - a.length);
+  // 15 Dec (Sneha, TEST: "Asian Paints revenue" charted "Revenue from sale of
+  // products", Berger charted standalone): of the groups, the one with the
+  // most numbers, then the most companies, then the whole-group
+  // (consolidated) figures, then the measure closest to the question's words
+  const asked = new Set(String(question || '').toLowerCase().match(/[a-z]{3,}/g) || []);
+  const companiesIn = (g) => new Set(g.map((r) => r.company.toLowerCase())).size;
+  const isConsolidated = (g) => (/\bconsolidated\b/.test(measureKey(g[0].measure)) ? 1 : 0);
+  const closeness = (g) => { const w = measureKey(g[0].measure).split(' ').filter((x) => x.length >= 3); return w.length ? w.filter((x) => asked.has(x)).length / w.length : 0; };
+  const ranked = [...groups.values()].map(tidy).filter((g) => g.length >= 2)
+    .sort((a, b) => ((b[0].main ? 1 : 0) - (a[0].main ? 1 : 0)) || (b.length - a.length) || (companiesIn(b) - companiesIn(a)) || (isConsolidated(b) - isConsolidated(a)) || (closeness(b) - closeness(a)));
   if (!ranked.length) return { charts: [], left_out: rows.length };
   const g = ranked[0];
   // the scale used most in the group; the others converted to it (same currency only)
@@ -191,9 +208,14 @@ function chartsFromRows(rows, { question = '', title = '' } = {}) {
   const target = scales.sort((a, b) => scales.filter((x) => x === b).length - scales.filter((x) => x === a).length)[0];
   const conv = (r) => Math.round((r.value * SCALES[r.scale] / SCALES[target]) * 100) / 100;
   const currency = g[0].currency;
-  const unitText = `${currency || 'currency not stated'}${target ? ` ${target}` : ''}`;
+  // (no "currency not stated" in the title: the note says the numbers are as reported)
+  const unitText = [currency, target].filter(Boolean).join(' ');
   const valueText = { prefix: currency ? CURRENCIES[currency].mark : '', suffix: SCALE_SHORT[target] };
-  const measure = g[0].measure;
+  const isMain = Boolean(g[0].main);
+  const lines = [...new Set(g.map((r) => `${r.company}: ${r.measure}`))];
+  // one line name for all -> that name; main figures with other names -> the asked measure
+  const measure = !isMain || new Set(g.map((r) => measureKey(r.measure))).size === 1 ? g[0].measure
+    : g[0].metric.charAt(0).toUpperCase() + g[0].metric.slice(1);
   const companies = [...new Set(g.map((r) => r.company))];
   const endYear = (r) => Math.max(...r.years);
   const docsNamed = [...new Set(g.map((r) => r.doc))];
@@ -203,18 +225,19 @@ function chartsFromRows(rows, { question = '', title = '' } = {}) {
   let chart;
   if (companies.length === 1) {
     const list = g.slice().sort((a, b) => endYear(a) - endYear(b));
-    chart = { kind: 'line', title: `${companies[0]}: ${measure} (${unitText})`, labels: list.map((r) => r.period), series: [{ name: companies[0], values: list.map(conv) }] };
+    chart = { kind: 'line', title: `${companies[0]}: ${measure}${unitText ? ` (${unitText})` : ''}`, labels: list.map((r) => r.period), series: [{ name: companies[0], values: list.map(conv) }] };
   } else if (companies.every((c) => g.filter((r) => r.company === c).length === 1)) {
     const values = companies.map((c) => conv(g.find((r) => r.company === c)));
     const kind = SHARE_ASKED.test(String(question || '')) && values.every((v) => v > 0) ? 'pie' : 'bar';
-    chart = { kind, title: `${measure}: ${companies.join(' vs ')} (${unitText})`, labels: companies, series: [{ name: measure, values }],
+    chart = { kind, title: `${measure}: ${companies.join(' vs ')}${unitText ? ` (${unitText})` : ''}`, labels: companies, series: [{ name: measure, values }],
       period_note: `Periods: ${companies.map((c) => `${c} ${g.find((r) => r.company === c).period}`).join(', ')}.` };
   } else {
     const years = [...new Set(g.map(endYear))].sort((a, b) => a - b);
-    chart = { kind: 'line', title: `${measure} by year: ${companies.join(' vs ')} (${unitText})`, labels: years.map(String),
+    chart = { kind: 'line', title: `${measure} by year: ${companies.join(' vs ')}${unitText ? ` (${unitText})` : ''}`, labels: years.map(String),
       series: companies.map((c) => ({ name: c, values: years.map((y) => { const r = g.find((x) => x.company === c && endYear(x) === y); return r ? conv(r) : null; }) })) };
   }
-  const note = [from, chart.period_note, chart.kind === 'pie' ? 'Each slice is its share of the total of the companies shown, not a market share.' : ''].filter(Boolean).join(' ');
+  const lineNote = isMain && new Set(g.map((r) => measureKey(r.measure))).size > 1 ? `Main figure of each company: ${lines.join('; ')}.` : '';
+  const note = [from, lineNote, chart.period_note, chart.kind === 'pie' ? 'Each slice is its share of the total of the companies shown, not a market share.' : ''].filter(Boolean).join(' ');
   delete chart.period_note;
   return {
     charts: [{ id: `doc-${measureKey(measure).replace(/ /g, '-').slice(0, 40)}`, ...chart, unit: unitText, value_text: valueText, sources, note, from_documents: true, title: chart.title || title }].slice(0, MAX_CHARTS),
