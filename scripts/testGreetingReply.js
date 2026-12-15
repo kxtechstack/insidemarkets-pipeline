@@ -36,7 +36,9 @@ async function check(name, fn) {
 }
 
 let asked = [];
-const prompts = { dynamic_rag_greeting_reply_v1: 'GREET {{message}}' };
+const prompts = { dynamic_rag_greeting_reply_v1: 'GREET [{{kind}}] {{message}} CHAT: {{chat}}' };
+let history = [];
+gr.useHistory(async () => history);
 wt.usePrompts(async (id) => prompts[id] || null);
 const fakeAi = (reply) => { asked = []; wt.useAi(async (m, o) => { asked.push({ m, o }); if (reply instanceof Error) throw reply; return typeof reply === 'string' ? reply : JSON.stringify(reply); }); };
 const cleaned = (q) => ({ preprocessed_query: q, companies_named: [], places_named: [] });
@@ -61,7 +63,7 @@ const cleaned = (q) => ({ preprocessed_query: q, companies_named: [], places_nam
     step3Label = 'greeting';
     const r = await validateQuery(cleaned('how are you'), { greetingReplies: true });
     return (r.status === 'reject' && r.ai_label === 'greeting' && r.message === 'I am doing well, thanks for asking. What would you like to look into today?' && r.greeting_by === 'ai'
-      && asked.length === 1 && /GREET how are you/.test(asked[0].m[0].content)) || { r, asked: asked.length };
+      && asked.length === 1 && /GREET \[small talk\] how are you/.test(asked[0].m[0].content)) || { r, asked: asked.length };
   });
   await check('only greetings: a question (accept), a reject and an ask-back never get the AI reply', async () => {
     fakeAi({ reply: 'Hello there, happy to help with your question.' });
@@ -92,6 +94,45 @@ const cleaned = (q) => ({ preprocessed_query: q, companies_named: [], places_nam
     const r = await validateQuery(cleaned('okay'), { greetingReplies: true });
     prompts.dynamic_rag_greeting_reply_v1 = keep;
     return (r.message === GREETING_MESSAGE && asked.length === 0) || r;
+  });
+
+  console.log('\n2b. Round 2: the chat so far, no repeats, random letters');
+  await check('the AI sees the last messages of this chat (to say "hi again" and not repeat itself)', async () => {
+    history = [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hi there, what can I help you with today?' }, { role: 'user', content: 'hi' }];
+    fakeAi({ reply: 'Hi again! What would you like to look into?' });
+    const r = await validateQuery(cleaned('hi'), {});
+    history = [];
+    return (r.message === 'Hi again! What would you like to look into?' && /CHAT: User: hi\nYou: Hi there, what can I help you with today\?\nUser: hi/.test(asked[0].m[0].content)) || { r, p: asked[0] && asked[0].m[0].content };
+  });
+  await check('a reply the same as an earlier one in the chat: asked once more, the new one used', async () => {
+    history = [{ role: 'assistant', content: 'Hi there, what can I help you with today?' }];
+    let n = 0;
+    asked = [];
+    wt.useAi(async (m, o) => { asked.push({ m, o }); n += 1; return JSON.stringify({ reply: n === 1 ? 'Hi there, what can I help you with today?' : 'Hello again, anything I can dig into for you?' }); });
+    const r = await validateQuery(cleaned('hi'), {});
+    history = [];
+    return (r.message === 'Hello again, anything I can dig into for you?' && asked.length === 2 && asked[1].o.temperature > asked[0].o.temperature) || { r, n };
+  });
+  await check('random letters refused by Step 3 -> the light typo reply (kind "typo" in the prompt)', async () => {
+    fakeAi({ reply: 'Looks like a small typo there. What did you mean to ask?' });
+    step3Label = 'reject';
+    const r = await validateQuery(cleaned('wrgfuhdncfrhs'), {});
+    step3Label = 'greeting';
+    return (r.status === 'reject' && r.message === 'Looks like a small typo there. What did you mean to ask?' && /\[random letters/.test(asked[0].m[0].content)) || r;
+  });
+  await check('a real refused request ("write me a poem") keeps the reject message, no AI reply; a typo whose AI reply fails keeps the reject message', async () => {
+    fakeAi({ reply: 'Looks like a typo, what did you mean?' });
+    step3Label = 'reject';
+    const a = await validateQuery(cleaned('write me a poem'), {});
+    const aCalls = asked.length;
+    fakeAi(new Error('down'));
+    const b = await validateQuery(cleaned('wrgfuhdncfrhs'), {});
+    step3Label = 'greeting';
+    return (a.message === REJECT_MESSAGE && aCalls === 0 && b.message === REJECT_MESSAGE) || { a, b, aCalls };
+  });
+  await check('looksLikeTypo(): random letters yes; real words, numbers or long messages no', async () => {
+    const r = ['wrgfuhdncfrhs', 'byfvhjnfm', 'write me a poem', 'asdf 123', 'hello', 'this is a long message of words'].map((x) => gr.looksLikeTypo(x));
+    return JSON.stringify(r) === JSON.stringify([true, true, false, false, false, false]) || r;
   });
 
   console.log('\n3. Code check of the reply');

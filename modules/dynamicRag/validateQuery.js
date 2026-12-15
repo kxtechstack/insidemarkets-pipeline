@@ -270,8 +270,15 @@ async function validateQuery(cleaned, options = {}) {
       const result = { ...(await decideWithData(ai, cleaned, lookup)), attempts: attempt };
       // 16 Dec: small talk gets a natural reply to what was said (greetingReply.js;
       // the fixed message when the prompt is missing or the reply is not usable)
-      if (result.ai_label === 'greeting' && result.status === 'reject') {
-        const g = await require('./greetingReply').greetingReply(cleaned.preprocessed_query, { on: options.greetingReplies });
+      // 16 Dec round 2: random letters Step 3 refused ("wrgfuhdncfrhs") get a
+      // light "looks like a typo" reply, not "outside what I can help with"
+      const gr = require('./greetingReply');
+      const small = result.ai_label === 'greeting' && result.status === 'reject';
+      const typo = result.ai_label === 'reject' && result.status === 'reject' && gr.looksLikeTypo(cleaned.preprocessed_query);
+      if (small || typo) {
+        const g = await gr.greetingReply(cleaned.preprocessed_query, {
+          on: options.greetingReplies, conversationId: options.conversationId, kind: typo ? 'typo' : 'greeting', fallback: typo ? result.message : undefined,
+        });
         result.message = g.message;
         result.greeting_by = g.by;
         if (g.problem) console.log(`[DynamicRAG] greeting reply: ${g.problem} (the fixed message is used)`);
