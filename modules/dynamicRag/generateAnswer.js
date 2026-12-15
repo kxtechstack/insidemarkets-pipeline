@@ -41,6 +41,7 @@
  * }
  */
 
+const { DETAILED_ANSWER_ON, DETAILED_ANSWER_PROMPT_ID, DETAILED_MAX_TOKENS, DETAILED_TIMEOUT_MS } = require('./chatConfig');
 const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, SEC_TEXT, STRONG_NEWS_MIN_SCORE, STRONG_NEWS_BELOW_BEST, STRONG_NEWS_MAX, COMPARE_MIN_TWO_SIDED_SHARE } = require('./chatConfig');
 const workflowTools = require('./runWorkflow');
 
@@ -649,7 +650,8 @@ function pointsForAi(sections) {
     // only the titles and wrote "the name of the new director is not
     // specified"; the text said "Ryoko Nagata". Each listed news item now
     // gives its text too (the start, LIST_TEXT_CHARS).
-    if (s.kind === 'list') for (const it of s.items) lines.push({ kind: 'fact', text: `${it.title} (${[it.module_name, it.date || (it.custom ? null : 'no date')].filter(Boolean).join(', ')})${it.text ? `: ${it.text}` : ''}`, sources: it.sources });
+    // (15 Dec: from / head only tell the detailed answer which points are news items)
+    if (s.kind === 'list') for (const it of s.items) { const head = `${it.title} (${[it.module_name, it.date || (it.custom ? null : 'no date')].filter(Boolean).join(', ')})`; lines.push({ kind: 'fact', text: `${head}${it.text ? `: ${it.text}` : ''}`, sources: it.sources, from: 'list', head }); }
   }
   return lines.slice(0, 30).map((l, k) => ({ ...l, code: `P${k + 1}` }));
 }
@@ -1088,7 +1090,15 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // 3 Dec: a ranking with nothing else to say: code's sentence, no AI call
   const rankingOnly = Boolean(ranking) && !sections.some((x) => x !== ranking && hasContent(x));
   if (!nothing && !onlyLists && !rankingOnly && callsLeft > 0) {
-    const template = await workflowTools.readPromptText(ANSWER_PROMPT_ID);
+    // 15 Dec: the detailed answer (DR_DETAILED_ANSWER=on); its prompt missing
+    // or off -> the answer exactly as before
+    let detailed = options.detailed != null ? Boolean(options.detailed) : DETAILED_ANSWER_ON;
+    let template = null;
+    if (detailed) {
+      template = await workflowTools.readPromptText(DETAILED_ANSWER_PROMPT_ID);
+      if (!template) { detailed = false; check.problems.push(`the prompt ${DETAILED_ANSWER_PROMPT_ID} is missing or off: the short answer is written`); }
+    }
+    if (!template) template = await workflowTools.readPromptText(ANSWER_PROMPT_ID);
     if (!template) {
       check.problems.push(`the prompt ${ANSWER_PROMPT_ID} is missing or switched off in the prompts table`);
     } else {
@@ -1097,7 +1107,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
       const vars = {
         client: c.company_name ? `${c.company_name}${c.industry ? ` (${c.industry} industry)` : ''}` : 'the client',
         question, today: new Date().toISOString().slice(0, 10),
-        points: points.map((p) => `[${p.code}] (${p.kind}) ${cut(p.text, 400)} ${cites(p.sources)}`).join('\n'),
+        points: points.map((p) => `[${p.code}] (${p.kind}) ${detailed ? require('./detailedAnswer').pointText(p, book) : cut(p.text, 400)} ${cites(p.sources)}`).join('\n'),
         confidence: { good: 'good evidence', some: 'some evidence', not_enough: 'not enough evidence' }[confidence.level],
         // 3 Dec (seccheck #15): the ranking's own notes ("Not in our SEC data:
         // Shiseido ...") go to the AI too, so it does not rank companies the
@@ -1109,7 +1119,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         aiCalls += 1;
         let reply;
         try {
-          reply = await workflowTools.callAiText(messages, { temperature: k === 0 ? 0 : 0.3, max_tokens: 500, timeout: 40000, maxRetries: 2 });
+          reply = await workflowTools.callAiText(messages, { temperature: k === 0 ? 0 : 0.3, max_tokens: detailed ? DETAILED_MAX_TOKENS : 500, timeout: detailed ? DETAILED_TIMEOUT_MS : 40000, maxRetries: 2 });
         } catch (err) {
           check.problems.push(`AI call failed: ${cut(err.message, 150)}`);
           break;
@@ -1121,6 +1131,15 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         check.problems.push(...res.problems);
         if (res.problems.length) check.ai_text = cut(text, 600);
         if (res.ok) { summary = res.text; summaryBy = 'ai'; check.passed = true; } else { check.passed = false; }
+        // 15 Dec: the detail paragraphs, each with the same check; a failed
+        // one is left out, the direct answer stays
+        if (res.ok && detailed && Array.isArray(parsed.details)) {
+          const ownName = understood && understood.client && understood.client.company_name;
+          const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
+          const more = require('./detailedAnswer').checkDetails(parsed.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown);
+          check.problems.push(...more.problems);
+          if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
+        }
         break;   // a readable answer that fails the check is not asked again: code's answer is used
       }
     }

@@ -253,6 +253,17 @@ module.exports = {
   MIN_SUPPORTED: 3,
   // Step 10 — the answer. Its prompt (public.prompts, DI – 13. Write the Answer):
   ANSWER_PROMPT_ID: 'dynamic_rag_answer_v1',
+  // ── Detailed answer (detailedAnswer.js, 15 Dec) ─────────────────────────
+  // Govind: "the answers are correct, but we need more detailed
+  // explanations". The same answer with detail paragraphs, same 1 AI call,
+  // every paragraph checked as today. OFF unless DR_DETAILED_ANSWER=on.
+  DETAILED_ANSWER_ON: /^(on|true|1|yes)$/i.test(String(process.env.DR_DETAILED_ANSWER || '').trim()),
+  DETAILED_ANSWER_PROMPT_ID: 'dynamic_rag_answer_detailed_v1',
+  DETAILED_ITEM_CHARS: 900,        // a news item: this much of its own text goes to the AI
+  DETAILED_POINT_CHARS: 600,       // other points (was 400)
+  DETAILED_MAX_PARAGRAPHS: 5,      // detail paragraphs after the direct answer
+  DETAILED_MAX_TOKENS: 1500,
+  DETAILED_TIMEOUT_MS: 60000,
   // the fixed words of the answer (written by code, not by the AI)
   ANSWER_TEXT: {
     nothing_found: 'I could not find news in your data that answers this question. The searches below found nothing, so I am not giving an answer that the news does not support.',
