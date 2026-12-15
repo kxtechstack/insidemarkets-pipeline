@@ -6,8 +6,13 @@
  *   - only active clients
  *   - to every active user of that client (admin.client_users)
  *   - never twice on the same day (public.email_alert_log)
- *   - not again if the highlights have not changed since the last email
- *     (set EMAIL_ALERTS_SKIP_IF_NO_NEW=false to send every day anyway)
+ *   - only NEWS ITEMS NOT SENT BEFORE (14 Dec): the email remembers the items it
+ *     sent (email_alert_log.item_keys, last ITEM_MEMORY_DAYS days). A tab with no
+ *     new item is left out; no new item at all = no email that day (logged as
+ *     skipped). Before, the rule compared when the text was WRITTEN, and every
+ *     pipeline run rewrites the text from the same old news, so the same email
+ *     went out on 12, 13 and 14 Dec.
+ *     (set EMAIL_ALERTS_SKIP_IF_NO_NEW=false to send every day anyway, everything)
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -22,6 +27,24 @@ const appUrl = () => process.env.CLIENT_APP_URL || '';
 const istDate = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const short = (s, n = 300) => String(s || '').replace(/\s+/g, ' ').slice(0, n);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ITEM_MEMORY_DAYS = Number(process.env.EMAIL_ALERTS_ITEM_MEMORY_DAYS) || 14;
+
+/**
+ * The news items already sent to this client by the daily email.
+ * null = not known (the item_keys column is not there yet): the old rule is used.
+ */
+async function sentKeys(clientId) {
+  const since = new Date(Date.now() - ITEM_MEMORY_DAYS * 864e5).toISOString();
+  const { data, error } = await supabase.from('email_alert_log').select('item_keys')
+    .eq('client_id', clientId).eq('send_type', 'daily').eq('status', 'sent').gte('sent_at', since);
+  if (error) {
+    console.log(`[EmailAlerts] sent items not known (${error.message}): the old "no new highlights" rule is used`);
+    return null;
+  }
+  const seen = new Set();
+  for (const r of data || []) for (const k of r.item_keys || []) seen.add(k);
+  return seen;
+}
 
 async function log(row) {
   const { error } = await supabase.from('email_alert_log').insert(row);
@@ -48,7 +71,9 @@ async function activeUsers(clientId) {
 async function sendDailyForClient(clientId) {
   const sendDate = istDate();
   const tpl = await loadTemplate();
-  const data = await loadHighlights(clientId, tpl);
+  const onlyNew = String(process.env.EMAIL_ALERTS_SKIP_IF_NO_NEW || 'true').toLowerCase() !== 'false';
+  const seen = onlyNew ? await sentKeys(clientId) : null;
+  const data = await loadHighlights(clientId, tpl, { seen });
   const { data: client } = await admin().from('clients')
     .select('id, company_name, status, email_alerts_enabled').eq('id', clientId).maybeSingle();
   const out = { client: client ? client.company_name : clientId, sent: 0, failed: 0, skipped: 0 };
@@ -60,8 +85,14 @@ async function sendDailyForClient(clientId) {
     return { ...out, reason: 'no highlights yet' };
   }
 
-  // nothing new since the last daily email -> do not send the same text again
-  if (String(process.env.EMAIL_ALERTS_SKIP_IF_NO_NEW || 'true').toLowerCase() !== 'false') {
+  // every news item was sent before -> no email today
+  if (data.nothingNew) {
+    await log({ client_id: clientId, email: '(all users)', send_date: sendDate, status: 'skipped', reason: 'no new news items since the last email' });
+    return { ...out, reason: 'no new news items since the last email' };
+  }
+
+  // (only when the sent items are not known yet) nothing new since the last daily email -> do not send the same text again
+  if (onlyNew && seen === null) {
     const { data: last } = await supabase.from('email_alert_log').select('highlights_at')
       .eq('client_id', clientId).eq('send_type', 'daily').eq('status', 'sent').not('highlights_at', 'is', null)
       .order('highlights_at', { ascending: false }).limit(1).maybeSingle();
@@ -86,7 +117,7 @@ async function sendDailyForClient(clientId) {
     try {
       await sendEmail({ to: email, ...mail });
       out.sent++;
-      await log({ client_id: clientId, email, send_date: sendDate, status: 'sent', highlights_at: data.newestAt });
+      await log({ client_id: clientId, email, send_date: sendDate, status: 'sent', highlights_at: data.newestAt, ...(seen ? { item_keys: data.allKeys } : {}) });
     } catch (e) {
       out.failed++;
       console.error(`[EmailAlerts] ${out.client} -> ${email} failed: ${e.message}`);
@@ -206,4 +237,4 @@ async function runDueEmails() {
   return results;
 }
 
-module.exports = { runDailyEmails, runDueEmails, getSendTime, sendDailyForClient, sendTestEmail, previewHtml };
+module.exports = { runDailyEmails, runDueEmails, getSendTime, sendDailyForClient, sendTestEmail, previewHtml, sentKeys };

@@ -213,7 +213,7 @@ async function runNewsForCompetitor(competitorId, opts = {}) {
             // + one search per ticked category of this client, so every category gets news
             const t = await collector.collectTopicNews(src, comp, signals, since, counter);
             items.push(...t.items);
-            if (t.topics) report.notes.push(`category searches: ${t.topics} categories, ${t.searches} searches (${t.items.length} links)`);
+            if (t.topics) report.notes.push(`category searches: ${t.topics} categories, ${t.searches}${t.rotating ? ` of ${t.of} (rotating)` : ''} searches (${t.items.length} links)`);
           }
           else if (section === 'own_site') items.push(...await collector.collectOwnSite(src, comp, since, counter));
           else {

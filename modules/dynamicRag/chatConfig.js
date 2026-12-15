@@ -97,6 +97,15 @@ module.exports = {
   // the .env has DR_SUGGESTIONS=on: then the old table
   // dr_suggested_questions is used exactly as before.
   SUGGESTIONS_ON: /^(on|true|1|yes)$/i.test(String(process.env.DR_SUGGESTIONS || '').trim()),
+  // ── Charts from the client's own documents (docCharts.js, 15 Dec) ──────
+  // Sneha: "Asian Paints revenue for the last 2 years" got no chart (charts
+  // were made from SEC numbers only). Documents only, never news. OFF unless
+  // the .env has DR_DOC_CHARTS=on (off = every answer exactly as before).
+  DOC_CHARTS_ON: /^(on|true|1|yes)$/i.test(String(process.env.DR_DOC_CHARTS || '').trim()),
+  DOC_CHART_PROMPT_ID: 'dynamic_rag_doc_chart_v1',
+  DOC_CHART_DOC_CHARS: 12000,        // document text the AI reads (all documents together)
+  DOC_CHART_TIMEOUT_MS: 30000,
+  DOC_CHART_MAX_TOKENS: 900,
   // Items looked at per area (tab), newest important first; items of the
   // last STARTER_DAYS days come first
   STARTER_ITEMS_PER_AREA: 6,

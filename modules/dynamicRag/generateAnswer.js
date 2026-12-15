@@ -1126,6 +1126,25 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     }
   }
   if (summaryBy === 'ai') sections = splitUsedList(sections, summary);
+  // 15 Dec (Sneha): a chart from the numbers in the client's OWN documents
+  // (docCharts.js; off unless DR_DOC_CHARTS=on). Added after the SEC charts,
+  // only when there is room; the SEC charts are never changed. 1 AI call,
+  // only from what is left of this question's AI calls.
+  if (!nothing && charts.length < CHART_MAX) {
+    const docLeft = options.aiCalls != null ? options.aiCalls - aiCalls
+      : run.ai ? Math.max(0, run.ai.budget - run.ai.used) + (run.ai.kept_for_answer || 0) - aiCalls : 0;
+    try {
+      const made = await require('./docCharts').docCharts({
+        run, understood, question, points, book, callsLeft: docLeft, on: options.docCharts,
+        ask: workflowTools.callAiText, readReply: workflowTools.readReplyText, prompt: workflowTools.readPromptText, fill: workflowTools.fillVars,
+      });
+      aiCalls += made.ai_calls;
+      if (made.notes.length) check.doc_chart = made.notes;
+      for (const c of made.charts) if (charts.length < CHART_MAX) charts.push(c);
+    } catch (err) {
+      check.doc_chart = [`document chart failed: ${cut(err.message, 150)}`];   // never breaks the answer
+    }
+  }
   // the sources really used, in their order
   const usedNums = new Set([...summary.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
   for (const s of sections) for (const x of [...(s.points || []), ...(s.items || []), ...(s.differences || []), ...(s.rows || []).flatMap((r) => r.cells)]) (x.sources || []).forEach((n) => usedNums.add(n));

@@ -69,11 +69,41 @@ function sameTitle(a, b) {
 // sentences that only describe the page itself, not news ("The daily briefing covers ...", "Use Ask Decision Intelligence below ...")
 const PAGE_ONLY = /^(the|this|today'?s)\s+(daily\s+)?(briefing|summary|update)s?\s+(covers|includes|looks at)|ask decision intelligence|explore any of these/i;
 
+// 14 Dec (Govind: "today also almost the same"): the daily email remembers the
+// news items it has sent (email_alert_log.item_keys). One item = '<module id>:<signal id>'.
+const itemKey = (moduleId, s) => `${moduleId}:${s && s.id ? s.id : oneSpace(s && s.title).toLowerCase()}`;
+/** The items of a tab not sent before (seen = null: all of them, as the landing page). */
+const newOnly = (moduleId, used, seen) => (seen ? used.filter((s) => !seen.has(itemKey(moduleId, s))) : used);
+
+// The opening ("Today in brief") and closing ("The big picture") of an email that
+// leaves out news sent before are written again from the email's OWN items, with
+// the landing page's prompts (daily_highlight_intro_v1 / _conclusion_v1), so they
+// talk only about that day's news. 2 AI calls on such a day; if one fails, that
+// paragraph is left out (never yesterday's text). Tests give their own writer.
+let frameWriter = null;
+const writeFrame = (args) => (frameWriter || require('../highlightGenerator').writeFrameText)(args);
+function useFrameWriter(fn) { frameWriter = fn; }
+async function frameFromItems(modules, clientId) {
+  const lines = (m) => m.signals.map((s) => `${s.title}.${s.line ? ` ${s.line}` : ''}`);
+  const sourceBlock = modules.map((m) => `${m.label.toUpperCase()}:\n${lines(m).join('\n')}`).join('\n\n=====\n\n');
+  const sourceText = modules.flatMap(lines).join('\n');
+  const base = { sourceBlock, sourceText, maxParagraphs: 1, maxSentencesPerParagraph: 3, maxTokens: 300 };
+  const one = (promptId, part) => writeFrame({ ...base, promptId, tag: `[EmailAlerts] ${clientId} ${part}` })
+    .catch((e) => { console.log(`[EmailAlerts] ${part} not written (${e.message}): left out`); return null; });
+  const [intro, closing] = await Promise.all([one('daily_highlight_intro_v1', 'Today in brief'), one('daily_highlight_conclusion_v1', 'The big picture')]);
+  return { intro: intro || '', closing: closing || '' };
+}
+
 /**
- * @returns {null | {client, brief: string[], modules: [{label, signalDate, total, signals: [{title, tag, who, line}]}], newestAt}}
+ * @param opts.seen  Set of item keys already sent by email (null = show everything, as the landing page)
+ * @returns {null | {client, brief: string[], modules: [{label, signalDate, total, signals: [{title, tag, who, line}]}], newestAt, allKeys}}
  *          null = nothing to send (no highlights yet)
+ *          { nothingNew: true, allKeys } = there are highlights, but every item was sent before
  */
-async function loadHighlights(clientId, tpl = resolveTemplate({})) {
+async function loadHighlights(clientId, tpl = resolveTemplate({}), opts = {}) {
+  const seen = opts.seen || null;
+  const allKeys = [];
+  let leftOut = false;   // some news was left out because it was sent before
   const { data: client, error: cErr } = await supabase.schema('admin').from('clients')
     .select('id, company_name, status, enabled_modules, email_alerts_enabled').eq('id', clientId).maybeSingle();
   if (cErr || !client) throw new Error(`client ${clientId} not found`);
@@ -91,7 +121,11 @@ async function loadHighlights(clientId, tpl = resolveTemplate({})) {
     const r = latest('module', m.id);
     if (!r) continue;
     // exactly the signals (and count) the landing page uses: signals_used, nothing removed
-    const used = (Array.isArray(r.signals_used) ? r.signals_used : []).filter((s) => s && s.title);
+    const all = (Array.isArray(r.signals_used) ? r.signals_used : []).filter((s) => s && s.title);
+    all.forEach((s) => allKeys.push(itemKey(m.id, s)));
+    // the daily email: only the items not sent before (a tab with none is left out)
+    const used = newOnly(m.id, all, seen);
+    if (used.length < all.length) leftOut = true;
     if (!used.length) continue;
     const top = used.slice(0, tpl.max_signals);
 
@@ -115,16 +149,20 @@ async function loadHighlights(clientId, tpl = resolveTemplate({})) {
       }),
     });
   }
-  if (!modules.length) return null;
+  if (!modules.length) return seen && allKeys.length ? { nothingNew: true, allKeys } : null;
 
   // opening + closing: the same overview paragraphs the landing page shows
   const intro = latest('intro');
   const conclusion = latest('conclusion');
-  const brief = sentences(intro ? intro.highlight_text : '').filter((s) => !PAGE_ONLY.test(s)).slice(0, tpl.max_takeaways).join(' ');
-  const closing = oneSpace(conclusion ? conclusion.highlight_text : '').replace(/^in conclusion,\s*/i, '');
+  let introText = intro ? intro.highlight_text : '';
+  let closingText = conclusion ? conclusion.highlight_text : '';
+  // the landing page's paragraphs speak about ALL the news, also news sent before: written again from the email's items
+  if (leftOut) ({ intro: introText, closing: closingText } = await frameFromItems(modules, clientId));
+  const brief = sentences(introText).filter((s) => !PAGE_ONLY.test(s)).slice(0, tpl.max_takeaways).join(' ');
+  const closing = oneSpace(closingText).replace(/^in conclusion,\s*/i, '');
   const bigPicture = closing ? closing.charAt(0).toUpperCase() + closing.slice(1) : '';
   const newestAt = [...modules.map((m) => m.createdAt), intro && intro.created_at, conclusion && conclusion.created_at].filter(Boolean).sort().pop();
-  return { client, brief, bigPicture, modules, newestAt };
+  return { client, brief, bigPicture, modules, newestAt, allKeys };
 }
 
 /**
@@ -326,4 +364,4 @@ ${LOGO_URL ? `        <tr><td style="background:${HEADER_BG};padding:28px 40px;"
   return { subject, html, text, attachments, fromName: tpl.sender_name };
 }
 
-module.exports = { loadHighlights, buildEmail, MODULES };
+module.exports = { loadHighlights, buildEmail, MODULES, itemKey, newOnly, useFrameWriter };

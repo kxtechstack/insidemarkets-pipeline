@@ -30,6 +30,9 @@
  *   { kind: 'bar'|'line'|'pie'|'scatter', title, unit, labels, series:
  *     [{ name, values }], points: [{ label, x, y }], x_label, y_label, note }
  *   values / x / y are in million USD.
+ *   15 Dec: a chart from the client's documents (docCharts.js) carries
+ *   value_text { prefix, suffix } ("INR " + " cr"): its values are written
+ *   as they are ("INR 1,405.02 cr"), never as million USD. Without it, as before.
  */
 
 const { spawn } = require('child_process');
@@ -73,10 +76,17 @@ function money(millions) {
 
 const titleOf = (chart) => ({ display: true, text: chart.title, font: { size: 15, weight: '600' }, color: TEXT, padding: { bottom: chart.note ? 2 : 10 } });
 const subtitleOf = (chart) => ({ display: Boolean(chart.note), text: chart.note || '', font: { size: 11, weight: '400' }, color: '#333333', padding: { bottom: 10 } });
-const moneyAxis = (label) => ({ ticks: { callback: (v) => money(v), color: TEXT }, grid: { color: GRID }, ...(label ? { title: { display: true, text: label, color: TEXT } } : {}) });
+const moneyAxis = (label, fmt = money) => ({ ticks: { callback: (v) => fmt(v), color: TEXT }, grid: { color: GRID }, ...(label ? { title: { display: true, text: label, color: TEXT } } : {}) });
+// how a chart writes its values: million USD (SEC), or as given (documents)
+function valueWriter(chart) {
+  const vt = chart && chart.value_text;
+  if (!vt) return money;
+  return (v) => (v == null || !Number.isFinite(Number(v)) ? 'n/a'
+    : `${Number(v) < 0 ? '-' : ''}${vt.prefix || ''}${Math.abs(Number(v)).toLocaleString('en-US', { maximumFractionDigits: 2 })}${vt.suffix || ''}`);
+}
 
 // the value on top of each bar (a picture has no hover)
-const barValues = {
+const barValuesWith = (fmt) => ({
   id: 'barValues',
   afterDatasetsDraw(chart) {
     const { ctx } = chart;
@@ -89,12 +99,13 @@ const barValues = {
         const v = ds.data[k];
         if (v == null) return;
         ctx.textBaseline = v < 0 ? 'top' : 'bottom';
-        ctx.fillText(money(v), bar.x, v < 0 ? bar.y + 3 : bar.y - 3);
+        ctx.fillText(fmt(v), bar.x, v < 0 ? bar.y + 3 : bar.y - 3);
       });
     });
     ctx.restore();
   },
-};
+});
+const barValues = barValuesWith(money);
 // the name next to each point of a scatter chart
 const pointNames = {
   id: 'pointNames',
@@ -117,6 +128,7 @@ const pointNames = {
 /** The chart.js settings for one chart of the answer. */
 function chartConfig(chart) {
   const series = chart.series || [];
+  const fmt = valueWriter(chart);
   if (chart.kind === 'pie') {
     const values = (series[0] && series[0].values) || [];
     // each slice's share of the whole pie, worked out by code ("share" asked)
@@ -124,7 +136,7 @@ function chartConfig(chart) {
     const pct = (v) => (total > 0 ? `, ${Math.round((Number(v) / total) * 100)}%` : '');
     return {
       type: 'pie',
-      data: { labels: chart.labels.map((l, i) => `${l} (${money(values[i])}${pct(values[i])})`), datasets: [{ data: values, backgroundColor: PALETTE }] },
+      data: { labels: chart.labels.map((l, i) => `${l} (${fmt(values[i])}${pct(values[i])})`), datasets: [{ data: values, backgroundColor: PALETTE }] },
       options: { plugins: { title: titleOf(chart), subtitle: subtitleOf(chart), legend: { position: 'right', labels: { color: TEXT } } } },
     };
   }
@@ -135,7 +147,7 @@ function chartConfig(chart) {
       options: {
         layout: { padding: { right: 70 } },
         plugins: { title: titleOf(chart), subtitle: subtitleOf(chart), legend: { display: false } },
-        scales: { x: moneyAxis(chart.x_label), y: moneyAxis(chart.y_label) },
+        scales: { x: moneyAxis(chart.x_label, fmt), y: moneyAxis(chart.y_label, fmt) },
       },
       plugins: [pointNames],
     };
@@ -149,7 +161,7 @@ function chartConfig(chart) {
       },
       options: {
         plugins: { title: titleOf(chart), subtitle: subtitleOf(chart), legend: { display: series.length > 1, labels: { color: TEXT } } },
-        scales: { x: { ticks: { color: TEXT }, grid: { color: GRID } }, y: moneyAxis() },
+        scales: { x: { ticks: { color: TEXT }, grid: { color: GRID } }, y: moneyAxis(undefined, fmt) },
       },
     };
   }
@@ -161,9 +173,9 @@ function chartConfig(chart) {
     options: {
       layout: { padding: { top: 6 } },
       plugins: { title: titleOf(chart), subtitle: subtitleOf(chart), legend: { display: false } },
-      scales: { x: { ticks: { color: TEXT, autoSkip: false, maxRotation: 35 }, grid: { color: GRID } }, y: moneyAxis() },
+      scales: { x: { ticks: { color: TEXT, autoSkip: false, maxRotation: 35 }, grid: { color: GRID } }, y: moneyAxis(undefined, fmt) },
     },
-    plugins: [barValues],
+    plugins: [fmt === money ? barValues : barValuesWith(fmt)],
   };
 }
 
@@ -237,7 +249,7 @@ async function drawCharts(charts, { timeoutMs = DRAW_TIMEOUT_MS } = {}) {
   return problems;
 }
 
-module.exports = { drawChart, drawCharts, chartConfig, money };
+module.exports = { drawChart, drawCharts, chartConfig, money, valueWriter };
 
 // Started as the drawing process ("node chartImage.js --draw"): read the
 // chart data, draw each chart, print the pictures as one JSON list

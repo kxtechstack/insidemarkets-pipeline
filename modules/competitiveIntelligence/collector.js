@@ -286,7 +286,32 @@ async function collectNews(source, since, counter) {
  * A ticked category that is NOT in the file -> automatic search: competitor + category + up to 3 ticked signal names.
  * Catch-all categories (General / Others / Company updates) are only searched when the file has them.
  * Off with CI_TOPIC_SEARCH=off. Links per search: CI_TOPIC_RESULTS (default 10).
+ *
+ * 15 Dec (Exa credits ran out on 13 Dec): every competitor ran ALL its category searches
+ * EVERY day (13 categories, 39-47 searches = about 200 Exa calls a day for 5 competitors).
+ * A daily run now does at most CI_TOPIC_MAX_PER_DAY searches per competitor (default 8,
+ * 0 = no limit) and takes the next ones the next day (rotation), so every search still
+ * runs every few days. Those searches look back over the whole rotation (at most 14 days),
+ * so no news falls between two turns (links already seen are left out anyway).
+ * A first run / long look-back (more than NEWS_MAX_DAYS) still does every search.
  */
+const DAY_MS = 864e5;
+/**
+ * Which category searches run today. jobs = every search in a fixed order.
+ * @returns { jobs: today's searches, since: their look-back, of: all searches, rotating }
+ */
+function todaysTopicSearches(jobs, since, now = Date.now()) {
+  const cap = Math.max(0, Math.floor(Number(process.env.CI_TOPIC_MAX_PER_DAY ?? 8)));
+  const span = Math.round((now - new Date(since).getTime()) / DAY_MS);
+  if (!cap || jobs.length <= cap || span > LIMITS.NEWS_MAX_DAYS) return { jobs, since, of: jobs.length, rotating: false };
+  const cycle = Math.ceil(jobs.length / cap);                      // days until every search ran once
+  // the next `cap` searches in a circle: every day the same number, the list goes round
+  const start = ((Math.floor(now / DAY_MS) * cap) % jobs.length + jobs.length) % jobs.length;
+  const picked = Array.from({ length: cap }, (_, k) => jobs[(start + k) % jobs.length]);
+  const back = Math.min(14, cycle + 1);                            // cover the days since this search last ran
+  const wider = new Date(Math.min(new Date(since).getTime(), now - back * DAY_MS)).toISOString();
+  return { jobs: picked, since: wider, of: jobs.length, rotating: true };
+}
 const CATCH_ALL_CAT = /^(general|others?|company updates?|general updates?)$/i;
 const catKey = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
 function loadTopicFile() {
@@ -414,6 +439,7 @@ async function collectTopicNews(source, comp, signals, since, counter) {
   const name = comp.search_name || comp.name;
   const items = [];
   let searches = 0;
+  const all = [];   // every search of this competitor, in a fixed order (the rotation below picks today's)
   for (const [cat, names] of byCat) {
     // 1. the admin's prompt for this category (admin console)  2. the test file  3. automatic
     // the admin's lines that are for THIS competitor; none (e.g. all lines name another competitor) -> file / automatic
@@ -426,15 +452,17 @@ async function collectTopicNews(source, comp, signals, since, counter) {
       : fromFile
       ? fromFile.map((q) => q.replace(/\{competitor\}/gi, name))
       : [`${comp.name} ${cat}: ${names.slice(0, 3).join(', ')}`];
-    for (const query of queries) {
-      searches++;
-      try {
-        const res = await exaSearch(query, { startPublishedDate: since, numResults: perSearch, category: 'news', text: true }, counter);
-        items.push(...res.map((r) => ({ ...fromExa(r, 'news', source.id), via: `topic: ${cat}` })));
-      } catch (e) { /* one search failing must not stop the others */ }
-    }
+    for (const query of queries) all.push({ cat, query });
   }
-  return { items, topics: byCat.size, searches };
+  const today = todaysTopicSearches(all, since);
+  for (const { cat, query } of today.jobs) {
+    searches++;
+    try {
+      const res = await exaSearch(query, { startPublishedDate: today.since, numResults: perSearch, category: 'news', text: true }, counter);
+      items.push(...res.map((r) => ({ ...fromExa(r, 'news', source.id), via: `topic: ${cat}` })));
+    } catch (e) { /* one search failing must not stop the others */ }
+  }
+  return { items, topics: byCat.size, searches, of: today.of, rotating: today.rotating };
 }
 
 async function collectOwnSite(source, comp, since, counter) {
@@ -541,7 +569,7 @@ async function collectPress(source, comp, since, maxItems, budget, counter) {
   return { items, health: 'ok', note: 'site search' };
 }
 
-module.exports = { collectTopicNews, isEnglishArticle, isEvergreen, isListOrReview,
+module.exports = { collectTopicNews, todaysTopicSearches, isEnglishArticle, isEvergreen, isListOrReview,
   parseLooseDate, isDateNotice, isMarketChatter, articleFromHtml, readArticle, brandTerms, brandMentions, precheck,
   collectNews, collectOwnSite, collectPress, postLinksFromList,
 };

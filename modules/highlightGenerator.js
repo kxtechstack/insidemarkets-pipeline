@@ -619,4 +619,5 @@ const refreshHighlightsSoon = (clientId, moduleId) => {
   })();
 };
 
-module.exports = { generateHighlight, generateBriefingFrame, refreshHighlightsSoon, MODULE_ORDER, COMPETITIVE_MODULE_ID, VOICE_OF_MARKET_MODULE_ID };
+module.exports = { generateHighlight, generateBriefingFrame, refreshHighlightsSoon, MODULE_ORDER, COMPETITIVE_MODULE_ID, VOICE_OF_MARKET_MODULE_ID,
+  writeFrameText };   // 14 Dec: the daily email writes its opening + closing from that day's NEW news only
