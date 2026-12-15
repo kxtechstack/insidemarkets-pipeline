@@ -18,6 +18,11 @@
  *   - No copying: a detail sentence that repeats, nearly word for word, a
  *     sentence already written above it or a point shown in a part below
  *     the answer is left out.
+ *   - 15 Dec (Sneha: "it should be like a report"): each detail paragraph
+ *     comes with a short heading ({heading, text}), shown as a small title
+ *     above it. A heading is kept only when it is short and every number and
+ *     name in it is in its own paragraph (or the question); else the
+ *     paragraph is shown without a heading.
  */
 
 const { DETAILED_ITEM_CHARS, DETAILED_POINT_CHARS, DETAILED_MAX_PARAGRAPHS } = require('./chatConfig');
@@ -67,11 +72,41 @@ const sentencesOf = (text) => String(text).split(/(?<=\]\.)\s+/).map((s) => s.tr
  * @param shown    texts of the points shown in the parts below the answer
  * @returns { paragraphs: [text], problems: [text] }
  */
-function checkDetails(details, check, above, shown) {
+const HEADING_MAX_WORDS = 8;
+const HEADING_MAX_CHARS = 70;
+/**
+ * A heading kept only when it is short, has no source numbers, and every
+ * number and every capitalised name in it (the first word too, unless it
+ * is an ordinary English word) is written
+ * in its own paragraph or in the question. Returns the heading or null.
+ */
+function headingOf(raw, text, question) {
+  const h = clean(raw).replace(/^#+\s*/, '').replace(/[*_`]/g, '').replace(/[.:;,\s]+$/, '');
+  if (!h || h.length > HEADING_MAX_CHARS || /\[\d+\]/.test(h)) return null;
+  const words = h.split(' ');
+  if (words.length > HEADING_MAX_WORDS) return null;
+  const inside = `${text} ${question || ''}`.toLowerCase();
+  for (const n of h.match(/\d[\d,.%]*/g) || []) if (!inside.includes(n.replace(/[.,]$/, '').toLowerCase())) return null;
+  // a capitalised word is a name (the first word only when it is not an
+  // ordinary English word: "Pricing actions" is fine, "Nippon copies ..." is not)
+  const ordinary = (w) => require('./runWorkflow').isCommonWord(w);
+  for (const [i, w] of words.entries()) {
+    const bare = w.replace(/[^\p{L}\p{N}&'’-]/gu, '');
+    if (!/^\p{Lu}/u.test(bare) || inside.includes(bare.toLowerCase())) continue;
+    if (i === 0 && ordinary(bare)) continue;
+    return null;
+  }
+  return h;
+}
+
+function checkDetails(details, check, above, shown, question = '') {
   const paragraphs = [];
   const problems = [];
   const written = sentencesOf(above);
-  for (const [k, raw] of (Array.isArray(details) ? details : []).slice(0, DETAILED_MAX_PARAGRAPHS).entries()) {
+  for (const [k, item] of (Array.isArray(details) ? details : []).slice(0, DETAILED_MAX_PARAGRAPHS).entries()) {
+    // a paragraph is {heading, text} (report style) or plain text
+    const raw = item && typeof item === 'object' ? item.text : item;
+    const wanted = item && typeof item === 'object' ? item.heading : null;
     if (typeof raw !== 'string' || !clean(raw)) continue;
     const res = check(raw);
     problems.push(...res.problems.map((x) => `detail ${k + 1}: ${x}`));
@@ -84,9 +119,12 @@ function checkDetails(details, check, above, shown) {
     }
     if (!kept.length) continue;
     written.push(...kept);
-    paragraphs.push(kept.join(' '));
+    const body = kept.join(' ');
+    const heading = wanted ? headingOf(wanted, body, question) : null;
+    if (wanted && !heading) problems.push(`detail ${k + 1}: heading left out (too long, or a number or name not in its paragraph): ${cutAt(wanted, 80)}`);
+    paragraphs.push(heading ? `#### ${heading}\n\n${body}` : body);
   }
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, sentencesOf };
+module.exports = { pointText, checkDetails, copies, sentencesOf, headingOf };

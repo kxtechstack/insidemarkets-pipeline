@@ -125,6 +125,32 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return (a.summary.split('\n\n').length === 6 && !/January increase would be/.test(a.summary)) || a.summary;
   });
 
+  console.log('\n2b. Report style (a heading over each detail paragraph)');
+  await check('{heading, text}: each detail paragraph gets its small title (####) above it, the answer on top has none', async () => {
+    useFake({ answer: ANSWER, details: [{ heading: 'The 108 Collection', text: D1 }, { heading: 'Zero VOC interior paints', text: D2 }] });
+    const a = await ask({ detailed: true });
+    const paras = a.summary.split('\n\n');
+    return (paras.length === 5 && !/^####/.test(paras[0]) && paras[1] === '#### The 108 Collection' && /Hindupur/.test(paras[2]) && paras[3] === '#### Zero VOC interior paints'
+      && /#### The 108 Collection/.test(a.body)) || paras;
+  });
+  await check('a heading with a number or a name that its paragraph does not have is left out (the paragraph stays)', async () => {
+    useFake({ answer: ANSWER, details: [{ heading: 'Sales up 40% in Mumbai', text: D1 }, { heading: 'Nippon Paint copies Zero VOC', text: D2 }] });
+    const a = await ask({ detailed: true });
+    const paras = a.summary.split('\n\n');
+    return (paras.length === 3 && !/####/.test(a.summary) && /Hindupur/.test(paras[1]) && a.check.problems.filter((x) => /heading left out/.test(x)).length === 2) || { paras, p: a.check.problems };
+  });
+  await check('headingOf(): short and true kept; too long, a source number or markdown cleaned or refused', async () => {
+    const txt = 'Berger added Zero VOC formulations across Kolor Plus, Easy Clean and Silk [2].';
+    const r = [da.headingOf('Zero VOC across Kolor Plus', txt, ''), da.headingOf('## **Zero VOC range**:', txt, ''),
+      da.headingOf('A very long heading that has far too many words in it', txt, ''), da.headingOf('Zero VOC [2]', txt, ''), da.headingOf('Price hike by Berger', txt, 'price hike by Berger?'), da.headingOf('Pricing actions', txt, ''), da.headingOf('Nippon copies Zero VOC', txt, '')];
+    return JSON.stringify(r) === JSON.stringify(['Zero VOC across Kolor Plus', 'Zero VOC range', null, null, 'Price hike by Berger', 'Pricing actions', null]) || r;
+  });
+  await check('plain text paragraphs (no heading) still work, as before', async () => {
+    useFake({ answer: ANSWER, details: [D1, { text: D2 }] });
+    const a = await ask({ detailed: true });
+    return (a.summary.split('\n\n').length === 3 && !/####/.test(a.summary)) || a.summary;
+  });
+
   console.log('\n3. The copy check (small parts)');
   await check('copies(): a near word-for-word sentence is a copy; a sentence that adds facts is not', async () => {
     const pt = 'Berger added Zero VOC formulations across Kolor Plus, Easy Clean and Silk ranges.';

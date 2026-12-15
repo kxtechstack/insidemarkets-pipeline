@@ -1136,7 +1136,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         if (res.ok && detailed && Array.isArray(parsed.details)) {
           const ownName = understood && understood.client && understood.client.company_name;
           const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
-          const more = require('./detailedAnswer').checkDetails(parsed.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown);
+          const more = require('./detailedAnswer').checkDetails(parsed.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question);
           check.problems.push(...more.problems);
           if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
         }
