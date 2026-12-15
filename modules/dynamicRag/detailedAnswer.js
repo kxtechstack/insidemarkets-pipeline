@@ -64,6 +64,14 @@ function copies(sentence, other) {
 // a checked paragraph ends each sentence with its source numbers: "... [2]."
 const sentencesOf = (text) => String(text).split(/(?<=\]\.)\s+/).map((s) => s.trim()).filter(Boolean);
 
+// 15 Dec (TEST): "Nothing important for the question was reported as
+// missing [1][3]." says nothing: taken out (small grammar pattern)
+const NO_GAP = /^nothing(?:\s+(?:important|significant|major|key|else|relevant))?\b.*\b(?:missing|not\s+found|left\s+out)\b/i;
+const withoutNoGapLines = (text) => sentencesOf(text).filter((s) => !NO_GAP.test(s)).join(' ');
+// a paragraph whose first sentence points back ("This suggests ...", "These
+// moves ...") has lost what it points to: it is not shown (small grammar set)
+const LEANS_BACK = /^["']?(?:this|that|these|those|it|its|they|their|such|both|also|however|but)\b/i;
+
 /**
  * The detail paragraphs, each checked with the same check as the answer.
  * @param details  the AI's detail paragraphs
@@ -117,7 +125,14 @@ function checkDetails(details, check, above, shown, question = '') {
       if (shown.some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (copies a point shown below): ${cutAt(s, 100)}`); continue; }
       kept.push(s);
     }
+    const own = kept.filter((s) => !NO_GAP.test(s));
+    if (own.length < kept.length) problems.push(`detail ${k + 1}: left out (a "nothing important was missing" sentence)`);
+    kept.length = 0; kept.push(...own);
     if (!kept.length) continue;
+    // 15 Dec (TEST: "Capacity and channel push" showed only "This could
+    // intensify competition ..."): a paragraph that starts by pointing back
+    // has lost its first fact, so the whole paragraph is left out
+    if (LEANS_BACK.test(kept[0])) { problems.push(`detail ${k + 1}: left out (starts by pointing back, its fact was left out): ${cutAt(kept[0], 100)}`); continue; }
     written.push(...kept);
     const body = kept.join(' ');
     const heading = wanted ? headingOf(wanted, body, question) : null;
@@ -127,4 +142,4 @@ function checkDetails(details, check, above, shown, question = '') {
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, sentencesOf, headingOf };
+module.exports = { pointText, checkDetails, copies, sentencesOf, headingOf, withoutNoGapLines };

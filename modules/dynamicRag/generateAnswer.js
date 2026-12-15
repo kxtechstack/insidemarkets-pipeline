@@ -885,7 +885,17 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
     if (index === 1 && !kept.length) firstOut = true;
     let sentence = raw.trim();
     if (ABOUT_NEWS_ONLY.test(sentence)) { problems.push(`taken out (says only that the news is limited): ${cut(sentence, 120)}`); continue; }
+    const beforeLimited = sentence;
     sentence = sentence.replace(LIMITED_NEWS, '').replace(/^,\s*/, '');
+    // 15 Dec (TEST): "Based on limited news, the fastest-growing ..." left
+    // "the fastest-growing ..." (small first letter), and "the answer is
+    // based on limited news and should ..." left "is and should": a
+    // sentence that starts small after the cut gets its capital back, and
+    // one left broken ("is and", "are.") is taken out
+    if (sentence !== beforeLimited) {
+      sentence = sentence.replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+      if (/\b(?:is|are|was|were)\s*(?:and\b|[,.;]|$)/i.test(sentence.replace(/\s*\[\d+\]/g, ''))) { problems.push(`taken out (broken after "based on limited news" was cut): ${cut(sentence, 120)}`); continue; }
+    }
     if (NEWS_LEAD.test(sentence)) sentence = sentence.replace(NEWS_LEAD, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
     // 27 Nov (Sneha, Indonesia entry, fix 2): the AI copied a line of what
     // was not found into the answer, cut and with sources that are not its
@@ -1071,7 +1081,11 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // code alone; a list found by meaning for a topic ("what did our
   // competitors launch") gets the short AI answer on top (25 Nov: the plain
   // list mixed launches with lawsuits and the user had to read all 20)
-  const onlyLists = named.length > 0 || (sections.length > 0 && sections.every((s) => s.kind === 'list' && s.from !== 'retrieve_data'));
+  // 15 Dec (Sneha: "every answer detailed"): with the detailed answer on, a
+  // plain list ("Latest updates on Birla Opus") gets the AI answer on top
+  // too (the news list stays as the Key Signals); off = as before
+  const detailedOn = options.detailed != null ? Boolean(options.detailed) : DETAILED_ANSWER_ON;
+  const onlyLists = named.length > 0 || (!detailedOn && sections.length > 0 && sections.every((s) => s.kind === 'list' && s.from !== 'retrieve_data'));
   const question = (understood && (understood.question_typed || understood.question_text)) || (request && request.original_query) || '';
   const check = { passed: null, problems: [] };
   if (allLimits.length !== limits.length) check.hidden_limits = allLimits.filter(ownSearch);
@@ -1092,7 +1106,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   if (!nothing && !onlyLists && !rankingOnly && callsLeft > 0) {
     // 15 Dec: the detailed answer (DR_DETAILED_ANSWER=on); its prompt missing
     // or off -> the answer exactly as before
-    let detailed = options.detailed != null ? Boolean(options.detailed) : DETAILED_ANSWER_ON;
+    let detailed = detailedOn;
     let template = null;
     if (detailed) {
       template = await workflowTools.readPromptText(DETAILED_ANSWER_PROMPT_ID);
@@ -1130,6 +1144,8 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         const res = checkSummary(text, book, points, question, understood && understood.client && understood.client.company_name, limits);
         check.problems.push(...res.problems);
         if (res.problems.length) check.ai_text = cut(text, 600);
+        // 15 Dec (detailed only): a "nothing important was missing" sentence is taken out
+        if (res.ok && detailed) { const da = require('./detailedAnswer'); const t2 = da.withoutNoGapLines(res.text); if (t2 !== res.text) { check.problems.push('taken out: a "nothing important was missing" sentence'); if (t2) res.text = t2; } }
         if (res.ok) { summary = res.text; summaryBy = 'ai'; check.passed = true; } else { check.passed = false; }
         // 15 Dec: the detail paragraphs, each with the same check; a failed
         // one is left out, the direct answer stays

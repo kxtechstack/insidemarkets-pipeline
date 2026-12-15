@@ -151,6 +151,38 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return (a.summary.split('\n\n').length === 3 && !/####/.test(a.summary)) || a.summary;
   });
 
+  console.log('\n2c. TEST 15 Dec fixes');
+  await check('"Nothing important was not found [..]" is taken out of the answer (detailed on); off = kept as before', async () => {
+    const withGap = ANSWER + ' Nothing important for the question was reported as missing [1][2].';
+    useFake({ answer: withGap, details: [D1] });
+    const on = await ask({ detailed: true });
+    useFake({ answer: withGap });
+    const off = await ask({ detailed: false });
+    return (!/Nothing important/.test(on.summary) && /108 Collection and Zero VOC/.test(on.summary) && /Nothing important/.test(off.summary)) || { on: on.summary, off: off.summary };
+  });
+  await check('a detail paragraph left starting with "This suggests ..." (its fact was copied from a point and left out) is not shown', async () => {
+    const res = da.checkDetails([{ heading: 'Zero VOC range', text: 'Berger added Zero VOC formulations across Kolor Plus, Easy Clean and Silk ranges [2]. This suggests a push into healthier interiors [2].' }, { heading: 'Plant', text: 'Production started at the Hindupur plant [1].' }],
+      (x) => ({ ok: true, problems: [], text: x }), 'Berger is pushing premium paints [1].', ['Berger added Zero VOC formulations across Kolor Plus, Easy Clean and Silk ranges.']);
+    return (res.paragraphs.length === 1 && /Hindupur/.test(res.paragraphs[0]) && res.problems.some((x) => /starts by pointing back/.test(x))) || res;
+  });
+  await check('checkSummary: "Based on limited news, the ..." keeps a capital first letter; "is based on limited news and should" (left broken) is taken out', async () => {
+    const book = { item: (n) => (n === 1 ? { title: 'Paint segments', text: 'The fastest-growing segments are premium wall coatings and wood finishes. Read the figures with care.' } : null) };
+    const points = [{ text: 'The fastest-growing segments are premium wall coatings and wood finishes', sources: [1], code: 'P1' }];
+    const a = answerer.checkSummary('Based on limited news, the fastest-growing segments are premium wall coatings and wood finishes [1].', book, points, 'which segments grow fastest');
+    const b = answerer.checkSummary('Premium wall coatings grow fastest [1]. This is why the answer is based on limited news and should be read with care [1].', book, points, 'which segments grow fastest');
+    return (a.ok && /^The fastest-growing/.test(a.text) && b.ok && !/is and should/.test(b.text) && b.problems.some((x) => /broken after/.test(x))) || { a, b };
+  });
+  const searchRun = () => { const r = listRun(); r.results = { s1: { ...r.results.s1, capability: 'structured_search' } }; return r; };
+  await check('a plain list (structured search, "Latest updates on Birla Opus"): detailed on -> the AI answer on top; off -> the code list exactly as before (no AI call)', async () => {
+    const wf2 = { tasks: [{ id: 's1', capability: 'structured_search' }] };
+    useFake({ answer: ANSWER, details: [{ heading: 'The 108 Collection', text: D1 }] });
+    const on = await answerer.generateAnswer(searchRun(), wf2, und, { request_id: 'r', original_query: und.question_text }, { save: false, detailed: true });
+    const onCalls = asked.length;
+    useFake({ answer: ANSWER });
+    const off = await answerer.generateAnswer(searchRun(), wf2, und, { request_id: 'r', original_query: und.question_text }, { save: false, detailed: false });
+    return (onCalls === 1 && on.summary_by === 'ai' && /#### The 108 Collection/.test(on.summary) && asked.length === 0 && off.summary_by === 'code') || { onCalls, onBy: on.summary_by, offCalls: asked.length, offBy: off.summary_by };
+  });
+
   console.log('\n3. The copy check (small parts)');
   await check('copies(): a near word-for-word sentence is a copy; a sentence that adds facts is not', async () => {
     const pt = 'Berger added Zero VOC formulations across Kolor Plus, Easy Clean and Silk ranges.';
