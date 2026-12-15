@@ -267,7 +267,16 @@ async function validateQuery(cleaned, options = {}) {
     const ai = readAiReply(reply);
     if (ai) {
       const lookup = options.clientId ? (text) => require('./runWorkflow').wordsInTitles(text, options.clientId) : null;
-      return { ...(await decideWithData(ai, cleaned, lookup)), attempts: attempt };
+      const result = { ...(await decideWithData(ai, cleaned, lookup)), attempts: attempt };
+      // 16 Dec: small talk gets a natural reply to what was said (greetingReply.js;
+      // the fixed message when the prompt is missing or the reply is not usable)
+      if (result.ai_label === 'greeting' && result.status === 'reject') {
+        const g = await require('./greetingReply').greetingReply(cleaned.preprocessed_query, { on: options.greetingReplies });
+        result.message = g.message;
+        result.greeting_by = g.by;
+        if (g.problem) console.log(`[DynamicRAG] greeting reply: ${g.problem} (the fixed message is used)`);
+      }
+      return result;
     }
 
     lastProblem = `AI reply could not be used: ${String(reply).slice(0, 200)}`;

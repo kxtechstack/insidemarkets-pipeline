@@ -39,6 +39,11 @@ module.exports = {
     'competitor comparisons, company financials, policy changes and new opportunities. ' +
     'What would you like to know?',
 
+  // 16 Dec (greetingReply.js): "how are you", "okay", "thanks" get a short
+  // natural AI reply instead of the one fixed GREETING_MESSAGE above (which
+  // stays the fallback: prompt missing or off, AI failed, reply not usable).
+  GREETING_REPLY_PROMPT_ID: 'dynamic_rag_greeting_reply_v1',
+
   // Used when the question is too vague and the AI did not write a good
   // question to ask back.
   CLARIFICATION_FALLBACK_MESSAGE:
