@@ -139,7 +139,11 @@ async function readClientProfile(clientId) {
     companyName: client.company_name,
     moduleId,
     enabled,
-    sells: toList(ctx.focus_products_services),   // what the client sells (used by the AI reader)
+    // what the client sells TO BUSINESSES (used by the AI reader and the fit check). A client that sells mostly to
+    // consumers (B2C) fills "What we sell to businesses" (context_json.business_offerings) in Basic Information, so only
+    // those products are matched (e.g. industrial coatings, not decorative home paint). Empty = Focus Products is used.
+    sells: toList(ctx.business_offerings).length ? toList(ctx.business_offerings) : toList(ctx.focus_products_services),
+    sellsFrom: toList(ctx.business_offerings).length ? 'business_offerings' : 'focus_products_services',
     targetIndustries,
     unknownIndustries,
     regions,
