@@ -1,0 +1,323 @@
+/**
+ * modules/findOpportunities/route.js
+ *
+ * In server.js (before app.listen):
+ *   const { registerFindOpportunitiesRoute } = require('./modules/findOpportunities/route');
+ *   registerFindOpportunitiesRoute(app);
+ *
+ * ADMIN (same style as Competitive Radar "Run now"):
+ *   POST /find-opportunities/run/:clientId        start a run in the background  body { days? }   -> 202
+ *   GET  /find-opportunities/run/:clientId        running?, the last run's summary (since the server started), totals saved in the DB,
+ *                                                 and the client's profile problems / warnings
+ *   GET  /find-opportunities/industries           the fixed industry list (for the admin "Who buys from this client" field)
+ *
+ * DAILY RUN: OPP_DAILY=on in .env -> every day at OPP_DAILY_TIME (default 02:30, India time) all clients with
+ *   Find Opportunities switched on and a complete profile are run, one after another.
+ *
+ * CLIENT DASHBOARD (login token: Authorization: Bearer <token>; the client and user come ONLY from the token):
+ *   GET    /find-opportunities/list               the list   ?days=14|30|60|90|all (default 90)  &type=<type name>  &search=<text>
+ *   GET    /find-opportunities/item/:id           one row: the opportunity + "About" company facts (missing = null) + latest signals (6 months)
+ *   POST   /find-opportunities/item/:id/opened    the user opened it (tick)
+ *   DELETE /find-opportunities/item/:id/opened    "Restore status" (not opened again)
+ *   GET    /find-opportunities/types              the client's ticked types (for the category filter)
+ *
+ * Reply: { ok: true, ... } or { ok: false, code, error }.
+ */
+
+'use strict';
+
+const { createClient } = require('@supabase/supabase-js');
+const { whoIsAsking } = require('../dynamicRag/chatAccess');   // the login token -> client + user (shared, not changed)
+const cron = require('node-cron');
+const { LIMITS, INDUSTRIES } = require('./constants');
+const { runForClient, runAllClients, isRunning, lastRun } = require('./runOpp');
+const { readClientProfile } = require('./collectNews');
+const { regionCheck } = require('./fitCheck');
+const { coreName } = require('./readNews');
+
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DAY = 864e5;
+
+class OppError extends Error {
+  constructor(httpStatus, code, message) { super(message); this.httpStatus = httpStatus; this.code = code; }
+}
+
+function handle(job) {
+  return async (req, res) => {
+    try {
+      const who = await whoIsAsking(req);
+      const result = await job(who, req);
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      if (err && (err.name === 'ChatError' || err instanceof OppError)) {
+        return res.status(err.httpStatus).json({ ok: false, code: err.code, error: err.message });
+      }
+      console.error('[find-opportunities] failed:', err && err.message);
+      return res.status(500).json({ ok: false, code: 'SERVER_ERROR', error: 'Something went wrong. Please try again.' });
+    }
+  };
+}
+
+const isoDay = (d) => (d ? String(d).slice(0, 10) : null);
+const clean = (v) => (v === undefined || v === null || v === '' ? null : v);
+
+/** status for one user: opened (tick) / new / unread */
+function statusOf(row, openedAt) {
+  if (openedAt && new Date(openedAt) >= new Date(row.last_updated_at)) return 'opened';
+  return Date.now() - new Date(row.last_updated_at).getTime() <= LIMITS.NEW_LABEL_DAYS * DAY ? 'new' : 'unread';
+}
+
+/** reads rows for a long list of ids in small batches (the database refuses very long request addresses) */
+async function inBatches(ids, readPart, size = 40) {
+  const all = [];
+  const list = [...new Set(ids)].filter(Boolean);
+  for (let i = 0; i < list.length; i += size) {
+    const { data, error } = await readPart(list.slice(i, i + size));
+    if (error) throw new Error(error.message);
+    all.push(...(data || []));
+  }
+  return all;
+}
+
+async function companiesById(ids) {
+  const rows = await inBatches(ids, (part) => supabase.from('opp_companies').select('*').in('id', part));
+  return new Map(rows.map((c) => [c.id, c]));
+}
+
+async function openedByUser(userId, opportunityIds) {
+  if (!userId) return new Map();
+  const rows = await inBatches(opportunityIds, (part) => supabase.from('opp_read_status').select('opportunity_id, opened_at')
+    .eq('user_id', userId).in('opportunity_id', part));
+  return new Map(rows.map((r) => [r.opportunity_id, r.opened_at]));
+}
+
+async function ownRow(clientId, id) {
+  if (!UUID.test(String(id))) throw new OppError(400, 'BAD_ID', 'Not a valid id.');
+  const { data, error } = await supabase.from('opp_opportunities').select('*').eq('id', id).eq('client_id', clientId).limit(1);
+  if (error) throw new Error(`opp_opportunities read failed: ${error.message}`);
+  if (!data || !data.length) throw new OppError(404, 'NOT_FOUND', 'This opportunity was not found.');
+  return data[0];
+}
+
+// ---------------------------------------------------------------------
+// the list
+// ---------------------------------------------------------------------
+async function listOpportunities(who, q) {
+  const daysParam = String(q.days || LIMITS.LIST_DAYS).toLowerCase();
+  let query = supabase.from('opp_opportunities')
+    .select('id, company_id, company_name, opportunity_type, headline, summary, fit_reason, signal_count, latest_event_date, last_updated_at')
+    .eq('client_id', who.clientId)
+    .order('latest_event_date', { ascending: false })
+    .order('last_updated_at', { ascending: false })
+    .limit(500);
+  if (daysParam !== 'all') {
+    const days = Math.max(1, Math.min(3650, Number(daysParam) || LIMITS.LIST_DAYS));
+    query = query.gte('latest_event_date', new Date(Date.now() - days * DAY).toISOString().slice(0, 10));
+  }
+  if (q.type && String(q.type).toLowerCase() !== 'all') query = query.eq('opportunity_type', String(q.type));
+  const { data: rows, error } = await query;
+  if (error) throw new Error(`opp_opportunities read failed: ${error.message}`);
+
+  const companies = await companiesById((rows || []).map((r) => r.company_id));
+  const opened = await openedByUser(who.userId, (rows || []).map((r) => r.id));
+  const search = String(q.search || '').trim().toLowerCase();
+
+  const items = (rows || []).map((r) => {
+    const c = companies.get(r.company_id) || {};
+    return {
+      id: r.id,
+      date: isoDay(r.latest_event_date),
+      company: r.company_name || c.name,
+      industry: clean(c.industry),
+      country: clean(c.country),
+      category: r.opportunity_type,
+      headline: r.headline,
+      summary: r.summary,
+      fitReason: clean(r.fit_reason),
+      signalCount: r.signal_count || 1,
+      status: statusOf(r, opened.get(r.id)),
+    };
+  }).filter((it) => !search || `${it.company} ${it.headline} ${it.industry || ''}`.toLowerCase().includes(search));
+  return { items, total: items.length };
+}
+
+// ---------------------------------------------------------------------
+// one item
+// ---------------------------------------------------------------------
+async function getItem(who, id) {
+  const row = await ownRow(who.clientId, id);
+  const companies = await companiesById([row.company_id]);
+  const c = companies.get(row.company_id) || {};
+  const opened = await openedByUser(who.userId, [row.id]);
+
+  const since = new Date(Date.now() - LIMITS.HISTORY_DAYS * DAY).toISOString().slice(0, 10);
+  const { data: sigs, error } = await supabase.from('opp_signals')
+    .select('id, opportunity_id, opportunity_type, headline, summary, advice, event_date, url, source_domain, extra_urls')
+    .eq('client_id', who.clientId).eq('company_id', row.company_id)
+    .gte('event_date', since)
+    .order('event_date', { ascending: false }).limit(100);
+  if (error) throw new Error(`opp_signals read failed: ${error.message}`);
+
+  const own = (sigs || []).filter((s) => s.opportunity_id === row.id);
+  const advice = (own.find((s) => s.advice) || {}).advice || null;
+
+  return {
+    item: {
+      id: row.id,
+      status: statusOf(row, opened.get(row.id)),
+      company: {
+        name: row.company_name || c.name,
+        overview: clean(c.description),
+      },
+      opportunity: {
+        tag: row.opportunity_type,
+        detectedDate: isoDay(row.latest_event_date),
+        headline: row.headline,
+        summary: row.summary,
+        fitReason: clean(row.fit_reason),
+        advice: clean(advice),
+        signalCount: row.signal_count || own.length,
+      },
+      // company facts: null = not found, the screen hides it (never guessed). Filled in a later phase.
+      about: {
+        hq: clean(c.hq_city) || clean(c.country),
+        revenue: clean(c.revenue_estimate),
+        employees: clean(c.employees),
+        ceo: clean(c.ceo),
+        website: clean(c.domain),
+        founded: clean(c.founded_year),
+        industry: clean(c.industry),
+        companyType: clean(c.company_type),
+      },
+      signals: (sigs || []).map((s) => ({
+        id: s.id,
+        date: isoDay(s.event_date),
+        tag: s.opportunity_type,
+        title: s.headline,
+        description: s.summary,
+        url: s.url,
+        source: s.source_domain,
+        moreLinks: Array.isArray(s.extra_urls) ? s.extra_urls : [],
+      })),
+      similarCompanies: await similarCompanies(who.clientId, row, c),
+    },
+  };
+}
+
+/**
+ * Similar companies (no AI): same industry, inside the client's regions, no row for this client in the last 30 days,
+ * not the client or a competitor. The reason is built by the code. Up to 12 (the screen shows 4 first).
+ */
+async function similarCompanies(clientId, row, company) {
+  if (!company || !company.industry) return [];
+  let profile;
+  try { profile = await readClientProfile(clientId); } catch (e) { return []; }
+  const blocked = [profile.companyName, ...profile.competitors].map(coreName).filter(Boolean);
+  const { data: pool, error } = await supabase.from('opp_companies')
+    .select('id, name, industry, country, hq_city, description, domain')
+    .eq('industry', company.industry).neq('id', company.id).limit(200);
+  if (error || !pool || !pool.length) return [];
+  const since = new Date(Date.now() - 30 * DAY).toISOString().slice(0, 10);
+  const recent = await inBatches(pool.map((p) => p.id), (part) => supabase.from('opp_opportunities').select('company_id')
+    .eq('client_id', clientId).gte('latest_event_date', since).in('company_id', part)).catch(() => []);
+  const busy = new Set(recent.map((r) => r.company_id));
+  const out = [];
+  for (const p of pool) {
+    if (busy.has(p.id)) continue;
+    const key = coreName(p.name);
+    if (blocked.some((b) => key === b || key.startsWith(`${b} `))) continue;
+    if (!p.country) continue;                                                     // place must be known
+    if (!regionCheck({ companyCountry: p.country }, profile).ok) continue;
+    out.push({
+      id: p.id,
+      name: p.name,
+      industry: p.industry,
+      country: p.country,
+      reason: `Also in ${p.industry}${p.country ? `, based in ${p.country}` : ''}, inside your target regions`,
+    });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+async function markOpened(who, id) {
+  if (!who.userId) throw new OppError(400, 'NO_USER', 'No user in the login.');
+  const row = await ownRow(who.clientId, id);
+  const { error } = await supabase.from('opp_read_status')
+    .upsert({ user_id: who.userId, opportunity_id: row.id, opened_at: new Date().toISOString() }, { onConflict: 'user_id,opportunity_id' });
+  if (error) throw new Error(`opp_read_status save failed: ${error.message}`);
+  return { status: 'opened' };
+}
+
+async function restoreStatus(who, id) {
+  if (!who.userId) throw new OppError(400, 'NO_USER', 'No user in the login.');
+  const row = await ownRow(who.clientId, id);
+  const { error } = await supabase.from('opp_read_status').delete().eq('user_id', who.userId).eq('opportunity_id', row.id);
+  if (error) throw new Error(`opp_read_status delete failed: ${error.message}`);
+  return { status: statusOf(row, null) };
+}
+
+// ---------------------------------------------------------------------
+function registerFindOpportunitiesRoute(app) {
+  // ---- admin ----
+  app.post('/find-opportunities/run/:clientId', (req, res) => {
+    const { clientId } = req.params;
+    if (!UUID.test(clientId)) return res.status(400).json({ ok: false, error: 'Not a valid client id.' });
+    if (isRunning(clientId)) return res.status(409).json({ ok: false, error: 'A run is already going for this client.' });
+    const days = (req.body && req.body.days) || req.query.days;
+    setImmediate(() => runForClient(clientId, { days }).catch((e) => console.error('[OPP] run failed:', e.message)));
+    return res.status(202).json({ ok: true, started: true, clientId });
+  });
+
+  app.get('/find-opportunities/run/:clientId', async (req, res) => {
+    const { clientId } = req.params;
+    if (!UUID.test(clientId)) return res.status(400).json({ ok: false, error: 'Not a valid client id.' });
+    try {
+      const { count: rows } = await supabase.from('opp_opportunities').select('id', { count: 'exact', head: true }).eq('client_id', clientId);
+      const { count: signals } = await supabase.from('opp_signals').select('id', { count: 'exact', head: true }).eq('client_id', clientId);
+      const { data: latest } = await supabase.from('opp_opportunities').select('last_updated_at').eq('client_id', clientId)
+        .order('last_updated_at', { ascending: false }).limit(1);
+      let profile = null;
+      try { const p = await readClientProfile(clientId); profile = { problems: p.problems, warnings: p.warnings }; } catch (e) { profile = { problems: [e.message], warnings: [] }; }
+      return res.json({
+        ok: true,
+        running: isRunning(clientId),
+        lastRun: lastRun(clientId),
+        totals: { rows: rows || 0, signals: signals || 0, lastSavedAt: (latest && latest[0] && latest[0].last_updated_at) || null },
+        profile,
+      });
+    } catch (e) {
+      return res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.get('/find-opportunities/industries', (req, res) => res.json({
+    ok: true,
+    industries: Object.entries(INDUSTRIES).map(([name, v]) => ({ name, meaning: v.meaning })),
+  }));
+
+  // ---- dashboard ----
+  app.get('/find-opportunities/list', handle(async (who, req) => listOpportunities(who, req.query || {})));
+  app.get('/find-opportunities/types', handle(async (who) => {
+    const p = await readClientProfile(who.clientId);
+    return { types: p.types.map((t) => t.name) };
+  }));
+  app.get('/find-opportunities/item/:id', handle(async (who, req) => getItem(who, req.params.id)));
+  app.post('/find-opportunities/item/:id/opened', handle(async (who, req) => markOpened(who, req.params.id)));
+  app.delete('/find-opportunities/item/:id/opened', handle(async (who, req) => restoreStatus(who, req.params.id)));
+
+  // ---- daily run ----
+  if (String(process.env.OPP_DAILY || '').toLowerCase() === 'on') {
+    const [hh, mm] = String(process.env.OPP_DAILY_TIME || '02:30').split(':').map((x) => Number(x) || 0);
+    cron.schedule(`${mm} ${hh} * * *`, () => {
+      console.log('[OPP] daily run starting');
+      runAllClients().catch((e) => console.error('[OPP] daily run failed:', e.message));
+    }, { timezone: 'Asia/Kolkata' });
+    console.log(`[Find Opportunities] daily run ON at ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} India time`);
+  }
+
+  console.log('[Find Opportunities] /find-opportunities routes ready');
+}
+
+module.exports = { registerFindOpportunitiesRoute };

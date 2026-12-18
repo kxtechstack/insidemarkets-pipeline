@@ -20,7 +20,7 @@
  *   title, summary, category, impact : columns tried in order (the first one with a value wins).
  *
  * Not here on purpose (Sneha, 12 Dec): Competitive Intelligence strategic shifts,
- * Find Opportunities (later), Decision Intelligence answers.
+ * Decision Intelligence answers. Find Opportunities rows added 18 Dec (module 'opportunities', item 'opportunity').
  */
 
 'use strict';
@@ -101,6 +101,17 @@ const BOOKMARK_MODULES = [
     title: ['title'],
     summary: ['body'],
     category: [],
+    impact: [],
+  },
+  {
+    module: 'opportunities',
+    itemType: 'opportunity',
+    table: 'opp_opportunities',
+    tab: 'find_opportunities',
+    label: 'Find Opportunities',
+    title: ['headline'],
+    summary: ['summary', 'fit_reason'],
+    category: ['opportunity_type'],
     impact: [],
   },
 ];

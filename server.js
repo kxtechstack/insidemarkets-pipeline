@@ -1183,6 +1183,9 @@ registerCardQuestionsRoute(app);
 const { registerBookmarksRoute } = require('./modules/bookmarks/route');
 registerBookmarksRoute(app);
 
+const { registerFindOpportunitiesRoute } = require('./modules/findOpportunities/route');
+registerFindOpportunitiesRoute(app);
+
 app.listen(PORT, () => {
   console.log(`KX Pipeline server running on port ${PORT}`);
   startStaleJobWatcher(5);

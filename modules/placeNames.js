@@ -95,13 +95,15 @@ const PLACES = {
 // country when the country is part of it, and the other way round)
 const REGION_MEMBERS = {
   'European Union': ['France', 'Germany', 'Italy', 'Spain', 'Portugal', 'Netherlands', 'Belgium', 'Austria', 'Ireland',
-    'Sweden', 'Denmark', 'Finland', 'Poland', 'Czech Republic', 'Greece', 'Romania', 'Hungary'],
+    'Sweden', 'Denmark', 'Finland', 'Poland', 'Czech Republic', 'Greece', 'Romania', 'Hungary',
+    'Slovakia', 'Slovenia', 'Croatia', 'Bulgaria', 'Lithuania', 'Latvia', 'Estonia', 'Luxembourg', 'Cyprus', 'Malta'],
   'Europe': ['France', 'Germany', 'Italy', 'Spain', 'Portugal', 'Netherlands', 'Belgium', 'Austria', 'Ireland',
     'Sweden', 'Denmark', 'Finland', 'Poland', 'Czech Republic', 'Greece', 'Romania', 'Hungary',
-    'United Kingdom', 'Switzerland', 'Norway', 'Ukraine', 'Russia'],
+    'Slovakia', 'Slovenia', 'Croatia', 'Bulgaria', 'Lithuania', 'Latvia', 'Estonia', 'Luxembourg', 'Cyprus', 'Malta',
+    'United Kingdom', 'Switzerland', 'Norway', 'Iceland', 'Serbia', 'Ukraine', 'Russia'],
   'GCC': ['United Arab Emirates', 'Saudi Arabia', 'Qatar', 'Kuwait', 'Bahrain', 'Oman'],
   'Middle East': ['United Arab Emirates', 'Saudi Arabia', 'Qatar', 'Kuwait', 'Bahrain', 'Oman', 'Egypt', 'Jordan', 'Israel', 'Turkey'],
-  'ASEAN': ['Singapore', 'Malaysia', 'Indonesia', 'Thailand', 'Vietnam', 'Philippines'],
+  'ASEAN': ['Singapore', 'Malaysia', 'Indonesia', 'Thailand', 'Vietnam', 'Philippines', 'Myanmar', 'Cambodia', 'Laos', 'Brunei'],
   'Asia Pacific': ['Singapore', 'Malaysia', 'Indonesia', 'Thailand', 'Vietnam', 'Philippines', 'China', 'Hong Kong',
     'Taiwan', 'Japan', 'South Korea', 'Australia', 'New Zealand', 'India'],
   'Africa': ['Egypt', 'South Africa', 'Nigeria', 'Kenya', 'Morocco'],

@@ -17,7 +17,13 @@ const LIMITS = {
   DAILY_RUN_DAYS: 3,           // normal daily run looks back 3 days (overlap is safe: repeated links are removed)
   ARTICLE_CHARS_FOR_AI: 6000,  // article text the AI reads later (start of the article)
   MAX_SEARCHES_PER_RUN: 40,    // safety limit on search cost per client per run
-  // links per search: set in modules/fetcher.js (shared by all modules)
+  MERGE_DAYS: 15,              // same company + same type within 15 days = the same list row
+  SAME_EVENT_DAYS: 2,          // two links about one row within 2 days = one signal (the other link is kept as an extra link)
+  HISTORY_DAYS: 180,           // the panel shows the company's signals of the last 6 months
+  LIST_DAYS: 90,               // the list shows rows of the last 90 days by default
+  NEW_LABEL_DAYS: 2,           // "New" = updated in the last 2 days and not opened by this user
+  LINKS_PER_SEARCH: 25,        // links asked per search (the shared fetcher gives 100 by default: far too many
+                               // for OPP - each link later costs one AI call, and the AI allows 50 calls a minute for ALL modules)
 };
 
 /**
@@ -27,6 +33,8 @@ const LIMITS = {
  *   - the screen (industry column + icon)
  * meaning     = what the industry covers (goes into the AI instructions later)
  * searchWords = how these companies are named in a news search ("hotels, resorts and travel companies")
+ * notFor      = (optional) types that make no sense for this industry: no search is built for that pair
+ *               (same rule for every client, e.g. a government agency never "raises funding")
  */
 const INDUSTRIES = {
   // Finance
@@ -74,7 +82,9 @@ const INDUSTRIES = {
   // Other
   'Real Estate':                { meaning: 'Property developers, real estate firms',                         searchWords: 'real estate developers' },
   'Education':                  { meaning: 'Schools, universities, ed-tech',                                 searchWords: 'schools, universities and edtech companies' },
-  'Government & Public Sector': { meaning: 'Government bodies, public agencies',                             searchWords: 'government agencies' },
+  'Government & Public Sector': { meaning: 'Government bodies, public agencies',                             searchWords: 'government agencies',
+                                  // public bodies do not raise funding, win contracts, merge, launch products or report profits
+                                  notFor: ['Investments & Funding', 'Contracts & Business Wins', 'M&A Activity', 'Product Launches', 'Business Performance'] },
   'Professional Services':      { meaning: 'Consulting, legal, accounting, agencies',                        searchWords: 'consulting, legal and accounting firms' },
 };
 

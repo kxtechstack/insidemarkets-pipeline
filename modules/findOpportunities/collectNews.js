@@ -139,6 +139,7 @@ async function readClientProfile(clientId) {
     companyName: client.company_name,
     moduleId,
     enabled,
+    sells: toList(ctx.focus_products_services),   // what the client sells (used by the AI reader)
     targetIndustries,
     unknownIndustries,
     regions,
@@ -152,19 +153,34 @@ async function readClientProfile(clientId) {
 // ---------------------------------------------------------------------
 // 2. The searches
 // ---------------------------------------------------------------------
-/** One search per (ticked type x "who buys" industry). All regions go into the same sentence. */
+/**
+ * One search per (ticked type x "who buys" industry). All regions go into the same sentence.
+ * If that is more than the cost limit (MAX_SEARCHES_PER_RUN), industries are JOINED into fewer searches
+ * ("hotels ... or spas ...") so EVERY ticked type and EVERY industry is still searched. Nothing is cut.
+ */
 function buildSearches(profile) {
   const where = profile.regions.length ? ` in ${joinOr(profile.regions)}` : '';
+  const types = profile.types;
+  const industries = profile.targetIndustries;
+  // how many industries go into one search: 1 normally, more only when the limit would be passed
+  let perSearch = 1;
+  while (types.length * Math.ceil(industries.length / perSearch) > LIMITS.MAX_SEARCHES_PER_RUN && perSearch < industries.length) perSearch++;
+  const groups = [];
+  for (let i = 0; i < industries.length; i += perSearch) groups.push(industries.slice(i, i + perSearch));
+
   const searches = [];
-  for (const type of profile.types) {
+  for (const type of types) {
     const action = TYPE_SEARCH_WORDS[type.name] || `news about ${type.name.toLowerCase()}`;
-    for (const industry of profile.targetIndustries) {
+    for (const fullGroup of groups) {
+      // leave out industries where this type makes no sense (INDUSTRIES[x].notFor)
+      const group = fullGroup.filter((n) => !(INDUSTRIES[n].notFor || []).includes(type.name));
+      if (!group.length) continue;
       searches.push({
         id: searches.length + 1,
         type: type.name,
         signalId: type.signalId,
-        industry,
-        query: `${INDUSTRIES[industry].searchWords}${where} ${action}`,
+        industry: group.join(' + '),
+        query: `${joinOr(group.map((n) => INDUSTRIES[n].searchWords))}${where} ${action}`,
       });
     }
   }
@@ -191,10 +207,13 @@ async function collectNews(clientId, opts = {}) {
 
   if (profile.problems.length) return result;          // never run on a broken profile
 
-  let searches = buildSearches(profile);
-  if (searches.length > LIMITS.MAX_SEARCHES_PER_RUN) {
-    profile.warnings.push(`${searches.length} searches needed, only the first ${LIMITS.MAX_SEARCHES_PER_RUN} were run (cost limit). Tick fewer types or industries.`);
-    searches = searches.slice(0, LIMITS.MAX_SEARCHES_PER_RUN);
+  const searches = buildSearches(profile);
+  for (const t of profile.types) {
+    if (!searches.some((x) => x.type === t.name)) profile.warnings.push(`"${t.name}" is ticked but makes no sense for any "who buys" industry, so it is not searched.`);
+  }
+  const pairs = profile.types.length * profile.targetIndustries.length;
+  if (searches.length < pairs && LIMITS.MAX_SEARCHES_PER_RUN < pairs) {
+    profile.warnings.push(`${pairs} type x industry pairs: industries were joined into ${searches.length} searches to stay under the cost limit (${LIMITS.MAX_SEARCHES_PER_RUN}). Every type and industry is still searched.`);
   }
   result.searches = searches;
   if (opts.dryRun) return result;
@@ -206,7 +225,7 @@ async function collectNews(clientId, opts = {}) {
     let res = [];
     try {
       result.searchCalls++;
-      res = await fetchArticles(source, s.query, days);   // dates already cleaned by fetcher.js (and read from the page when missing)
+      res = await fetchArticles(source, s.query, days, { maxResults: LIMITS.LINKS_PER_SEARCH });   // dates already cleaned by fetcher.js (and read from the page when missing)
     } catch (e) {
       counts.searchesFailed++;
       s.error = clean(e.message, 300);

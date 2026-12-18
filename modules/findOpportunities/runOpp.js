@@ -1,0 +1,222 @@
+/**
+ * modules/findOpportunities/runOpp.js
+ *
+ * ONE FULL FIND OPPORTUNITIES RUN FOR ONE CLIENT:
+ *   1 collect (Exa)  ->  2 clean (code)  ->  links already saved for this client are skipped
+ *   3 AI reader      ->  4 region check (code)  ->  5 one company per name (database)
+ *   6 company industry must be a "who buys" industry (code)  ->  7 join repeats into rows (code)
+ *   8 AI fit check per row ("could they buy what this client sells?")  ->  9 save rows + signals
+ *
+ * runForClient(clientId, { days?, source?, fromRead? }) -> summary (also kept in memory for the status route)
+ *   days      how far back. Default: 30 on the client's first run (no rows yet), else 3.
+ *   fromRead  (tests) an oppRead_*.json result: steps 1-3 are skipped, no Exa and no reader cost.
+ */
+
+const { createClient } = require('@supabase/supabase-js');
+const { LIMITS } = require('./constants');
+const { collectNews, readClientProfile } = require('./collectNews');
+const { cleanNews } = require('./cleanNews');
+const { readNews } = require('./readNews');
+const { regionCheck, industryCheck, askFit, loadFitPrompt } = require('./fitCheck');
+const { groupByCompany, findOrAddCompany } = require('./companyMatch');
+const { rowsOfCompany, saveRow } = require('./saveOpportunities');
+const { fillCompanyFacts, needsFacts } = require('./companyFacts');
+
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
+
+const running = new Map();     // clientId -> started at
+const lastRuns = new Map();    // clientId -> last summary
+
+const isRunning = (clientId) => running.has(clientId);
+const lastRun = (clientId) => lastRuns.get(clientId) || null;
+
+/** links this client already has saved (so a daily run never reads or saves them again) */
+async function savedUrlsOf(clientId, urls) {
+  const found = new Set();
+  // small batches: the database refuses very long request addresses ("URI too long")
+  for (let i = 0; i < urls.length; i += 15) {
+    const part = urls.slice(i, i + 15);
+    const { data, error } = await supabase.from('opp_signals').select('url').eq('client_id', clientId).in('url', part);
+    if (error) throw new Error(`opp_signals read failed: ${error.message}`);
+    (data || []).forEach((r) => found.add(r.url));
+  }
+  return found;
+}
+
+async function hasRows(clientId) {
+  const { count } = await supabase.from('opp_opportunities').select('id', { count: 'exact', head: true }).eq('client_id', clientId);
+  return (count || 0) > 0;
+}
+
+async function runForClient(clientId, opts = {}) {
+  if (running.has(clientId)) throw new Error('a Find Opportunities run is already going for this client');
+  running.set(clientId, new Date().toISOString());
+  const t0 = Date.now();
+  const log = (m) => console.log(`[OPP ${clientId.slice(0, 8)}] ${m}`);
+  const summary = {
+    clientId, startedAt: new Date().toISOString(), finishedAt: null, status: 'running', error: null,
+    days: null, counts: {}, dropped: [], saved: [],
+  };
+  lastRuns.set(clientId, summary);
+  const drop = (step, item, why) => summary.dropped.push({ step, url: item.url, title: item.title || item.headline, company: item.company, why });
+
+  try {
+    // ---- profile ----
+    const profile = await readClientProfile(clientId);
+    if (profile.problems.length) throw new Error(`client profile problems: ${profile.problems.join(' | ')}`);
+    summary.client = profile.companyName;
+
+    let signals;
+    if (opts.fromRead) {
+      signals = opts.fromRead.kept || [];
+      summary.days = opts.fromRead.days;
+      summary.counts.readKept = signals.length;
+      log(`test mode: ${signals.length} signals from a saved reader result`);
+    } else {
+      const days = Number(opts.days) || ((await hasRows(clientId)) ? LIMITS.DAILY_RUN_DAYS : LIMITS.FIRST_RUN_DAYS);
+      summary.days = days;
+
+      // ---- 1 collect ----
+      log(`collect: last ${days} days`);
+      const col = await collectNews(clientId, { days, source: opts.source || 'Exa' });
+      summary.counts.searches = col.searches.length;
+      summary.counts.linksFound = col.counts.found;
+      summary.counts.linksKept = col.items.length;
+
+      // ---- 2 clean ----
+      const moduleId = profile.moduleId;
+      const cl = await cleanNews(col.items, { clientId, moduleId, windowDays: days });
+      cl.dropped.forEach((d) => drop(`clean: ${d.step}`, d, d.reason));
+      summary.counts.afterClean = cl.kept.length;
+
+      // links already saved for this client: not read again
+      const known = await savedUrlsOf(clientId, cl.kept.map((i) => i.url));
+      const toRead = cl.kept.filter((i) => !known.has(i.url));
+      summary.counts.alreadySaved = cl.kept.length - toRead.length;
+
+      // ---- 3 AI reader ----
+      log(`AI reader: ${toRead.length} articles`);
+      const rd = await readNews(toRead, profile, { windowDays: days });
+      rd.dropped.forEach((d) => drop('AI reader', d, d.reason));
+      rd.failed.forEach((d) => drop('AI reader (failed)', d, d.reason));
+      summary.counts.readKept = rd.kept.length;
+      summary.counts.readFailed = rd.failed.length;
+      signals = rd.kept;
+    }
+
+    // ---- 4 region (code) ----
+    const inRegion = [];
+    for (const s of signals) {
+      const r = regionCheck(s, profile);
+      if (r.ok) inRegion.push(s); else drop('region', s, r.why);
+    }
+    summary.counts.inRegion = inRegion.length;
+
+    // links this client already has saved (a re-run of the same news): not checked or saved again
+    const savedBefore = await savedUrlsOf(clientId, inRegion.map((x) => x.url));
+    const fresh = inRegion.filter((x) => { if (savedBefore.has(x.url)) { drop('already saved', x, 'link already saved for this client'); return false; } return true; });
+    summary.counts.newLinks = fresh.length;
+
+    // ---- 5 + 6 + 7 company, industry, rows ----
+    const fitPrompt = await loadFitPrompt();
+    const groups = groupByCompany(fresh);
+    let rowsChecked = 0;
+    let rowsFit = 0;
+    let rowsAdded = 0;
+    let rowsJoined = 0;
+    let signalsAdded = 0;
+    let fitFailed = 0;
+    const savedCompanies = new Map();
+    log(`${groups.size} companies to check`);
+    for (const g of groups.values()) {
+      const company = await findOrAddCompany(g);
+      const ind = industryCheck(company.industry, profile);
+      if (!ind.ok) { g.signals.forEach((s) => drop('industry', s, ind.why)); continue; }
+
+      for (const row of rowsOfCompany(g.signals)) {
+        const main = row.events[0].main;
+        rowsChecked++;
+        // ---- 8 AI fit ----
+        const fit = await askFit({
+          companyName: company.name, industry: company.industry, type: row.type,
+          headline: main.headline, summary: main.summary, title: main.title,
+        }, profile, fitPrompt);
+        if (fit.failed) fitFailed++;
+        if (!fit.fits) { row.events.forEach((e) => drop('fit', e.main, fit.why)); continue; }
+        rowsFit++;
+        // ---- 9 save ----
+        const res = await saveRow(clientId, company, row, fit);
+        if (res.added) rowsAdded++; else if (res.signalsAdded || res.linksAdded) rowsJoined++;
+        signalsAdded += res.signalsAdded;
+        savedCompanies.set(company.id, company);
+        summary.saved.push({ company: company.name, type: row.type, date: row.latestDate, headline: main.headline, fitReason: fit.fitReason, newRow: res.added, signals: res.signalsAdded });
+      }
+    }
+    Object.assign(summary.counts, { companies: groups.size, rowsChecked, rowsFit, rowsAdded, rowsJoined, signalsAdded, fitFailed });
+
+    // ---- 10 company facts (once per company, never guessed) ----
+    let factsChecked = 0;
+    let factsFound = 0;
+    if (!opts.skipFacts) {
+      const toCheck = [...savedCompanies.values()].filter(needsFacts);
+      log(`company facts: ${toCheck.length} companies`);
+      for (const c of toCheck) {
+        const f = await fillCompanyFacts(c);
+        if (f.checked) factsChecked++;
+        if (f.found.length) factsFound++;
+      }
+    }
+    Object.assign(summary.counts, { factsChecked, factsFound });
+    summary.status = 'done';
+    log(`done: ${rowsAdded} new rows, ${rowsJoined} rows updated, ${signalsAdded} signals saved`);
+  } catch (e) {
+    summary.status = 'failed';
+    summary.error = e.message;
+    log(`FAILED: ${e.message}`);
+  } finally {
+    summary.finishedAt = new Date().toISOString();
+    summary.seconds = Math.round((Date.now() - t0) / 1000);
+    running.delete(clientId);
+  }
+  return summary;
+}
+
+/**
+ * The daily run: every client with Find Opportunities switched on and a complete profile, one after another
+ * (one at a time, so the AI limit of the whole account is never passed). Clients with profile problems are skipped.
+ */
+async function runAllClients() {
+  const { data: clients, error } = await supabase.schema('admin').from('clients').select('id, company_name');
+  if (error) throw new Error(`admin.clients read failed: ${error.message}`);
+  const results = [];
+  for (const c of clients || []) {
+    let profile;
+    try { profile = await readClientProfile(c.id); } catch (e) { results.push({ client: c.company_name, skipped: e.message }); continue; }
+    if (profile.problems.length) { results.push({ client: c.company_name, skipped: profile.problems.join(' | ') }); continue; }
+    if (isRunning(c.id)) { results.push({ client: c.company_name, skipped: 'already running' }); continue; }
+    const r = await runForClient(c.id, {});
+    results.push({ client: c.company_name, status: r.status, error: r.error, counts: r.counts });
+  }
+  console.log('[OPP] daily run finished:', JSON.stringify(results.map((r) => ({ client: r.client, status: r.status || 'skipped', why: r.skipped || r.error || null }))));
+  return results;
+}
+
+/** Company facts for every company this client already has rows for (those never checked, or older than 30 days). */
+async function fillFactsForClient(clientId) {
+  const { data: rows, error } = await supabase.from('opp_opportunities').select('company_id').eq('client_id', clientId);
+  if (error) throw new Error(`opp_opportunities read failed: ${error.message}`);
+  const ids = [...new Set((rows || []).map((r) => r.company_id))];
+  const out = { companies: ids.length, checked: 0, withFacts: 0, results: [] };
+  for (let i = 0; i < ids.length; i += 40) {
+    const { data: comps } = await supabase.from('opp_companies').select('*').in('id', ids.slice(i, i + 40));
+    for (const c of (comps || []).filter(needsFacts)) {
+      const f = await fillCompanyFacts(c);
+      if (f.checked) out.checked++;
+      if (f.found.length) out.withFacts++;
+      out.results.push({ company: c.name, found: f.found, why: f.why });
+    }
+  }
+  return out;
+}
+
+module.exports = { runForClient, runAllClients, fillFactsForClient, isRunning, lastRun };

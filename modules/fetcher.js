@@ -169,7 +169,9 @@ const exaSearchWithRetry = async (promptText, options) => {
   }
 };
 
-const fetchFromExa = async (promptText, lookbackDays = 90) => {
+// opts.maxResults (optional): a caller can ask for FEWER articles per search than EXA_NUM_RESULTS (Find Opportunities does)
+const fetchFromExa = async (promptText, lookbackDays = 90, opts = {}) => {
+  const numResults = Math.min(EXA_NUM_RESULTS, Number(opts.maxResults) || EXA_NUM_RESULTS);
   const windows = [];
   for (let from = 0; from < lookbackDays; from += EXA_WINDOW_DAYS) {
     windows.push({ end: from, start: Math.min(lookbackDays, from + EXA_WINDOW_DAYS) });
@@ -177,7 +179,7 @@ const fetchFromExa = async (promptText, lookbackDays = 90) => {
   const seen = new Set();
   const results = [];
   for (const w of windows) {
-    const options = { numResults: EXA_NUM_RESULTS, type: 'auto', category: 'news', startPublishedDate: daysAgoISO(w.start) };
+    const options = { numResults, type: 'auto', category: 'news', startPublishedDate: daysAgoISO(w.start) };
     if (w.end > 0) options.endPublishedDate = daysAgoISO(w.end);
     const response = await exaSearchWithRetry(promptText, options);
     let added = 0;
@@ -290,12 +292,14 @@ const fetchers = {
   Perplexity: fetchFromPerplexity
 };
 
-const fetchArticles = async (source, promptText, lookbackDays = 90) => {
+// opts.maxResults (optional, used by Find Opportunities): at most this many articles per search. Not given = as before.
+const fetchArticles = async (source, promptText, lookbackDays = 90, opts = {}) => {
   const fetcher = fetchers[source];
   if (!fetcher) {
     throw new Error(`Unknown source: "${source}". Expected one of: ${Object.keys(fetchers).join(', ')}`);
   }
-  const articles = await fetcher(promptText, lookbackDays);
+  let articles = await fetcher(promptText, lookbackDays, opts);
+  if (Number(opts.maxResults) > 0) articles = articles.slice(0, Number(opts.maxResults));   // same limit for every source
 
   const results = [];
   for (const article of articles) {
@@ -325,4 +329,4 @@ const fetchArticles = async (source, promptText, lookbackDays = 90) => {
   return results;
 };
 
-module.exports = { fetchFromExa, fetchFromTavily, fetchFromParallel, fetchFromPerplexity, fetchArticles, sanitizePublishedDate, extractDateFromHtml };
+module.exports = { fetchFromExa, fetchFromTavily, fetchFromParallel, fetchFromPerplexity, fetchArticles, sanitizePublishedDate, extractDateFromHtml };
