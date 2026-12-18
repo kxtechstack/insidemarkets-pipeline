@@ -8,6 +8,13 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY
 const CI_MODULE_ID = '5e953748-931d-4212-99e9-08c9a050cfef';
 const ciRunning = new Set(); // one CI run per client at a time
 
+// Find Opportunities has its own job too (not the article pipeline). It runs at the client's normal schedule time,
+// when OPP_DAILY=on in .env. Its module id is looked up by name (modules/findOpportunities/collectNews.js).
+const oppDailyOn = () => String(process.env.OPP_DAILY || '').toLowerCase() === 'on';
+const getOppModuleIdSafe = async () => {
+  try { return await require('./findOpportunities/collectNews').getOppModuleId(); } catch (e) { console.error('[Scheduler] OPP module id not found:', e.message); return null; }
+};
+
 // Returns current time in IST as 'HH:mm', matching the format schedule_time
 // is saved in (e.g. '02:00') by the admin console's Schedule (IST) dropdown.
 const getCurrentISTTime = () =>
@@ -115,6 +122,8 @@ const checkAndRunSchedules = async () => {
   const hasOwnCiTime = new Set((ciRows || []).map((r) => r.client_id));
 
   const ciClients = new Map(); // clients whose CI time is now -> run CI once for each
+  const oppModuleId = await getOppModuleIdSafe();
+  const oppClients = new Map(); // clients whose time is now and that have Find Opportunities on -> run once each (news source)
 
   for (const s of schedules) {
     if (String(s.frequency || 'daily').toLowerCase() !== 'daily') {
@@ -137,8 +146,15 @@ const checkAndRunSchedules = async () => {
       }
     }
 
+    // Find Opportunities run (once per client) at the client's schedule time
+    if (oppModuleId && oppDailyOn() && (s.clients?.enabled_modules || []).includes(oppModuleId) && !oppClients.has(s.client_id)) {
+      oppClients.set(s.client_id, s.source || 'Exa');
+    }
+
     // CI rows (if any) are never sent to the article pipeline - CI has its own job above
     if (s.module_id === CI_MODULE_ID) continue;
+    // Find Opportunities rows (if any) are never sent to the article pipeline either
+    if (oppModuleId && s.module_id === oppModuleId) continue;
 
     const isEnabled = await isSubmoduleEnabledForClient(s.client_id, s.module_id, s.submodule_id);
     if (!isEnabled) {
@@ -152,6 +168,15 @@ const checkAndRunSchedules = async () => {
   }
 
   for (const [clientId, ciRow] of ciClients) runCompetitiveIntelligence(clientId, currentTime, ciRow);
+
+  // Find Opportunities: one run per client, one client after another (runOpp.js keeps the line)
+  if (oppClients.size) {
+    const { queueScheduledRun } = require('./findOpportunities/runOpp');
+    for (const [clientId, source] of oppClients) {
+      const added = queueScheduledRun(clientId, source);
+      console.log(`[Scheduler] Find Opportunities ${added ? 'queued' : 'already queued or running'} — client: ${clientId}, time: ${currentTime} IST`);
+    }
+  }
 };
 
 const startScheduler = () => {

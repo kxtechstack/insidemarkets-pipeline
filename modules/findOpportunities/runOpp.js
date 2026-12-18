@@ -221,4 +221,75 @@ async function fillFactsForClient(clientId) {
   return out;
 }
 
-module.exports = { runForClient, runAllClients, fillFactsForClient, isRunning, lastRun };
+// ---------------------------------------------------------------------
+// The client's schedule = the SAME schedule as its other modules (admin.prompts: schedule_time, source, frequency,
+// set on any prompt card in Data Collection - saving the time there updates every prompt of the client).
+// ---------------------------------------------------------------------
+async function clientSchedule(clientId) {
+  const { data, error } = await supabase.schema('admin').from('prompts')
+    .select('schedule_time, source, frequency, is_active').eq('client_id', clientId)
+    .not('schedule_time', 'is', null).limit(1).maybeSingle();
+  if (error) throw new Error(`admin.prompts read failed: ${error.message}`);
+  return data ? { scheduleTime: String(data.schedule_time).slice(0, 5), source: data.source || 'Exa', frequency: data.frequency || 'daily', isActive: data.is_active !== false } : null;
+}
+
+// scheduled runs (from modules/scheduler.js) wait in one line: one OPP run at a time, so clients due at the same
+// minute do not fight over the AI limit
+const queue = [];
+let queueBusy = false;
+function queueScheduledRun(clientId, source) {
+  if (queue.some((j) => j.clientId === clientId) || isRunning(clientId)) return false;
+  queue.push({ clientId, source: source || 'Exa' });
+  setImmediate(runQueue);
+  return true;
+}
+// the other modules' jobs still going (pipeline_job_status, the shared job table of all modules). A row not updated
+// for 30 minutes is treated as stuck, not running, so a crashed job never blocks Find Opportunities.
+const BUSY_STATUSES = ['running', 'paused_rate_limited'];
+async function otherJobsRunning() {
+  const { data, error } = await supabase.from('pipeline_job_status').select('*').in('status', BUSY_STATUSES).limit(500);
+  if (error) { console.error('[OPP] could not read pipeline_job_status:', error.message); return 0; }
+  const fresh = Date.now() - 30 * 60 * 1000;
+  return (data || []).filter((r) => {
+    const t = new Date(r.updated_at || r.created_at || r.started_at || 0).getTime();
+    return t >= fresh;
+  }).length;
+}
+
+// waits until the other modules of this schedule are finished (or the max wait has passed)
+async function waitForOtherModules() {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  await sleep(60 * 1000);                                   // give the other jobs of this minute time to register
+  const until = Date.now() + LIMITS.WAIT_FOR_OTHERS_MAX_MINUTES * 60 * 1000;
+  for (;;) {
+    const n = await otherJobsRunning();
+    if (!n) return true;
+    if (Date.now() >= until) { console.log(`[OPP] still ${n} other job(s) running after ${LIMITS.WAIT_FOR_OTHERS_MAX_MINUTES} min - starting anyway`); return false; }
+    console.log(`[OPP] waiting: ${n} job(s) of other modules still running`);
+    await sleep(LIMITS.WAIT_CHECK_EVERY_MINUTES * 60 * 1000);
+  }
+}
+
+async function runQueue() {
+  if (queueBusy) return;
+  queueBusy = true;
+  try {
+    while (queue.length) {
+      await waitForOtherModules();                        // Find Opportunities starts only after the other modules finish
+      const job = queue.shift();
+      if (isRunning(job.clientId)) continue;
+      try {
+        const p = await readClientProfile(job.clientId);
+        if (p.problems.length) { console.log(`[OPP] scheduled run skipped for ${p.companyName}: ${p.problems.join(' | ')}`); continue; }
+        console.log(`[OPP] scheduled run starting for ${p.companyName} (${job.source})`);
+        await runForClient(job.clientId, { source: job.source });
+      } catch (e) {
+        console.error(`[OPP] scheduled run failed for ${job.clientId.slice(0, 8)}:`, e.message);
+      }
+    }
+  } finally {
+    queueBusy = false;
+  }
+}
+
+module.exports = { runForClient, runAllClients, fillFactsForClient, isRunning, lastRun, clientSchedule, queueScheduledRun };

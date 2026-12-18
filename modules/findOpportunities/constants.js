@@ -13,7 +13,7 @@
 const OPP_MODULE_NAME = 'Find Opportunities';
 
 const LIMITS = {
-  FIRST_RUN_DAYS: 30,          // first run for a client looks back 30 days, so the list is not empty
+  FIRST_RUN_DAYS: 90,          // first run for a client looks back 90 days (same as the list), so the list is not empty
   DAILY_RUN_DAYS: 3,           // normal daily run looks back 3 days (overlap is safe: repeated links are removed)
   ARTICLE_CHARS_FOR_AI: 6000,  // article text the AI reads later (start of the article)
   MAX_SEARCHES_PER_RUN: 40,    // safety limit on search cost per client per run
@@ -22,6 +22,9 @@ const LIMITS = {
   HISTORY_DAYS: 180,           // the panel shows the company's signals of the last 6 months
   LIST_DAYS: 90,               // the list shows rows of the last 90 days by default
   NEW_LABEL_DAYS: 2,           // "New" = updated in the last 2 days and not opened by this user
+  WAIT_FOR_OTHERS_MAX_MINUTES: 240,   // a scheduled run first waits until the other modules' jobs are finished
+                                      // (they share the AI limit); after this long it starts anyway
+  WAIT_CHECK_EVERY_MINUTES: 2,        // how often it checks whether the other jobs are finished
   LINKS_PER_SEARCH: 25,        // links asked per search (the shared fetcher gives 100 by default: far too many
                                // for OPP - each link later costs one AI call, and the AI allows 50 calls a minute for ALL modules)
 };

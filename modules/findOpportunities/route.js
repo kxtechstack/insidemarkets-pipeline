@@ -11,8 +11,9 @@
  *                                                 the client's profile problems / warnings, and the search lines the next run sends to Exa
  *   GET  /find-opportunities/industries           the fixed industry list (for the admin "Who buys from this client" field)
  *
- * DAILY RUN: OPP_DAILY=on in .env -> every day at OPP_DAILY_TIME (default 02:30, India time) all clients with
- *   Find Opportunities switched on and a complete profile are run, one after another.
+ * DAILY RUN: the shared modules/scheduler.js starts Find Opportunities at the client's normal schedule time (admin.prompts,
+ *   the Source / Frequency / Schedule (IST) set on the prompt cards), when OPP_DAILY=on in .env. Clients due at the same
+ *   minute run one after another (runOpp.js queueScheduledRun).
  *
  * CLIENT DASHBOARD (login token: Authorization: Bearer <token>; the client and user come ONLY from the token):
  *   GET    /find-opportunities/list               the list   ?days=14|30|60|90|all (default 90)  &type=<type name>  &search=<text>
@@ -28,9 +29,8 @@
 
 const { createClient } = require('@supabase/supabase-js');
 const { whoIsAsking } = require('../dynamicRag/chatAccess');   // the login token -> client + user (shared, not changed)
-const cron = require('node-cron');
 const { LIMITS } = require('./constants');
-const { runForClient, runAllClients, isRunning, lastRun } = require('./runOpp');
+const { runForClient, isRunning, lastRun, clientSchedule } = require('./runOpp');
 const { readClientProfile, buildSearches, loadIndustries } = require('./collectNews');
 const { regionCheck } = require('./fitCheck');
 const { coreName } = require('./readNews');
@@ -269,7 +269,12 @@ function registerFindOpportunitiesRoute(app) {
     if (!UUID.test(clientId)) return res.status(400).json({ ok: false, error: 'Not a valid client id.' });
     if (isRunning(clientId)) return res.status(409).json({ ok: false, error: 'A run is already going for this client.' });
     const days = (req.body && req.body.days) || req.query.days;
-    setImmediate(() => runForClient(clientId, { days }).catch((e) => console.error('[OPP] run failed:', e.message)));
+    setImmediate(async () => {
+      try {
+        const sched = await clientSchedule(clientId).catch(() => null);        // same news source as the client's schedule
+        await runForClient(clientId, { days, source: (sched && sched.source) || 'Exa' });
+      } catch (e) { console.error('[OPP] run failed:', e.message); }
+    });
     return res.status(202).json({ ok: true, started: true, clientId });
   });
 
@@ -306,6 +311,7 @@ function registerFindOpportunitiesRoute(app) {
         totals: { rows: rows || 0, signals: signals || 0, lastSavedAt: (latest && latest[0] && latest[0].last_updated_at) || null },
         profile,
         searches,
+        schedule: await clientSchedule(clientId).catch(() => null),   // the client's normal schedule (admin.prompts) - read only here
       });
     } catch (e) {
       return res.status(500).json({ ok: false, error: e.message });
@@ -332,15 +338,8 @@ function registerFindOpportunitiesRoute(app) {
   app.post('/find-opportunities/item/:id/opened', handle(async (who, req) => markOpened(who, req.params.id)));
   app.delete('/find-opportunities/item/:id/opened', handle(async (who, req) => restoreStatus(who, req.params.id)));
 
-  // ---- daily run ----
-  if (String(process.env.OPP_DAILY || '').toLowerCase() === 'on') {
-    const [hh, mm] = String(process.env.OPP_DAILY_TIME || '02:30').split(':').map((x) => Number(x) || 0);
-    cron.schedule(`${mm} ${hh} * * *`, () => {
-      console.log('[OPP] daily run starting');
-      runAllClients().catch((e) => console.error('[OPP] daily run failed:', e.message));
-    }, { timezone: 'Asia/Kolkata' });
-    console.log(`[Find Opportunities] daily run ON at ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} India time`);
-  }
+  // the daily run is started by modules/scheduler.js (same time as the client's other modules)
+  console.log(`[Find Opportunities] daily run ${String(process.env.OPP_DAILY || '').toLowerCase() === 'on' ? 'ON' : 'OFF'} - at each client's schedule time (admin.prompts)`);
 
   console.log('[Find Opportunities] /find-opportunities routes ready');
 }

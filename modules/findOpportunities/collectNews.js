@@ -296,4 +296,4 @@ async function collectNews(clientId, opts = {}) {
   return result;
 }
 
-module.exports = { readClientProfile, buildSearches, collectNews, sameLinkKey, loadIndustries };
+module.exports = { readClientProfile, buildSearches, collectNews, sameLinkKey, loadIndustries, getOppModuleId };
