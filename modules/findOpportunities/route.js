@@ -223,9 +223,11 @@ async function similarCompanies(clientId, row, company) {
     .eq('client_id', clientId).gte('latest_event_date', since).in('company_id', part)).catch(() => []);
   const busy = new Set(recent.map((r) => r.company_id));
   const out = [];
-  for (const p of pool) {
+  const seen = new Set([coreName(company.name)]);                                 // one line per company name (the shared
+  for (const p of pool) {                                                         // company table can hold two rows of one name)
     if (busy.has(p.id)) continue;
     const key = coreName(p.name);
+    if (!key || seen.has(key)) continue;
     if (blocked.some((b) => key === b || key.startsWith(`${b} `))) continue;
     if (!p.country) continue;                                                     // place must be known
     if (!regionCheck({ companyCountry: p.country }, profile).ok) continue;
@@ -236,6 +238,7 @@ async function similarCompanies(clientId, row, company) {
       country: p.country,
       reason: `Also in ${p.industry}${p.country ? `, based in ${p.country}` : ''}, inside your target regions`,
     });
+    seen.add(key);
     if (out.length >= 12) break;
   }
   return out;
