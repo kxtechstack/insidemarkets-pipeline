@@ -89,6 +89,8 @@ async function loadIndustries() {
   industriesReadAt = Date.now();
   return map;
 }
+// after the admin adds an industry: read the list again at the next use
+function clearIndustriesCache() { industriesCache = null; industriesReadAt = 0; }
 
 // ---------------------------------------------------------------------
 // 1. The client's profile
@@ -296,4 +298,4 @@ async function collectNews(clientId, opts = {}) {
   return result;
 }
 
-module.exports = { readClientProfile, buildSearches, collectNews, sameLinkKey, loadIndustries, getOppModuleId };
+module.exports = { readClientProfile, buildSearches, collectNews, sameLinkKey, loadIndustries, clearIndustriesCache, getOppModuleId };

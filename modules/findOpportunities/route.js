@@ -10,6 +10,10 @@
  *   GET  /find-opportunities/run/:clientId        running?, the last run's summary (since the server started), totals saved in the DB,
  *                                                 the client's profile problems / warnings, and the search lines the next run sends to Exa
  *   POST /find-opportunities/highlight/:clientId  rewrite the client's Find Opportunities text on the landing page now
+ *   POST /find-opportunities/industries           admin adds an industry to the "who buys" list  body { name, meaning, searchWords? }
+ *   GET  /find-opportunities/profile/:clientId    this client's Find Opportunities setup: who buys + what we sell to businesses
+ *   PUT  /find-opportunities/profile/:clientId    save it  body { targetIndustries: [names], businessOfferings: "a, b" or [a, b] }
+ *                                                 (kept in admin.client_icp.context_json, other keys untouched)
  *   GET  /find-opportunities/industries           the fixed industry list (for the admin "Who buys from this client" field)
  *
  * DAILY RUN: the shared modules/scheduler.js starts Find Opportunities at the client's normal schedule time (admin.prompts,
@@ -32,7 +36,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { whoIsAsking } = require('../dynamicRag/chatAccess');   // the login token -> client + user (shared, not changed)
 const { LIMITS } = require('./constants');
 const { runForClient, isRunning, lastRun, clientSchedule, registerOppHighlights, refreshOppHighlights } = require('./runOpp');
-const { readClientProfile, buildSearches, loadIndustries } = require('./collectNews');
+const { readClientProfile, buildSearches, loadIndustries, clearIndustriesCache } = require('./collectNews');
 const { regionCheck } = require('./fitCheck');
 const { coreName } = require('./readNews');
 
@@ -263,6 +267,63 @@ async function restoreStatus(who, id) {
 }
 
 // ---------------------------------------------------------------------
+// Admin: the "who buys" list and each client's Find Opportunities setup
+// ---------------------------------------------------------------------
+// plain words only (they go into search lines and AI instructions)
+const cleanWords = (s, max) => String(s || '').replace(/[^A-Za-z0-9 &,()\/.\-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const toNameList = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x || '').trim()).filter(Boolean);
+
+async function addIndustry(body) {
+  const name = cleanWords(body.name, 60);
+  if (name.length < 2) throw new OppError(400, 'BAD_NAME', 'Give the industry a name (at least 2 letters).');
+  const meaning = cleanWords(body.meaning, 200) || name;
+  const searchWords = cleanWords(body.searchWords, 120) || `${name.toLowerCase()} companies`;
+  const now = await loadIndustries();
+  const same = Object.keys(now).find((n) => n.toLowerCase() === name.toLowerCase());
+  if (same) return { added: false, industries: Object.entries(now).map(([n, v]) => ({ name: n, meaning: v.meaning })) };
+  const { data: last } = await supabase.from('opp_industries').select('sort_order').order('sort_order', { ascending: false }).limit(1);
+  const sortOrder = ((last && last[0] && last[0].sort_order) || 0) + 1;
+  const { error } = await supabase.from('opp_industries').insert({ name, meaning, search_words: searchWords, not_for: [], sort_order: sortOrder, is_active: true });
+  if (error) throw new Error(`opp_industries insert failed: ${error.message}`);
+  clearIndustriesCache();
+  const list = await loadIndustries();
+  console.log(`[Find Opportunities] industry added: ${name} (search words: ${searchWords})`);
+  return { added: true, industries: Object.entries(list).map(([n, v]) => ({ name: n, meaning: v.meaning })) };
+}
+
+async function readIcp(clientId) {
+  const { data, error } = await supabase.schema('admin').from('client_icp').select('client_id, context_json').eq('client_id', clientId).maybeSingle();
+  if (error) throw new Error(`admin.client_icp read failed: ${error.message}`);
+  return data;
+}
+
+async function getOppProfile(clientId) {
+  const icp = await readIcp(clientId);
+  const ctx = (icp && icp.context_json) || {};
+  return {
+    targetIndustries: toNameList(ctx.target_customer_industries),
+    businessOfferings: toNameList(ctx.business_offerings),
+    focusProducts: toNameList(ctx.focus_products_services),     // shown as a hint: used when businessOfferings is empty
+  };
+}
+
+async function saveOppProfile(clientId, body) {
+  const list = await loadIndustries();
+  const wanted = toNameList(body.targetIndustries);
+  const unknown = wanted.filter((n) => !list[n]);
+  if (unknown.length) throw new OppError(400, 'UNKNOWN_INDUSTRY', `Not in the industry list: ${unknown.join(', ')}`);
+  const offerings = toNameList(body.businessOfferings).map((x) => cleanWords(x, 120)).filter(Boolean);
+  const icp = await readIcp(clientId);
+  const ctx = { ...((icp && icp.context_json) || {}), target_customer_industries: [...new Set(wanted)], business_offerings: offerings };
+  const q = icp
+    ? supabase.schema('admin').from('client_icp').update({ context_json: ctx }).eq('client_id', clientId)
+    : supabase.schema('admin').from('client_icp').insert({ client_id: clientId, context_json: ctx });
+  const { error } = await q;
+  if (error) throw new Error(`admin.client_icp save failed: ${error.message}`);
+  return getOppProfile(clientId);
+}
+
+// ---------------------------------------------------------------------
 function registerFindOpportunitiesRoute(app) {
   // ---- admin ----
   app.post('/find-opportunities/run/:clientId', (req, res) => {
@@ -326,6 +387,28 @@ function registerFindOpportunitiesRoute(app) {
     if (!UUID.test(clientId)) return res.status(400).json({ ok: false, error: 'Not a valid client id.' });
     refreshOppHighlights(clientId);
     return res.status(202).json({ ok: true, started: true, clientId });
+  });
+
+  // admin adds an industry to the shared "who buys" list (public.opp_industries) - used by every client
+  app.post('/find-opportunities/industries', async (req, res) => {
+    try {
+      const out = await addIndustry(req.body || {});
+      return res.json({ ok: true, added: out.added, industries: out.industries });
+    } catch (e) {
+      return res.status(e.httpStatus || 500).json({ ok: false, error: e.message });
+    }
+  });
+
+  // this client's Find Opportunities setup (who buys + what we sell to businesses), shown in Data Collection
+  app.get('/find-opportunities/profile/:clientId', async (req, res) => {
+    const { clientId } = req.params;
+    if (!UUID.test(clientId)) return res.status(400).json({ ok: false, error: 'Not a valid client id.' });
+    try { return res.json({ ok: true, ...(await getOppProfile(clientId)) }); } catch (e) { return res.status(500).json({ ok: false, error: e.message }); }
+  });
+  app.put('/find-opportunities/profile/:clientId', async (req, res) => {
+    const { clientId } = req.params;
+    if (!UUID.test(clientId)) return res.status(400).json({ ok: false, error: 'Not a valid client id.' });
+    try { return res.json({ ok: true, ...(await saveOppProfile(clientId, req.body || {})) }); } catch (e) { return res.status(e.httpStatus || 500).json({ ok: false, error: e.message }); }
   });
 
   app.get('/find-opportunities/industries', async (req, res) => {
