@@ -133,7 +133,32 @@ const MORE_ALIASES = {
   'Democratic Republic of the Congo': ['dr congo', 'drc'],
   'Laos': ['lao pdr'],
 };
+// two-letter country codes of the countries above (the admin console saves Geographic Focus as codes, e.g. NP, ET, FJ)
+const MORE_CODES = {
+  'Afghanistan': 'af', 'Albania': 'al', 'Algeria': 'dz', 'Andorra': 'ad', 'Angola': 'ao', 'Antigua and Barbuda': 'ag', 'Armenia': 'am',
+  'Azerbaijan': 'az', 'Bahamas': 'bs', 'Barbados': 'bb', 'Belarus': 'by', 'Belize': 'bz', 'Benin': 'bj', 'Bermuda': 'bm', 'Bhutan': 'bt',
+  'Bolivia': 'bo', 'Bosnia and Herzegovina': 'ba', 'Botswana': 'bw', 'Brunei': 'bn', 'Bulgaria': 'bg', 'Burkina Faso': 'bf',
+  'Burundi': 'bi', 'Cambodia': 'kh', 'Cameroon': 'cm', 'Cape Verde': 'cv', 'Cayman Islands': 'ky', 'Central African Republic': 'cf',
+  'Chad': 'td', 'Comoros': 'km', 'Congo': 'cg', 'Costa Rica': 'cr', 'Croatia': 'hr', 'Cuba': 'cu', 'Cyprus': 'cy',
+  'Democratic Republic of the Congo': 'cd', 'Djibouti': 'dj', 'Dominica': 'dm', 'Dominican Republic': 'do', 'Ecuador': 'ec',
+  'El Salvador': 'sv', 'Equatorial Guinea': 'gq', 'Eritrea': 'er', 'Estonia': 'ee', 'Eswatini': 'sz', 'Ethiopia': 'et', 'Fiji': 'fj',
+  'Gabon': 'ga', 'Gambia': 'gm', 'Georgia': 'ge', 'Ghana': 'gh', 'Grenada': 'gd', 'Guatemala': 'gt', 'Guinea': 'gn', 'Guinea-Bissau': 'gw',
+  'Guyana': 'gy', 'Haiti': 'ht', 'Honduras': 'hn', 'Iceland': 'is', 'Iran': 'ir', 'Iraq': 'iq', 'Ivory Coast': 'ci', 'Jamaica': 'jm',
+  'Jersey': 'je', 'Guernsey': 'gg', 'Isle of Man': 'im', 'Kazakhstan': 'kz', 'Kiribati': 'ki', 'Kosovo': 'xk', 'Kyrgyzstan': 'kg',
+  'Laos': 'la', 'Latvia': 'lv', 'Lebanon': 'lb', 'Lesotho': 'ls', 'Liberia': 'lr', 'Libya': 'ly', 'Liechtenstein': 'li', 'Lithuania': 'lt',
+  'Luxembourg': 'lu', 'Macau': 'mo', 'Madagascar': 'mg', 'Malawi': 'mw', 'Maldives': 'mv', 'Mali': 'ml', 'Malta': 'mt',
+  'Marshall Islands': 'mh', 'Mauritania': 'mr', 'Mauritius': 'mu', 'Micronesia': 'fm', 'Moldova': 'md', 'Monaco': 'mc', 'Mongolia': 'mn',
+  'Montenegro': 'me', 'Mozambique': 'mz', 'Myanmar': 'mm', 'Namibia': 'na', 'Nauru': 'nr', 'Nepal': 'np', 'Nicaragua': 'ni', 'Niger': 'ne',
+  'North Korea': 'kp', 'North Macedonia': 'mk', 'Palau': 'pw', 'Palestine': 'ps', 'Panama': 'pa', 'Papua New Guinea': 'pg',
+  'Paraguay': 'py', 'Peru': 'pe', 'Puerto Rico': 'pr', 'Rwanda': 'rw', 'Saint Kitts and Nevis': 'kn', 'Saint Lucia': 'lc',
+  'Saint Vincent and the Grenadines': 'vc', 'Samoa': 'ws', 'San Marino': 'sm', 'Senegal': 'sn', 'Serbia': 'rs', 'Seychelles': 'sc',
+  'Sierra Leone': 'sl', 'Slovakia': 'sk', 'Slovenia': 'si', 'Solomon Islands': 'sb', 'Somalia': 'so', 'South Sudan': 'ss', 'Sudan': 'sd',
+  'Suriname': 'sr', 'Syria': 'sy', 'Tajikistan': 'tj', 'Tanzania': 'tz', 'Timor-Leste': 'tl', 'Togo': 'tg', 'Tonga': 'to',
+  'Trinidad and Tobago': 'tt', 'Tunisia': 'tn', 'Turkmenistan': 'tm', 'Tuvalu': 'tv', 'Uganda': 'ug', 'Uruguay': 'uy', 'Uzbekistan': 'uz',
+  'Vanuatu': 'vu', 'Venezuela': 've', 'Yemen': 'ye', 'Zambia': 'zm', 'Zimbabwe': 'zw'
+};
 for (const name of MORE_COUNTRIES) if (!PLACES[name]) PLACES[name] = [name.toLowerCase()];
+for (const [name, code] of Object.entries(MORE_CODES)) PLACES[name] = [...PLACES[name], code];
 for (const [name, forms] of Object.entries(MORE_ALIASES)) PLACES[name] = [...(PLACES[name] || [name.toLowerCase()]), ...forms];
 
 // region names (everything else in PLACES is a country)
