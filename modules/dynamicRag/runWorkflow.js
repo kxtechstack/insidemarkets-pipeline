@@ -352,10 +352,7 @@ function textNamesPlace(text, place) {
 // summary, else its rewritten article), why it fits the client and the next
 // step (the tab shows the same three)
 function oppText(row, extra) {
-  // (19 Dec, "what is Ghv Infra doing": the answer called the company "a
-  // competitor"): the text says what a Find Opportunities company is
-  const who = extra.company ? `${extra.company} is a possible customer of the client, not a competitor.` : '';
-  return [who, row.summary || row.article_body, extra.fit ? `Why it fits: ${extra.fit}` : '', extra.advice ? `Next step: ${extra.advice}` : '']
+  return [row.summary || row.article_body, extra.fit ? `Why it fits: ${extra.fit}` : '', extra.advice ? `Next step: ${extra.advice}` : '']
     .map((x) => String(x || '').trim()).filter(Boolean).join(' ');
 }
 function toItem(module, row, extra = {}) {
@@ -2087,7 +2084,11 @@ function itemLine(code, it) {
   const where = it.countries && it.countries.length ? it.countries.join(', ')
     : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? "client's own document" : it.module === 'sec' ? 'SEC filing (US-listed company)'
       : it.module === 'opportunities' ? 'country not known' : 'Global');
-  return [`[${code}] ${it.date || 'no date'}`, MODULE_NAMES[it.module] || it.module, where,
+  // 19 Dec: what a Find Opportunities company is, said in the label (not in the
+  // news text, where the answer repeated it as a fact: "The item says Tata
+  // Projects is a possible customer"; before, with no word, it was called "a competitor")
+  const label = it.module === 'opportunities' ? `${MODULE_NAMES.opportunities} (a possible customer of the client)` : (MODULE_NAMES[it.module] || it.module);
+  return [`[${code}] ${it.date || 'no date'}`, label, where,
     ...(it.companies && it.companies.length ? [it.companies.join(', ')] : []),
     ...(it.impact ? [`impact ${it.impact}`] : []),
     `${cut(aiTitleOf(it), 200)}. ${cutAtWord(it.text, textCharsOf(it))}`].join(' | ');

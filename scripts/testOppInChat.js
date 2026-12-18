@@ -217,10 +217,12 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
     const ask = src.indexOf('if (!hasSomethingToWorkOn(checked) || onlyGeneralWords(question, cleaned))');
     return (call > 0 && ask > call) || { call, ask };
   });
-  await check('the AI reads a Find Opportunities company as a possible customer, not a competitor', async () => {
+  await check('the AI reads a Find Opportunities company as a possible customer: said in the line label, NOT in the news text (so it is never quoted as a fact)', async () => {
     const { o } = await search({});
     const k = (o.items || []).find((it) => it.source_id === 'opportunities:s1');
-    return (k && k.text.startsWith('KAHRAMAA is a possible customer of the client, not a competitor.')) || k;
+    const line = runner.itemLine(1, k);
+    const other = runner.itemLine(2, (o.items || []).find((it) => it.source_id === 'policy:p1'));
+    return (k && !/possible customer/i.test(k.text) && line.includes('Find Opportunities (a possible customer of the client)') && !other.includes('possible customer')) || { text: k && k.text, line, other };
   });
   await check('the "why it fits" piece: company, headline, summary, why it fits, next step; none without a fit reason', async () => {
     const { fitPieceOf } = require('../modules/findOpportunities/oppChatIndex');
