@@ -28,7 +28,7 @@
 const { callLLM } = require('../llmClient');
 const { getPrompt, fillPrompt } = require('../promptStore');
 const { standardPlaces } = require('../placeNames');
-const { INDUSTRIES, LIMITS } = require('./constants');
+const { LIMITS } = require('./constants');
 
 const PROMPT_ID = 'opp_news_reader_v1';
 const PARALLEL = 3;                  // articles read at the same time (gentle on the AI provider)
@@ -129,11 +129,11 @@ function promptVars(profile, windowDays, today) {
     window_start: new Date(today.getTime() - windowDays * DAY).toISOString().slice(0, 10),
     client_name: profile.companyName,
     client_sells: (profile.sells || []).join(', ') || 'not given',
-    customer_industries: profile.targetIndustries.map((n) => `- ${n}: ${INDUSTRIES[n].meaning}`).join('\n'),
+    customer_industries: profile.targetIndustries.map((n) => `- ${n}: ${profile.industries[n].meaning}`).join('\n'),
     regions: profile.regions.join(', ') || 'anywhere',
     types: profile.types.map((t) => `- ${t.name}: ${t.meaning || ''}`).join('\n'),
     type_names: profile.types.map((t) => t.name).join(' | '),
-    industry_list: Object.keys(INDUSTRIES).join(' | '),
+    industry_list: Object.keys(profile.industries).join(' | '),
     competitors: profile.competitors.join(', ') || 'none',
     skip_reasons: Object.entries(SKIP_REASONS).map(([k, v]) => `- ${k}: ${v}`).join('\n'),
   };
@@ -153,7 +153,7 @@ function checkAnswer(ans, item, profile, windowDays, today = new Date()) {
 
   const type = profile.types.find((t) => t.name.toLowerCase() === str(ans.type).toLowerCase());
   if (!type) return { ok: false, retry: true, problem: `"type" must be exactly one of: ${profile.types.map((t) => t.name).join(' | ')}` };
-  const industry = Object.keys(INDUSTRIES).find((n) => n.toLowerCase() === str(ans.industry).toLowerCase());
+  const industry = Object.keys(profile.industries).find((n) => n.toLowerCase() === str(ans.industry).toLowerCase());
   if (!industry) return { ok: false, retry: true, problem: '"industry" must be exactly one name from the industry list' };
 
   const company = str(ans.company, 150);

@@ -80,6 +80,8 @@ async function runForClient(clientId, opts = {}) {
       log(`collect: last ${days} days`);
       const col = await collectNews(clientId, { days, source: opts.source || 'Exa' });
       summary.counts.searches = col.searches.length;
+      // links found per search line (shown under each line in the admin console)
+      summary.searchResults = col.searches.map((s) => ({ query: s.query, found: s.found || 0, error: s.error || null }));
       summary.counts.linksFound = col.counts.found;
       summary.counts.linksKept = col.items.length;
 

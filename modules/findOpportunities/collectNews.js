@@ -23,7 +23,7 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
-const { OPP_MODULE_NAME, LIMITS, INDUSTRIES, TYPE_SEARCH_WORDS } = require('./constants');
+const { OPP_MODULE_NAME, LIMITS } = require('./constants');
 const { NEWS_SKIP_HOSTS } = require('../competitiveIntelligence/constants');
 const { hostOf, clean } = require('../competitiveIntelligence/webTools');
 const { standardPlaces } = require('../placeNames');
@@ -70,6 +70,27 @@ async function getOppModuleId() {
 }
 
 // ---------------------------------------------------------------------
+// The industry list (public.opp_industries) - kept in the DB, never in the code.
+// name -> { meaning, searchWords, notFor[] }. Read again after 5 minutes, so a DB change is picked up without a restart.
+// ---------------------------------------------------------------------
+let industriesCache = null;
+let industriesReadAt = 0;
+async function loadIndustries() {
+  if (industriesCache && Date.now() - industriesReadAt < 5 * 60 * 1000) return industriesCache;
+  const { data, error } = await supabase.from('opp_industries')
+    .select('name, meaning, search_words, not_for, sort_order').eq('is_active', true).order('sort_order', { ascending: true });
+  if (error) throw new Error(`could not read public.opp_industries: ${error.message}`);
+  const map = {};
+  for (const r of data || []) {
+    if (!r.name || !r.search_words) continue;
+    map[r.name] = { meaning: r.meaning || '', searchWords: r.search_words, notFor: Array.isArray(r.not_for) ? r.not_for : [] };
+  }
+  industriesCache = map;
+  industriesReadAt = Date.now();
+  return map;
+}
+
+// ---------------------------------------------------------------------
 // 1. The client's profile
 // ---------------------------------------------------------------------
 /**
@@ -96,10 +117,12 @@ async function readClientProfile(clientId) {
   if (iErr) throw new Error(`could not read admin.client_icp: ${iErr.message}`);
   const ctx = (icp && icp.context_json) || {};
 
-  // who buys from the client: only names from the fixed list are used
+  // who buys from the client: only names from the industry list (public.opp_industries) are used
+  const industries = await loadIndustries();
+  if (!Object.keys(industries).length) problems.push('The industry list (public.opp_industries) is empty.');
   const wanted = toList(ctx.target_customer_industries);
-  const targetIndustries = wanted.filter((n) => INDUSTRIES[n]);
-  const unknownIndustries = wanted.filter((n) => !INDUSTRIES[n]);
+  const targetIndustries = wanted.filter((n) => industries[n]);
+  const unknownIndustries = wanted.filter((n) => !industries[n]);
   if (!wanted.length) problems.push('"Who buys from this client" (target_customer_industries) is empty.');
   else if (!targetIndustries.length) problems.push(`"Who buys from this client" has no name from the fixed industry list: ${unknownIndustries.join(', ')}`);
   if (unknownIndustries.length && targetIndustries.length) warnings.push(`Not in the fixed industry list, so not searched: ${unknownIndustries.join(', ')}`);
@@ -115,7 +138,7 @@ async function readClientProfile(clientId) {
   const groupName = new Map((groups || []).map((g) => [g.id, g.submodule_name]));
 
   const { data: ticks, error: tErr } = await admin().from('client_signals')
-    .select('signal_id, signals!inner(id, signal_name, signal_definition, submodule_id, module_id)')
+    .select('signal_id, signals!inner(id, signal_name, signal_definition, search_words, submodule_id, module_id)')
     .eq('client_id', clientId)
     .eq('is_enabled', true)
     .eq('signals.module_id', moduleId);
@@ -124,10 +147,12 @@ async function readClientProfile(clientId) {
     signalId: t.signals.id,
     name: t.signals.signal_name,
     meaning: t.signals.signal_definition || null,
+    searchWords: t.signals.search_words || null,     // admin.signals.search_words (the "what happened" words of the search line)
     groupId: t.signals.submodule_id,
     groupName: groupName.get(t.signals.submodule_id) || null,
   })).sort((a, b) => a.name.localeCompare(b.name));
   if (!types.length) problems.push('No Find Opportunities types are ticked for this client (Monitoring Scope).');
+  for (const t of types) if (!t.searchWords) warnings.push(`"${t.name}" has no search words in admin.signals.search_words, so it is not searched.`);
 
   // the client's competitors (from Basic Information + the CI table) - never an opportunity
   const competitors = [...toList(ctx.competitors)];
@@ -144,6 +169,7 @@ async function readClientProfile(clientId) {
     // those products are matched (e.g. industrial coatings, not decorative home paint). Empty = Focus Products is used.
     sells: toList(ctx.business_offerings).length ? toList(ctx.business_offerings) : toList(ctx.focus_products_services),
     sellsFrom: toList(ctx.business_offerings).length ? 'business_offerings' : 'focus_products_services',
+    industries,
     targetIndustries,
     unknownIndustries,
     regions,
@@ -173,18 +199,20 @@ function buildSearches(profile) {
   for (let i = 0; i < industries.length; i += perSearch) groups.push(industries.slice(i, i + perSearch));
 
   const searches = [];
+  const IND = profile.industries;
   for (const type of types) {
-    const action = TYPE_SEARCH_WORDS[type.name] || `news about ${type.name.toLowerCase()}`;
+    if (!type.searchWords) continue;                     // no search words in the DB = not searched (warned in the profile)
+    const action = type.searchWords;
     for (const fullGroup of groups) {
-      // leave out industries where this type makes no sense (INDUSTRIES[x].notFor)
-      const group = fullGroup.filter((n) => !(INDUSTRIES[n].notFor || []).includes(type.name));
+      // leave out industries where this type makes no sense (opp_industries.not_for)
+      const group = fullGroup.filter((n) => !(IND[n].notFor || []).includes(type.name));
       if (!group.length) continue;
       searches.push({
         id: searches.length + 1,
         type: type.name,
         signalId: type.signalId,
         industry: group.join(' + '),
-        query: `${joinOr(group.map((n) => INDUSTRIES[n].searchWords))}${where} ${action}`,
+        query: `${joinOr(group.map((n) => IND[n].searchWords))}${where} ${action}`,
       });
     }
   }
@@ -213,7 +241,7 @@ async function collectNews(clientId, opts = {}) {
 
   const searches = buildSearches(profile);
   for (const t of profile.types) {
-    if (!searches.some((x) => x.type === t.name)) profile.warnings.push(`"${t.name}" is ticked but makes no sense for any "who buys" industry, so it is not searched.`);
+    if (t.searchWords && !searches.some((x) => x.type === t.name)) profile.warnings.push(`"${t.name}" is ticked but makes no sense for any "who buys" industry, so it is not searched.`);
   }
   const pairs = profile.types.length * profile.targetIndustries.length;
   if (searches.length < pairs && LIMITS.MAX_SEARCHES_PER_RUN < pairs) {
@@ -268,4 +296,4 @@ async function collectNews(clientId, opts = {}) {
   return result;
 }
 
-module.exports = { readClientProfile, buildSearches, collectNews, sameLinkKey };
+module.exports = { readClientProfile, buildSearches, collectNews, sameLinkKey, loadIndustries };

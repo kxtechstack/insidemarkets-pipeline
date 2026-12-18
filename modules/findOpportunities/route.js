@@ -8,7 +8,7 @@
  * ADMIN (same style as Competitive Radar "Run now"):
  *   POST /find-opportunities/run/:clientId        start a run in the background  body { days? }   -> 202
  *   GET  /find-opportunities/run/:clientId        running?, the last run's summary (since the server started), totals saved in the DB,
- *                                                 and the client's profile problems / warnings
+ *                                                 the client's profile problems / warnings, and the search lines the next run sends to Exa
  *   GET  /find-opportunities/industries           the fixed industry list (for the admin "Who buys from this client" field)
  *
  * DAILY RUN: OPP_DAILY=on in .env -> every day at OPP_DAILY_TIME (default 02:30, India time) all clients with
@@ -29,9 +29,9 @@
 const { createClient } = require('@supabase/supabase-js');
 const { whoIsAsking } = require('../dynamicRag/chatAccess');   // the login token -> client + user (shared, not changed)
 const cron = require('node-cron');
-const { LIMITS, INDUSTRIES } = require('./constants');
+const { LIMITS } = require('./constants');
 const { runForClient, runAllClients, isRunning, lastRun } = require('./runOpp');
-const { readClientProfile } = require('./collectNews');
+const { readClientProfile, buildSearches, loadIndustries } = require('./collectNews');
 const { regionCheck } = require('./fitCheck');
 const { coreName } = require('./readNews');
 
@@ -279,23 +279,45 @@ function registerFindOpportunitiesRoute(app) {
       const { data: latest } = await supabase.from('opp_opportunities').select('last_updated_at').eq('client_id', clientId)
         .order('last_updated_at', { ascending: false }).limit(1);
       let profile = null;
-      try { const p = await readClientProfile(clientId); profile = { problems: p.problems, warnings: p.warnings }; } catch (e) { profile = { problems: [e.message], warnings: [] }; }
+      let searches = [];
+      try {
+        const p = await readClientProfile(clientId);
+        profile = { problems: p.problems, warnings: p.warnings };
+        // the search lines this client's next run will send to Exa (built from the profile, read-only in the admin console)
+        if (!p.problems.length) {
+          const last = lastRun(clientId);
+          const found = new Map(((last && last.searchResults) || []).map((r) => [r.query, r]));
+          searches = buildSearches(p).map((s) => ({
+            type: s.type,
+            industry: s.industry,
+            query: s.query,
+            lastFound: found.has(s.query) ? found.get(s.query).found : null,
+            lastError: found.has(s.query) ? found.get(s.query).error : null,
+          }));
+        }
+      } catch (e) { profile = { problems: [e.message], warnings: [] }; }
       return res.json({
         ok: true,
         running: isRunning(clientId),
         lastRun: lastRun(clientId),
         totals: { rows: rows || 0, signals: signals || 0, lastSavedAt: (latest && latest[0] && latest[0].last_updated_at) || null },
         profile,
+        searches,
       });
     } catch (e) {
       return res.status(500).json({ ok: false, error: e.message });
     }
   });
 
-  app.get('/find-opportunities/industries', (req, res) => res.json({
-    ok: true,
-    industries: Object.entries(INDUSTRIES).map(([name, v]) => ({ name, meaning: v.meaning })),
-  }));
+  // the industry list for the admin "Who buys from this client" chips (from public.opp_industries)
+  app.get('/find-opportunities/industries', async (req, res) => {
+    try {
+      const ind = await loadIndustries();
+      return res.json({ ok: true, industries: Object.entries(ind).map(([name, v]) => ({ name, meaning: v.meaning })) });
+    } catch (e) {
+      return res.status(500).json({ ok: false, error: e.message });
+    }
+  });
 
   // ---- dashboard ----
   app.get('/find-opportunities/list', handle(async (who, req) => listOpportunities(who, req.query || {})));

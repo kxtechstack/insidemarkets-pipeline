@@ -18,7 +18,6 @@
 const { callLLM } = require('../llmClient');
 const { getPrompt, fillPrompt } = require('../promptStore');
 const { standardPlace, placeFromAdjective, isCountry, REGIONS, placeCovers } = require('../placeNames');
-const { INDUSTRIES } = require('./constants');
 const { numbersMissing, parseJson } = require('./readNews');
 
 const FIT_PROMPT_ID = 'opp_fit_reason_v1';
@@ -71,7 +70,7 @@ function regionCheck(signal, profile) {
  * 2. Industry check (code). @returns { ok, why }
  */
 function industryCheck(industry, profile) {
-  if (!industry || !INDUSTRIES[industry]) return { ok: false, why: 'company industry not known' };
+  if (!industry || !profile.industries[industry]) return { ok: false, why: 'company industry not known' };
   return profile.targetIndustries.includes(industry)
     ? { ok: true }
     : { ok: false, why: `company industry "${industry}" is not one of the client's buyer industries` };
@@ -86,7 +85,7 @@ async function askFit(row, profile, template) {
   const vars = {
     client_name: profile.companyName,
     client_sells: (profile.sells || []).join(', ') || 'not given',
-    customer_industries: profile.targetIndustries.map((n) => `- ${n}: ${INDUSTRIES[n].meaning}`).join('\n'),
+    customer_industries: profile.targetIndustries.map((n) => `- ${n}: ${profile.industries[n].meaning}`).join('\n'),
     company: row.companyName,
     industry: row.industry,
     type: row.type,
