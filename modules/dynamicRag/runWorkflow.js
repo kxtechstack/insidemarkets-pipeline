@@ -47,6 +47,7 @@ const {
   DEEP_NEWS_MAX_TO_AI, SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI, SEC_PICK_TOKENS,
   AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING, SUMMARISE_POINTS_PER_HEADING, SUMMARISE_MAX_POINTS,
   RISK_HEADINGS, RISKS_PER_HEADING, RISKS_MAX, AI_RISKS_TOKENS, COMPARE_SAME_NEWS_SHARE,
+  OPP_IN_CHAT_ON, OPP_MODULE_NAME,
 } = require('./chatConfig');
 const COMPARE_BY_CODE_POINT = ANSWER_TEXT.compare_by_code_point;
 
@@ -61,7 +62,32 @@ const TABLES = {
   competitor: { table: 'competitor_changes', dateCol: 'event_date', key: 'id', placeCol: 'country', companyCol: 'organization', titleCol: 'signal_title', textCols: ['summary', 'chat_text'] },
   // NEW: Sustainability Intelligence - same shape as Policy (its own table, no company column)
   sustainability: { table: 'sustainability_signals', dateCol: 'source_published_date', key: 'article_id', placeCol: 'country', titleCol: 'signal_title', textCols: ['summary', 'chat_text'] },
+  // 19 Dec: Find Opportunities - one SIGNAL (opp_signals = one news event),
+  // like the other modules: its article rewritten (article_body) is in the
+  // search index by pieces, keyed by the signal id. A click opens its company
+  // row in the tab (open_id = opportunity_id). The company name is on the
+  // row (read below), so a company is found in the title and the text.
+  // Only when .env says DR_OPP_IN_CHAT=on (off = not here at all).
+  ...(OPP_IN_CHAT_ON ? { opportunities: { table: 'opp_signals', dateCol: 'event_date', key: 'id', placeCol: 'country', titleCol: 'headline', textCols: ['summary', 'article_body'] } } : {}),
 };
+// 19 Dec: the Find Opportunities module id is looked up by its name in
+// admin.modules once (the same way the OPP pipeline saves it on its search
+// points). Not found = Find Opportunities is left out of the search by
+// meaning (never an error); the other modules are untouched.
+let oppIdLookup = null;
+async function oppIdReady() {
+  if (!TABLES.opportunities || MODULE_IDS.opportunities) return;
+  const s = getStore();
+  if (typeof s.readModuleId !== 'function') return;
+  if (!oppIdLookup) {
+    oppIdLookup = s.readModuleId(OPP_MODULE_NAME)
+      .then((id) => { if (id) MODULE_IDS.opportunities = id; else oppIdLookup = null; })
+      .catch((e) => { oppIdLookup = null; console.warn(`[DynamicRAG] Find Opportunities module id not found: ${e.message}`); });
+  }
+  await oppIdLookup;
+}
+// the module ids searched (a module with no id is never searched by meaning)
+const searchIds = (modules) => modules.map((m) => MODULE_IDS[m]).filter(Boolean);
 const moduleOfId = (id) => Object.keys(MODULE_IDS).find((k) => MODULE_IDS[k] === id) || null;
 
 // ── Reading the data (one place, so tests can use fake data) ─────────────
@@ -184,9 +210,66 @@ function realStore() {
       const rows = await inChunks(cardIds, async (part) => must(await supabase.from('market_insights').select('*').in('id', part), 'market_insights'));
       return new Map(rows.map((r) => [r.id, r.title || r.insight_title || r.name || r.headline || '']));
     },
+    // 19 Dec: a module's id by its name in admin.modules (Find Opportunities)
+    async readModuleId(name) {
+      const { createClient: cc } = require('@supabase/supabase-js');
+      const admin = cc(process.env.SUPABASE_URL, process.env.SUPABASE_KEY, { db: { schema: 'admin' } });
+      const { data, error } = await admin.from('modules').select('id').eq('module_name', name).maybeSingle();
+      if (error) throw new Error(`admin.modules: ${error.message}`);
+      return data ? data.id : null;
+    },
+    // 19 Dec: Find Opportunities signals -> Map(signal id -> { company,
+    // fit, advice, country }): the company name and "why it fits" of its row
+    // (opp_opportunities), the next step (the row's advice), the company's
+    // country (opp_companies), as the tab shows them
+    async readOppDetails(signals, clientId) {
+      const rowIds = [...new Set(signals.map((s) => s.opportunity_id).filter(Boolean))];
+      const companyIds = [...new Set(signals.map((s) => s.company_id).filter(Boolean))];
+      const rows = await inChunks(rowIds, async (part) => must(await supabase.from('opp_opportunities').select('id, company_name, fit_reason')
+        .eq('client_id', clientId).in('id', part), 'opp_opportunities'));
+      const companies = await inChunks(companyIds, async (part) => must(await supabase.from('opp_companies').select('id, name, country').in('id', part), 'opp_companies'));
+      const advice = await inChunks(rowIds, async (part) => must(await supabase.from('opp_signals').select('opportunity_id, advice')
+        .eq('client_id', clientId).in('opportunity_id', part).not('advice', 'is', null), 'opp_signals'));
+      const byRow = new Map(rows.map((r) => [r.id, r]));
+      const byCompany = new Map(companies.map((c) => [c.id, c]));
+      const adviceOf = new Map();
+      for (const a of advice) if (!adviceOf.has(a.opportunity_id)) adviceOf.set(a.opportunity_id, a.advice);
+      const out = new Map();
+      for (const s of signals) {
+        const r = byRow.get(s.opportunity_id) || {};
+        const c = byCompany.get(s.company_id) || {};
+        out.set(s.id, { company: r.company_name || c.name || null, fit: r.fit_reason || null, advice: s.advice || adviceOf.get(s.opportunity_id) || null, country: c.country || null });
+      }
+      return out;
+    },
   };
 }
-const getStore = () => { if (!store) store = realStore(); return store; };
+// 19 Dec: a read of the Find Opportunities table that fails gives nothing
+// for that table only (logged once): the other tabs' reads never fail with
+// it. Switch off = the store exactly as before (no wrapper).
+const softened = new WeakMap();
+let oppReadWarned = false;
+function softOpp(s) {
+  const oppTable = TABLES.opportunities && TABLES.opportunities.table;
+  if (!oppTable || !s) return s;
+  if (softened.has(s)) return softened.get(s);
+  const w = Object.create(s);
+  for (const fn of ['readTagged', 'readRows', 'readRecent']) {
+    if (typeof s[fn] !== 'function') continue;
+    w[fn] = async (table, ...rest) => {
+      if (table !== oppTable) return s[fn](table, ...rest);
+      try {
+        return await s[fn](table, ...rest);
+      } catch (e) {
+        if (!oppReadWarned) { oppReadWarned = true; console.warn(`[DynamicRAG] Find Opportunities read failed, left out: ${e.message}`); }
+        return [];
+      }
+    };
+  }
+  softened.set(s, w);
+  return w;
+}
+const getStore = () => { if (!store) store = realStore(); return softOpp(store); };
 /** Tests give fake data here. */
 function useStore(s) { store = s; }
 
@@ -265,18 +348,28 @@ function textNamesPlace(text, place) {
 }
 
 // ── One row -> one evidence item (the EvidenceSet shape of the job list) ─
+// 19 Dec: the text of a Find Opportunities signal: what happened (its
+// summary, else its rewritten article), why it fits the client and the next
+// step (the tab shows the same three)
+function oppText(row, extra) {
+  return [row.summary || row.article_body, extra.fit ? `Why it fits: ${extra.fit}` : '', extra.advice ? `Next step: ${extra.advice}` : '']
+    .map((x) => String(x || '').trim()).filter(Boolean).join(' ');
+}
 function toItem(module, row, extra = {}) {
   const t = TABLES[module];
-  const countries = String(row.country || '').split(/[,;/]/).map((x) => x.trim()).filter(Boolean)
+  const opp = module === 'opportunities';
+  const countries = String((opp ? (row.country || extra.country) : row.country) || '').split(/[,;/]/).map((x) => x.trim()).filter(Boolean)
     .map((x) => standardPlace(x) || x);
-  const company = row.organization && !/^(unknown|n\/a|none|various|multiple)$/i.test(String(row.organization).trim()) ? row.organization : null;
+  const org = opp ? extra.company : row.organization;
+  const company = org && !/^(unknown|n\/a|none|various|multiple)$/i.test(String(org).trim()) ? org : null;
   return {
     source_id: `${module}:${row.id}`,
     module,
     signal_id: row.id,
-    article_id: row.article_id || null,
-    title: cut(row.signal_title || row.title, 200),
-    text: cutAtWord(row.summary || row.chat_text || '', ITEM_TEXT_CHARS),
+    // (a Find Opportunities row has no article: its search point is keyed by the row id)
+    article_id: row.article_id || (opp ? row.id : null),
+    title: cut(row.signal_title || row.title || (opp ? row.headline : null), 200),
+    text: cutAtWord(opp ? oppText(row, extra) : (row.summary || row.chat_text || ''), ITEM_TEXT_CHARS),
     date: dayOf(row[t.dateCol] || row.created_at),
     url: row.source_article_url || row.source_url || row.url || extra.url || null,
     countries: module === 'outlook' ? [] : countries,
@@ -284,6 +377,8 @@ function toItem(module, row, extra = {}) {
     impact: row.impact_level || row.importance || null,
     group: extra.group || null,
     score: extra.score == null ? null : Math.round(extra.score * 1000) / 1000,
+    // 19 Dec: a Find Opportunities signal opens its company row in the tab
+    ...(opp && row.opportunity_id ? { open_id: row.opportunity_id } : {}),
   };
 }
 
@@ -853,6 +948,12 @@ async function itemsFromRows(module, rows, hits, clientId, reasons) {
   }
   if (!seen.length) return [];
   const groups = module === 'outlook' ? await s.readActiveTrends(seen.map((r) => r.id)) : new Map();
+  // 19 Dec: Find Opportunities - the company's country / industry, the news
+  // link and next step (a failed read: the rows without them, never an error)
+  let opp = new Map();
+  if (module === 'opportunities' && typeof s.readOppDetails === 'function') {
+    try { opp = await s.readOppDetails(seen, clientId); } catch (e) { reasons['Find Opportunities details not read'] = (reasons['Find Opportunities details not read'] || 0) + 1; }
+  }
   const cards = module === 'market' ? await s.readCards([...new Set(seen.map((r) => r.insight_id))]) : new Map();
   const items = [];
   for (const r of seen) {
@@ -864,6 +965,11 @@ async function itemsFromRows(module, rows, hits, clientId, reasons) {
     }
     if (module === 'market') group = { type: 'card', id: r.insight_id, name: cards.get(r.insight_id) || null };
     const hit = (hits && hits.get(r[t.key])) || {};
+    if (module === 'opportunities') {
+      const d = opp.get(r.id) || {};
+      items.push(toItem(module, r, { group, score: hit.score, url: hit.url, company: d.company, fit: d.fit, advice: d.advice || r.advice, country: d.country }));
+      continue;
+    }
     items.push(toItem(module, r, { group, score: hit.score, url: hit.url }));
   }
   return items;
@@ -1364,6 +1470,7 @@ async function retrieveDataOnce(inputs, ctx) {
   // places and companies are not in the search index, they are checked on
   // each signal: so a search with them reads more pieces per page
   const page = RUN_LIMITS.search_pieces * (codeFilters ? SEARCH_WIDEN : 1);
+  await oppIdReady();
   let t0 = Date.now();
   const meaningText = searchTextOf(inputs.query);
   if (meaningText !== inputs.query) timing.search_text = meaningText;
@@ -1371,7 +1478,7 @@ async function retrieveDataOnce(inputs, ctx) {
   timing.embed_ms = Date.now() - t0;
   let useDates = true;
   const ask = (offset, only) => s.searchPieces({
-    vector, clientId: ctx.clientId, moduleIds: modules.map((m) => MODULE_IDS[m]),
+    vector, clientId: ctx.clientId, moduleIds: searchIds(modules),
     dateFrom: useDates ? inputs.date_from : null, dateTo: useDates ? readUntil(inputs, ctx.understood) : null, limit: page, offset, only,
   });
   const seen = new Set();          // signals already looked at (over all pages)
@@ -1572,8 +1679,9 @@ async function closenessToQuestion(items, ctx, modules) {
   const only = { articleIds: [], pointIds: [] };
   for (const it of items) (it.module === 'competitor' ? only.pointIds : only.articleIds).push(it.module === 'competitor' ? it.signal_id : it.article_id);
   try {
+    await oppIdReady();
     const vector = await s.embed(text);
-    const got = await s.searchPieces({ vector, clientId: ctx.clientId, moduleIds: modules.map((m) => MODULE_IDS[m]), limit: Math.min(items.length * 5, SEARCH_MAX_PIECES), offset: 0, only });
+    const got = await s.searchPieces({ vector, clientId: ctx.clientId, moduleIds: searchIds(modules), limit: Math.min(items.length * 5, SEARCH_MAX_PIECES), offset: 0, only });
     const byKey = new Map();
     for (const pc of got.pieces || []) {
       const pl = pc.payload || {};
@@ -1845,7 +1953,7 @@ const failNoRetry = (msg) => { const e = new Error(msg); e.noRetry = true; retur
 
 const KINDS = ['fact', 'interpretation', 'hypothesis'];
 const weaker = (a, b) => (KINDS.indexOf(a) >= KINDS.indexOf(b) ? a : b);
-const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME };
+const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME, opportunities: OPP_MODULE_NAME };
 const count = (reasons, why, n = 1) => { reasons[why] = (reasons[why] || 0) + n; };
 
 // "T3.output" -> the done result of T3 (or null)
@@ -1974,7 +2082,8 @@ const aiTitleOf = (it) => (it.module === 'custom' && it.document
 const textCharsOf = (it) => (it.module === 'custom' ? (it.document && it.document.read_on ? CUSTOM_JOINED_CHARS : CUSTOM_ITEM_CHARS) : it.module === 'sec' ? SEC_ITEM_CHARS : AI_ITEM_CHARS);
 function itemLine(code, it) {
   const where = it.countries && it.countries.length ? it.countries.join(', ')
-    : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? "client's own document" : it.module === 'sec' ? 'SEC filing (US-listed company)' : 'Global');
+    : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? "client's own document" : it.module === 'sec' ? 'SEC filing (US-listed company)'
+      : it.module === 'opportunities' ? 'country not known' : 'Global');
   return [`[${code}] ${it.date || 'no date'}`, MODULE_NAMES[it.module] || it.module, where,
     ...(it.companies && it.companies.length ? [it.companies.join(', ')] : []),
     ...(it.impact ? [`impact ${it.impact}`] : []),

@@ -529,4 +529,15 @@ module.exports = {
     ranking_confidence: 'Good evidence: the numbers come from the companies own SEC 10-K filings.',
     ranking_summary: 'By {metric} in fiscal year {year}, the {first} in our SEC data are {list}.',
   },
+
+  // ── Find Opportunities (OPP) data in the chat (19 Dec) ───────────────────
+  // Off unless .env says DR_OPP_IN_CHAT=on. Off = the chat works exactly as
+  // before (OPP rows are never searched, never written to the search index).
+  // On: each OPP list row (opp_opportunities = one company + one type, what
+  // the Find Opportunities tab lists) is one more source, searched like the
+  // other tabs; a source opens that row in the Find Opportunities tab.
+  OPP_IN_CHAT_ON: /^(on|true|1|yes)$/i.test(String(process.env.DR_OPP_IN_CHAT || '').trim()),
+  // The module's name in admin.modules (its id is looked up by this name,
+  // the same way the OPP pipeline does)
+  OPP_MODULE_NAME: 'Find Opportunities',
 };

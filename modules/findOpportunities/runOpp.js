@@ -21,6 +21,7 @@ const { regionCheck, industryCheck, askFit, loadFitPrompt } = require('./fitChec
 const { groupByCompany, findOrAddCompany } = require('./companyMatch');
 const { rowsOfCompany, saveRow } = require('./saveOpportunities');
 const { fillCompanyFacts, needsFacts } = require('./companyFacts');
+const { indexForChatSoon } = require('./oppChatIndex');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 
@@ -67,6 +68,7 @@ async function runForClient(clientId, opts = {}) {
     summary.client = profile.companyName;
 
     let signals;
+    const articleByUrl = new Map();   // DI chat (DR_OPP_IN_CHAT=on): the articles read, rewritten later for the chat search
     if (opts.fromRead) {
       signals = opts.fromRead.kept || [];
       summary.days = opts.fromRead.days;
@@ -95,6 +97,7 @@ async function runForClient(clientId, opts = {}) {
       const known = await savedUrlsOf(clientId, cl.kept.map((i) => i.url));
       const toRead = cl.kept.filter((i) => !known.has(i.url));
       summary.counts.alreadySaved = cl.kept.length - toRead.length;
+      toRead.forEach((i) => { if (i.url && i.text) articleByUrl.set(i.url, { title: i.title, text: i.text }); });
 
       // ---- 3 AI reader ----
       log(`AI reader: ${toRead.length} articles`);
@@ -173,6 +176,8 @@ async function runForClient(clientId, opts = {}) {
     log(`done: ${rowsAdded} new rows, ${rowsJoined} rows updated, ${signalsAdded} signals saved`);
     // landing page "Latest Highlights": rewrite this module's text when something new was saved (like the other modules do)
     if (rowsAdded || rowsJoined) refreshOppHighlights(clientId);
+    // DI chat: the rows added / updated in this run go to the chat's search (only when DR_OPP_IN_CHAT=on; never stops the run)
+    if (rowsAdded || rowsJoined) indexForChatSoon(clientId, articleByUrl);
   } catch (e) {
     summary.status = 'failed';
     summary.error = e.message;

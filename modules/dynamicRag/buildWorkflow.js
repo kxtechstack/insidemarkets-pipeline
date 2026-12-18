@@ -35,7 +35,7 @@
 const { callLLM } = require('../llmClient');
 const { requirePrompt } = require('../promptStore');
 const { ChatError } = require('./chatError');
-const { WORKFLOW_PROMPT_ID } = require('./chatConfig');
+const { WORKFLOW_PROMPT_ID, OPP_IN_CHAT_ON } = require('./chatConfig');
 const { getCapability, RUN_LIMITS, MODULES, GOAL_KEY_JOB, FRAMEWORKS } = require('./capabilityRegistry');
 const { parseJsonLoose, withoutDateWords, withoutMetaNeeds } = require('./planTasks');
 const { standardPlace, placeFromAdjective, PLACES } = require('../placeNames');
@@ -137,6 +137,11 @@ const MODULE_WORDS = [
   // searched in every module.
   // 3 Dec: "ESG developments" too, like "sustainability developments"
   ['sustainability', /\b(sustainability intelligence|sustainability (signals?|alerts?|updates?|news|tab|module|developments?)|esg (signals?|alerts?|updates?|news|developments?))\b/i],
+  // 19 Dec: the Find Opportunities tab (only when .env says DR_OPP_IN_CHAT=on).
+  // Only its NAME picks the tab ("find opportunities", "opportunity list",
+  // "sales leads", "potential customers"); "opportunities for us" alone is a
+  // question about opportunities in all the news (the opportunities job).
+  ...(OPP_IN_CHAT_ON ? [['opportunities', /\b(find opportunit(y|ies)|opportunit(y|ies) (tab|module|list|signals?|alerts?|leads?)|sales (leads?|opportunit(y|ies))|(potential|possible|prospective|target) (customers?|buyers?|clients?))\b/i]] : []),
 ];
 // 27 Nov (dbcheck on Hy4 Flash, "exosome skincare regulation": the 3 news
 // were in Forward Outlook, the search looked in Policy only): a TOPIC word
@@ -1311,7 +1316,7 @@ function questionSubjects(understood) {
   // (only the module NAMES "market dynamics / market signals / outlook";
   // the policy and competitor words - regulation, rules, competitor - are
   // real subjects)
-  const noModules = (t) => MODULE_WORDS.filter(([m]) => m === 'market' || m === 'outlook' || m === 'sustainability')
+  const noModules = (t) => MODULE_WORDS.filter(([m]) => m === 'market' || m === 'outlook' || m === 'sustainability' || m === 'opportunities')
     .reduce((x, [, re]) => x.replace(new RegExp(re.source, 'gi'), ' '), String(t));
   // A framework's name is not a subject either: "Porter's 5 Forces" and
   // "PESTEL for cosmetics" were added to searches; the news never says them,

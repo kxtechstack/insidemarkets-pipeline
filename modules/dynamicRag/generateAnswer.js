@@ -42,10 +42,10 @@
  */
 
 const { DETAILED_ANSWER_ON, DETAILED_ANSWER_PROMPT_ID, DETAILED_MAX_TOKENS, DETAILED_TIMEOUT_MS } = require('./chatConfig');
-const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, SEC_TEXT, STRONG_NEWS_MIN_SCORE, STRONG_NEWS_BELOW_BEST, STRONG_NEWS_MAX, COMPARE_MIN_TWO_SIDED_SHARE } = require('./chatConfig');
+const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, OPP_MODULE_NAME, SEC_TEXT, STRONG_NEWS_MIN_SCORE, STRONG_NEWS_BELOW_BEST, STRONG_NEWS_MAX, COMPARE_MIN_TWO_SIDED_SHARE } = require('./chatConfig');
 const workflowTools = require('./runWorkflow');
 
-const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME };
+const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME, opportunities: OPP_MODULE_NAME };
 const SECTION_TITLES = {
   extract_facts: 'Facts', summarise: 'Summary', compare: 'Comparison', cluster: 'Main groups of news',
   identify_patterns: 'Trends', identify_gaps: 'Gaps and unmet needs', discover_opportunities: 'Opportunities (ideas to test)',

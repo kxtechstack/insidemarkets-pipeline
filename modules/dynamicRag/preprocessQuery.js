@@ -935,6 +935,10 @@ function placesNamed(text) {
 // news (titles and summaries, whole words): found there, the user's
 // spelling is kept (noted). A failed look-up keeps the fix (as before).
 const DATA_WORD_TABLES = ['policy_signals', 'market_dynamics_signals', 'trend_signals', 'competitor_changes', 'sustainability_signals'];   // CHANGED: + Sustainability
+// 19 Dec: Find Opportunities rows (company name + headline), only when .env
+// says DR_OPP_IN_CHAT=on: a company name typed from that tab ("Nebras",
+// "KAHRAMAA") is kept as typed, never "fixed" to a common word
+const DATA_WORD_EXTRA = require('./chatConfig').OPP_IN_CHAT_ON ? [{ table: 'opp_opportunities', title: 'company_name', text: 'headline' }] : [];
 let wordLookup = null;
 /** Tests give a fake look-up here: (words, clientId) -> the words found. */
 function useWordLookup(fn) { wordLookup = fn; }
@@ -947,7 +951,12 @@ async function wordsInClientData(words, clientId) {
       .or(`signal_title.ilike.%${w}%,summary.ilike.%${w}%`).limit(5);
     if (error) throw new Error(`${table}: ${error.message}`);
     if ((data || []).some((r) => whole(`${r.signal_title || ''} ${r.summary || ''}`, w))) found.add(w);
-  })));
+  }).concat(DATA_WORD_EXTRA.map(async ({ table, title, text }) => {
+    const { data, error } = await supabase.from(table).select(`${title}, ${text}`).eq('client_id', clientId)
+      .or(`${title}.ilike.%${w}%,${text}.ilike.%${w}%`).limit(5);
+    if (error) throw new Error(`${table}: ${error.message}`);
+    if ((data || []).some((r) => whole(`${r[title] || ''} ${r[text] || ''}`, w))) found.add(w);
+  }))));
   return [...found];
 }
 

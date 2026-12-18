@@ -2243,4 +2243,6 @@ const retryFailedArticles = async (clientId, submoduleId = null, deadlineTs = nu
   undoSave,          // used by scripts/cleanPolicyData.js (removes one article everywhere)
   checkIndustry,     // used by scripts/cleanPolicyData.js (the same industry question for old rows)
   isSameEvent,       // used by scripts/cleanPolicyData.js (the same "same event?" question for old rows)
+  synthesizeContent, // 19 Dec: used by findOpportunities/oppChatIndex.js (the same rewrite, prompt article_synthesis_v1)
+  chunkText,         // 19 Dec: used by findOpportunities/oppChatIndex.js (the same 300 / 50 word pieces)
 };

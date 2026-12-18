@@ -24,7 +24,10 @@
  */
 
 // ── The client-data modules a job may read (Layer 1) ────────────────────
-const MODULES = ['policy', 'market', 'outlook', 'competitor', 'sustainability'];   // CHANGED: + Sustainability
+// 19 Dec: + Find Opportunities ('opportunities'), only when .env says
+// DR_OPP_IN_CHAT=on (off = exactly the 5 modules as before)
+const { OPP_IN_CHAT_ON } = require('./chatConfig');
+const MODULES = ['policy', 'market', 'outlook', 'competitor', 'sustainability', ...(OPP_IN_CHAT_ON ? ['opportunities'] : [])];
 
 // ── Kinds of input a job may get ────────────────────────────────────────
 //   text           one short text           ("skincare launches")
