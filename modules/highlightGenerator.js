@@ -125,8 +125,9 @@ const FIELD_LABELS = {
 
 // truncate = true  -> short version that is sent to the AI
 // truncate = false -> full text, used only for the number check
-const describeSignal = (signal, truncate = true) =>
-  Object.entries(FIELD_LABELS)
+// labels = the module's own field list (MODULE_CONFIG[x].fieldLabels), else FIELD_LABELS
+const describeSignal = (signal, truncate = true, labels = FIELD_LABELS) =>
+  Object.entries(labels)
     .map(([key, label]) => {
       let value = signal[key];
       if (Array.isArray(value)) value = value.join(', ');
@@ -375,10 +376,10 @@ const generateHighlight = async (clientId, moduleId, industry = '') => {
     // 3. Build the prompt
     const template = await loadPromptTemplate();
     const signalBlock = orderedSignals
-      .map((s, i) => `Signal ${i + 1}\n${describeSignal(s)}`)
+      .map((s, i) => `Signal ${i + 1}\n${describeSignal(s, true, config.fieldLabels)}`)
       .join('\n\n-----\n\n');
     const finalPrompt = `${template}\n\nMODULE: ${config.label}\nNUMBER OF SIGNALS: ${signals.length}. Write only about these ${signals.length} signals. Do not add any other country, company or event.\n\nSIGNAL COUNT BY CATEGORY (biggest first): ${themeLine}\nUse this only as a hint. Group by what the signals are really about. The first paragraph must cover the biggest group. Every category with 5 or more signals must have its own paragraph.\n\nSIGNALS:\n\n${signalBlock}`;
-    const sourceText = signals.map(s => describeSignal(s, false)).join('\n');
+    const sourceText = signals.map(s => describeSignal(s, false, config.fieldLabels)).join('\n');
 
     // 4. Write it (try again if the answer is broken)
     let highlightText = '';
@@ -619,5 +620,15 @@ const refreshHighlightsSoon = (clientId, moduleId) => {
   })();
 };
 
-module.exports = { generateHighlight, generateBriefingFrame, refreshHighlightsSoon, MODULE_ORDER, COMPETITIVE_MODULE_ID, VOICE_OF_MARKET_MODULE_ID,
+// A module that looks up its own id at start (no id written in this file) adds itself here:
+// Find Opportunities (modules/findOpportunities/runOpp.js registerOppHighlights). Added once, shown after the others.
+const registerModule = (moduleId, config) => {
+  if (!moduleId || !config || MODULE_CONFIG[moduleId]) return false;
+  MODULE_CONFIG[moduleId] = config;
+  if (!MODULE_ORDER.includes(moduleId)) MODULE_ORDER.push(moduleId);
+  console.log(`[HighlightGen] module added: ${config.label}`);
+  return true;
+};
+
+module.exports = { generateHighlight, generateBriefingFrame, refreshHighlightsSoon, registerModule, MODULE_ORDER, COMPETITIVE_MODULE_ID, VOICE_OF_MARKET_MODULE_ID,
   writeFrameText };   // 14 Dec: the daily email writes its opening + closing from that day's NEW news only

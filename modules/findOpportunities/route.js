@@ -9,6 +9,7 @@
  *   POST /find-opportunities/run/:clientId        start a run in the background  body { days? }   -> 202
  *   GET  /find-opportunities/run/:clientId        running?, the last run's summary (since the server started), totals saved in the DB,
  *                                                 the client's profile problems / warnings, and the search lines the next run sends to Exa
+ *   POST /find-opportunities/highlight/:clientId  rewrite the client's Find Opportunities text on the landing page now
  *   GET  /find-opportunities/industries           the fixed industry list (for the admin "Who buys from this client" field)
  *
  * DAILY RUN: the shared modules/scheduler.js starts Find Opportunities at the client's normal schedule time (admin.prompts,
@@ -30,7 +31,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const { whoIsAsking } = require('../dynamicRag/chatAccess');   // the login token -> client + user (shared, not changed)
 const { LIMITS } = require('./constants');
-const { runForClient, isRunning, lastRun, clientSchedule } = require('./runOpp');
+const { runForClient, isRunning, lastRun, clientSchedule, registerOppHighlights, refreshOppHighlights } = require('./runOpp');
 const { readClientProfile, buildSearches, loadIndustries } = require('./collectNews');
 const { regionCheck } = require('./fitCheck');
 const { coreName } = require('./readNews');
@@ -319,6 +320,14 @@ function registerFindOpportunitiesRoute(app) {
   });
 
   // the industry list for the admin "Who buys from this client" chips (from public.opp_industries)
+  // rewrite this client's Find Opportunities text on the landing page now (from the rows already saved, no search)
+  app.post('/find-opportunities/highlight/:clientId', (req, res) => {
+    const { clientId } = req.params;
+    if (!UUID.test(clientId)) return res.status(400).json({ ok: false, error: 'Not a valid client id.' });
+    refreshOppHighlights(clientId);
+    return res.status(202).json({ ok: true, started: true, clientId });
+  });
+
   app.get('/find-opportunities/industries', async (req, res) => {
     try {
       const ind = await loadIndustries();
@@ -337,6 +346,10 @@ function registerFindOpportunitiesRoute(app) {
   app.get('/find-opportunities/item/:id', handle(async (who, req) => getItem(who, req.params.id)));
   app.post('/find-opportunities/item/:id/opened', handle(async (who, req) => markOpened(who, req.params.id)));
   app.delete('/find-opportunities/item/:id/opened', handle(async (who, req) => restoreStatus(who, req.params.id)));
+
+  // landing page highlights: add Find Opportunities to the shared highlight list at start (so the intro and
+  // conclusion include it even before this server's first run)
+  registerOppHighlights().catch((e) => console.error('[Find Opportunities] highlights not added:', e.message));
 
   // the daily run is started by modules/scheduler.js (same time as the client's other modules)
   console.log(`[Find Opportunities] daily run ${String(process.env.OPP_DAILY || '').toLowerCase() === 'on' ? 'ON' : 'OFF'} - at each client's schedule time (admin.prompts)`);

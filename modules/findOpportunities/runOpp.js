@@ -14,7 +14,7 @@
 
 const { createClient } = require('@supabase/supabase-js');
 const { LIMITS } = require('./constants');
-const { collectNews, readClientProfile } = require('./collectNews');
+const { collectNews, readClientProfile, getOppModuleId } = require('./collectNews');
 const { cleanNews } = require('./cleanNews');
 const { readNews } = require('./readNews');
 const { regionCheck, industryCheck, askFit, loadFitPrompt } = require('./fitCheck');
@@ -171,6 +171,8 @@ async function runForClient(clientId, opts = {}) {
     Object.assign(summary.counts, { factsChecked, factsFound });
     summary.status = 'done';
     log(`done: ${rowsAdded} new rows, ${rowsJoined} rows updated, ${signalsAdded} signals saved`);
+    // landing page "Latest Highlights": rewrite this module's text when something new was saved (like the other modules do)
+    if (rowsAdded || rowsJoined) refreshOppHighlights(clientId);
   } catch (e) {
     summary.status = 'failed';
     summary.error = e.message;
@@ -181,6 +183,38 @@ async function runForClient(clientId, opts = {}) {
     running.delete(clientId);
   }
   return summary;
+}
+
+// ---------------------------------------------------------------------
+// Landing page highlights (shared modules/highlightGenerator.js). Find Opportunities adds itself there with its own
+// table and fields; the same AI prompt (daily_highlight_v1), the same "newest day only" rule and number check are used.
+// ---------------------------------------------------------------------
+const OPP_HIGHLIGHT_CONFIG = {
+  label: 'Find Opportunities',
+  table: 'opp_opportunities',            // one row = one company + type for this client (what the tab lists)
+  titleField: 'headline',
+  tagField: 'opportunity_type',
+  dateField: 'latest_event_date',        // the event date, like the news date the other modules use
+  fieldLabels: {                         // what the AI is told about each row
+    company_name: 'Company',
+    opportunity_type: 'Type',
+    headline: 'Title',
+    summary: 'Summary',
+    fit_reason: 'Why it fits the client',
+  },
+};
+let oppModuleIdForHighlights = null;
+async function registerOppHighlights() {
+  if (oppModuleIdForHighlights) return oppModuleIdForHighlights;
+  const id = await getOppModuleId();
+  require('../highlightGenerator').registerModule(id, OPP_HIGHLIGHT_CONFIG);
+  oppModuleIdForHighlights = id;
+  return id;
+}
+function refreshOppHighlights(clientId) {
+  registerOppHighlights()
+    .then((id) => require('../highlightGenerator').refreshHighlightsSoon(clientId, id))
+    .catch((e) => console.error('[OPP] highlight refresh failed:', e.message));   // never stops the run
 }
 
 /**
@@ -292,4 +326,4 @@ async function runQueue() {
   }
 }
 
-module.exports = { runForClient, runAllClients, fillFactsForClient, isRunning, lastRun, clientSchedule, queueScheduledRun };
+module.exports = { runForClient, runAllClients, fillFactsForClient, isRunning, lastRun, clientSchedule, queueScheduledRun, registerOppHighlights, refreshOppHighlights };
