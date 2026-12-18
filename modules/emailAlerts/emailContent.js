@@ -14,6 +14,8 @@
  *     Forward Outlook  -> trend_signals
  *     Sustainability   -> sustainability_signals
  *     Competitive Int. -> competitor_changes_live (one row = one competitor card)
+ *     Find Opportunities -> opp_opportunities (one row = one company + type; added after the others, its
+ *                           module id looked up by name - see oppEntry)
  *
  * No AI here. Nothing is re-written - only shortened (first sentence of each summary).
  */
@@ -35,6 +37,22 @@ const MODULES = [
   { id: 'aadd18e1-7401-4e84-ac3c-9e9cfcc538f4', label: 'Voice of Market', table: null, org: null },   // NEW
 ];
 const MAX_LINE_CHARS = 600;
+
+// Find Opportunities: shown after the modules above, like on the landing page. Its id is not written here:
+// it is looked up by its name (admin.modules). Not found / any error = the email is exactly as before.
+let oppModuleCache = null;
+async function oppEntry() {
+  if (oppModuleCache) return oppModuleCache;
+  try {
+    const { OPP_MODULE_NAME } = require('../findOpportunities/constants');
+    const { data, error } = await supabase.schema('admin').from('modules').select('id').eq('module_name', OPP_MODULE_NAME).maybeSingle();
+    if (error || !data || !data.id) return null;
+    oppModuleCache = { id: data.id, label: OPP_MODULE_NAME, table: 'opp_opportunities', org: null };
+    return oppModuleCache;
+  } catch (e) {
+    return null;
+  }
+}
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -116,8 +134,12 @@ async function loadHighlights(clientId, tpl = resolveTemplate({}), opts = {}) {
   const enabled = new Set(client.enabled_modules || []);
   const latest = (kind, moduleId) => (rows || []).find((r) => r.kind === kind && (moduleId === undefined || r.module_id === moduleId));
 
+  const moduleList = [...MODULES];
+  const opp = await oppEntry();
+  if (opp && !moduleList.some((x) => x.id === opp.id)) moduleList.push(opp);
+
   const modules = [];
-  for (const m of MODULES.filter((x) => enabled.has(x.id))) {
+  for (const m of moduleList.filter((x) => enabled.has(x.id))) {
     const r = latest('module', m.id);
     if (!r) continue;
     // exactly the signals (and count) the landing page uses: signals_used, nothing removed
