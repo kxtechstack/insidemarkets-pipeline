@@ -122,7 +122,7 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
     const { o } = await search({});
     const k = (o.items || []).find((it) => it.source_id === 'opportunities:s1');
     return (k && k.module === 'opportunities' && k.signal_id === 's1' && k.open_id === 'o1' && k.title === 'KAHRAMAA awards power plant expansion contract'
-      && k.text.startsWith('KAHRAMAA awarded a contract') && k.text.includes('Why it fits: A new plant needs protective coatings.') && k.text.includes('Next step: Contact the procurement team.')
+      && k.text.includes('KAHRAMAA awarded a contract') && k.text.includes('Why it fits: A new plant needs protective coatings.') && k.text.includes('Next step: Contact the procurement team.')
       && JSON.stringify(k.companies) === '["KAHRAMAA"]' && JSON.stringify(k.countries) === '["Qatar"]' && k.url === 'https://news/s1' && k.date === '2026-12-12'
       && ids(o).filter((x) => x === 'opportunities:s1').length === 1 && ids(o).includes('policy:p1')) || { ids: ids(o), k };
   });
@@ -200,6 +200,44 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
     const got = await runner.wordsInTitles('notino ai news', C1);
     runner.useStore(null);
     return (Array.isArray(rowsBefore) && got.includes('notino')) || got;
+  });
+
+  // 19 Dec, local test round 2
+  await check('"latest find opportunities" has something to work on (it names the tab); "latest news" and "policy alerts" are not changed by this', async () => {
+    const { markOppTab } = require('../modules/dynamicRag/understandQuery');
+    const mk = (q) => { const c = { dashboard_request: false }; const r = {}; const rm = []; return { got: markOppTab(q, c, r, rm), c, r, rm }; };
+    const a = mk('latest find opportunities');
+    const b = mk('latest news');
+    const c = mk('latest policy alerts');
+    return (a.got && a.c.dashboard_request && a.r.dashboard_request && a.rm.length === 1 && !b.got && !b.c.dashboard_request && !c.got) || { a, b, c };
+  });
+  await check('understandQuery uses it before deciding to ask back ("What should I look at?")', async () => {
+    const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/understandQuery'), 'utf8');
+    const call = src.indexOf('  markOppTab(question, checked, result, removed);');
+    const ask = src.indexOf('if (!hasSomethingToWorkOn(checked) || onlyGeneralWords(question, cleaned))');
+    return (call > 0 && ask > call) || { call, ask };
+  });
+  await check('the AI reads a Find Opportunities company as a possible customer, not a competitor', async () => {
+    const { o } = await search({});
+    const k = (o.items || []).find((it) => it.source_id === 'opportunities:s1');
+    return (k && k.text.startsWith('KAHRAMAA is a possible customer of the client, not a competitor.')) || k;
+  });
+  await check('the "why it fits" piece: company, headline, summary, why it fits, next step; none without a fit reason', async () => {
+    const { fitPieceOf } = require('../modules/findOpportunities/oppChatIndex');
+    const t = fitPieceOf({ headline: 'Acme opens a plant.', summary: 'A new plant.', advice: 'Call the plant head.' }, { company: 'Acme', fit: 'Plant floors need coatings.' });
+    const none = fitPieceOf({ headline: 'x', summary: 'y' }, { company: 'Acme' });
+    return (t === 'Acme is a possible customer of the client. Acme opens a plant. A new plant. Why it fits the client: Plant floors need coatings. Next step: Call the plant head.' && none === '') || { t, none };
+  });
+  await check('the OPP side writes the article pieces AND the "why it fits" piece', async () => {
+    const src = require('fs').readFileSync(require.resolve('../modules/findOpportunities/oppChatIndex'), 'utf8');
+    return src.includes('[...chunkText(body), fitPieceOf(s, extra)]') || 'not written';
+  });
+
+  await check('detailed answer: "No other important information was found [1]." is taken out; real sentences with "no" stay', async () => {
+    const { withoutNoGapLines } = require('../modules/dynamicRag/detailedAnswer');
+    const a = withoutNoGapLines('The contract is worth US$800 million [1]. No other important information was found [1].');
+    const b = withoutNoGapLines('No new plant was announced this year [1]. The order is worth Rs 981 crore [2].');
+    return (a === 'The contract is worth US$800 million [1].' && b.includes('No new plant was announced')) || { a, b };
   });
 
   // module id not found: OPP left out of the search by meaning, the rest as before

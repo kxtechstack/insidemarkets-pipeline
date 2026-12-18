@@ -67,7 +67,11 @@ const sentencesOf = (text) => String(text).split(/(?<=\]\.)\s+/).map((s) => s.tr
 // 15 Dec (TEST): "Nothing important for the question was reported as
 // missing [1][3]." says nothing: taken out (small grammar pattern)
 const NO_GAP = /^nothing(?:\s+(?:important|significant|major|key|else|relevant))?\b.*\b(?:missing|not\s+found|left\s+out)\b/i;
-const withoutNoGapLines = (text) => sentencesOf(text).filter((s) => !NO_GAP.test(s)).join(' ');
+// 19 Dec (QatarEnergy answer: "No other important information was found [1]."):
+// the same sentence written with "No ... information was found"
+const NO_GAP_2 = /^no\s+(?:other\s+|further\s+|additional\s+)?(?:important\s+|significant\s+|major\s+|key\s+|relevant\s+)?(?:information|details?|facts?|news|data)\s+(?:was|were)\s+(?:found|reported|given|available)\b/i;
+const isNoGap = (s) => NO_GAP.test(s) || NO_GAP_2.test(String(s).trim());
+const withoutNoGapLines = (text) => sentencesOf(text).filter((s) => !isNoGap(s)).join(' ');
 // a paragraph whose first sentence points back ("This suggests ...", "These
 // moves ...") has lost what it points to: it is not shown (small grammar set)
 const LEANS_BACK = /^["']?(?:this|that|these|those|it|its|they|their|such|both|also|however|but)\b/i;
@@ -125,7 +129,7 @@ function checkDetails(details, check, above, shown, question = '') {
       if (shown.some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (copies a point shown below): ${cutAt(s, 100)}`); continue; }
       kept.push(s);
     }
-    const own = kept.filter((s) => !NO_GAP.test(s));
+    const own = kept.filter((s) => !isNoGap(s));
     if (own.length < kept.length) problems.push(`detail ${k + 1}: left out (a "nothing important was missing" sentence)`);
     kept.length = 0; kept.push(...own);
     if (!kept.length) continue;

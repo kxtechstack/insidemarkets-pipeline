@@ -352,7 +352,10 @@ function textNamesPlace(text, place) {
 // summary, else its rewritten article), why it fits the client and the next
 // step (the tab shows the same three)
 function oppText(row, extra) {
-  return [row.summary || row.article_body, extra.fit ? `Why it fits: ${extra.fit}` : '', extra.advice ? `Next step: ${extra.advice}` : '']
+  // (19 Dec, "what is Ghv Infra doing": the answer called the company "a
+  // competitor"): the text says what a Find Opportunities company is
+  const who = extra.company ? `${extra.company} is a possible customer of the client, not a competitor.` : '';
+  return [who, row.summary || row.article_body, extra.fit ? `Why it fits: ${extra.fit}` : '', extra.advice ? `Next step: ${extra.advice}` : '']
     .map((x) => String(x || '').trim()).filter(Boolean).join(' ');
 }
 function toItem(module, row, extra = {}) {

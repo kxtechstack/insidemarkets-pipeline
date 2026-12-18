@@ -1458,11 +1458,27 @@ async function understandQuery(request, cleaned, options = {}) {
 
   addComparisonGoal(result, checkText);
 
+  // 19 Dec (Find Opportunities in the chat, "latest find opportunities" was
+  // asked back): a question naming the Find Opportunities tab by its name
+  // is about that tab's data, like "latest policy alerts". The AI does not
+  // know this newer tab, so code marks it (only the tab NAME counts: the
+  // same words buildWorkflow uses; there only when DR_OPP_IN_CHAT=on).
+  markOppTab(question, checked, result, removed);
+
   if (!hasSomethingToWorkOn(checked) || onlyGeneralWords(question, cleaned)) {
     result.status = 'clarification';
     result.message = NO_TOPIC_MESSAGE;
   }
   return result;
+}
+
+/** 19 Dec: a question naming the Find Opportunities tab has something to work on (tested). */
+function markOppTab(question, checked, result, removed) {
+  if (checked.dashboard_request || !require('./buildWorkflow').modulesNamed(question, null, true).includes('opportunities')) return false;
+  checked.dashboard_request = true;
+  result.dashboard_request = true;
+  removed.push({ field: 'dashboard_request', value: true, why: 'the question names the Find Opportunities tab (added by code)' });
+  return true;
 }
 
 // "compared to", "vs", "versus": the user asked for a comparison, even when
@@ -1505,4 +1521,5 @@ module.exports = {
   hasSomethingToWorkOn,
   onlyGeneralWords,
   nonEnglishNames,
+  markOppTab,
 };

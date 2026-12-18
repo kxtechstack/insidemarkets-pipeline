@@ -16,6 +16,9 @@
  *
  * One OPP SIGNAL (opp_signals = one news event) = one "article" here. The chat shows the signal and a click opens its
  * company row in the Find Opportunities tab.
+ * Plus ONE more piece per signal (19 Dec, local test: "potential customers for automotive coatings" found no OPP
+ * company, because the rewritten article never says what the client sells): company, headline, summary, why it fits
+ * the client and the next step - what the Find Opportunities tab itself shows.
  *
  * Only when .env says DR_OPP_IN_CHAT=on. Off = nothing is rewritten or written (exactly as before).
  * Never stops an OPP run: a failure is logged, scripts/indexOppForChat.js can do it again.
@@ -44,6 +47,15 @@ function clients() {
 const shared = () => require('../llmRelevanceProcessor');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const day = (d) => (d ? String(d).slice(0, 10) : null);
+
+/** The "why it fits" piece of one signal (pure: tested): what the tab shows about it. Empty when there is no fit text. */
+function fitPieceOf(signal, extra = {}) {
+  if (!extra.fit) return '';
+  const who = extra.company ? `${extra.company} is a possible customer of the client.` : '';
+  return [who, signal.headline ? `${String(signal.headline).replace(/[.\s]+$/, '')}.` : '', signal.summary || '',
+    `Why it fits the client: ${extra.fit}`, signal.advice ? `Next step: ${signal.advice}` : '']
+    .map((x) => String(x).trim()).filter(Boolean).join(' ');
+}
 
 /** The Qdrant points of one signal from its pieces (pure: tested). newId makes the point ids. */
 function pointsOf(signal, moduleId, pieces, extra = {}, newId = () => crypto.randomUUID()) {
@@ -117,7 +129,7 @@ async function indexForChat(clientId, opts = {}) {
   const articles = opts.articles || new Map();
 
   let query = db.from('opp_signals')
-    .select('id, client_id, company_id, opportunity_id, opportunity_type, headline, summary, url, event_date, country, article_body')
+    .select('id, client_id, company_id, opportunity_id, opportunity_type, headline, summary, advice, url, event_date, country, article_body')
     .eq('client_id', clientId).order('event_date', { ascending: false }).limit(5000);
   if (!opts.again) query = query.is('article_body', null);
   const { data, error } = await query;
@@ -135,8 +147,8 @@ async function indexForChat(clientId, opts = {}) {
     for (const [u, t] of await fetchTexts(missing)) texts.set(u, t);
   }
 
-  const rows = await readIn('opp_opportunities', 'id, company_name', 'id', [...new Set(signals.map((s) => s.opportunity_id).filter(Boolean))]);
-  const companyOf = new Map(rows.map((r) => [r.id, r.company_name]));
+  const rows = await readIn('opp_opportunities', 'id, company_name, fit_reason', 'id', [...new Set(signals.map((s) => s.opportunity_id).filter(Boolean))]);
+  const rowOf = new Map(rows.map((r) => [r.id, r]));
   const { synthesizeContent, chunkText, embedText } = shared();
 
   for (const s of signals) {
@@ -158,7 +170,9 @@ async function indexForChat(clientId, opts = {}) {
         if (uErr) throw new Error(`opp_signals update failed: ${uErr.message}`);
       }
       // 4-5: the same pieces, written to the same collection (the signal's old pieces removed first)
-      const pts = pointsOf(s, moduleId, chunkText(body), { company: companyOf.get(s.opportunity_id) });
+      const row = rowOf.get(s.opportunity_id) || {};
+      const extra = { company: row.company_name, fit: row.fit_reason };
+      const pts = pointsOf(s, moduleId, [...chunkText(body), fitPieceOf(s, extra)], extra);
       if (!pts.length) continue;
       const withVectors = [];
       for (const p of pts) withVectors.push({ id: p.id, vector: await embedText(p.text), payload: p.payload });
@@ -182,4 +196,4 @@ function indexForChatSoon(clientId, articles) {
     .catch((e) => console.error(`[OPP chat index] ${clientId} failed: ${e.message}`));
 }
 
-module.exports = { indexForChat, indexForChatSoon, pointsOf };
+module.exports = { indexForChat, indexForChatSoon, pointsOf, fitPieceOf };
