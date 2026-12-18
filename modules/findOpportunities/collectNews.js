@@ -71,26 +71,30 @@ async function getOppModuleId() {
 
 // ---------------------------------------------------------------------
 // The industry list (public.opp_industries) - kept in the DB, never in the code.
-// name -> { meaning, searchWords, notFor[] }. Read again after 5 minutes, so a DB change is picked up without a restart.
+// Rows with client_id empty = the shared list (every client). Rows with a client_id = industries the admin added for
+// that ONE client (only that client sees and uses them).
+// name -> { meaning, searchWords, notFor[], own }. Read again after 5 minutes, so a DB change is picked up without a restart.
 // ---------------------------------------------------------------------
-let industriesCache = null;
-let industriesReadAt = 0;
-async function loadIndustries() {
-  if (industriesCache && Date.now() - industriesReadAt < 5 * 60 * 1000) return industriesCache;
-  const { data, error } = await supabase.from('opp_industries')
-    .select('name, meaning, search_words, not_for, sort_order').eq('is_active', true).order('sort_order', { ascending: true });
+const industriesCache = new Map();          // clientId ('' = shared only) -> { map, at }
+async function loadIndustries(clientId = '') {
+  const key = clientId || '';
+  const hit = industriesCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.map;
+  let q = supabase.from('opp_industries')
+    .select('name, meaning, search_words, not_for, sort_order, client_id').eq('is_active', true);
+  q = key ? q.or(`client_id.is.null,client_id.eq.${key}`) : q.is('client_id', null);
+  const { data, error } = await q.order('sort_order', { ascending: true });
   if (error) throw new Error(`could not read public.opp_industries: ${error.message}`);
   const map = {};
   for (const r of data || []) {
-    if (!r.name || !r.search_words) continue;
-    map[r.name] = { meaning: r.meaning || '', searchWords: r.search_words, notFor: Array.isArray(r.not_for) ? r.not_for : [] };
+    if (!r.name || !r.search_words || map[r.name]) continue;
+    map[r.name] = { meaning: r.meaning || '', searchWords: r.search_words, notFor: Array.isArray(r.not_for) ? r.not_for : [], own: Boolean(r.client_id) };
   }
-  industriesCache = map;
-  industriesReadAt = Date.now();
+  industriesCache.set(key, { map, at: Date.now() });
   return map;
 }
-// after the admin adds an industry: read the list again at the next use
-function clearIndustriesCache() { industriesCache = null; industriesReadAt = 0; }
+// after the admin adds an industry: read the lists again at the next use
+function clearIndustriesCache() { industriesCache.clear(); }
 
 // ---------------------------------------------------------------------
 // 1. The client's profile
@@ -120,7 +124,7 @@ async function readClientProfile(clientId) {
   const ctx = (icp && icp.context_json) || {};
 
   // who buys from the client: only names from the industry list (public.opp_industries) are used
-  const industries = await loadIndustries();
+  const industries = await loadIndustries(clientId);
   if (!Object.keys(industries).length) problems.push('The industry list (public.opp_industries) is empty.');
   const wanted = toList(ctx.target_customer_industries);
   const targetIndustries = wanted.filter((n) => industries[n]);
