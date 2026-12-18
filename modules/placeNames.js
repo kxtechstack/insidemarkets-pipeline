@@ -174,6 +174,8 @@ for (const [name, forms] of Object.entries(PLACES)) {
   for (const f of forms) LOOKUP.set(key(f), name);
 }
 
+const OFFICIAL_PREFIX = /^(?:the\s+)?(?:(?:federal|democratic|islamic|people'?s|socialist|united|arab|cooperative|plurinational|federative|bolivarian|independent|hashemite)\s+)*(?:republic|kingdom|sultanate|state|emirate|principality|commonwealth|federation|grand duchy)\s+of\s+(?:the\s+)?/;
+
 /** One place written any way -> its standard name. Unknown places keep their own words (tidied). */
 function standardPlace(text) {
   const raw = String(text || '').trim();
@@ -181,6 +183,10 @@ function standardPlace(text) {
   const k = key(raw);
   if (!k || /^(unknown|n\/a|none|not specified|unspecified)$/.test(k)) return null;
   if (LOOKUP.has(k)) return LOOKUP.get(k);
+  // official long names: "Republic of Maldives", "Republic of the Congo", "Kingdom of Bahrain", "State of Qatar",
+  // "Sultanate of Oman", "Islamic Republic of Iran" -> the country (only when the short name is a known place)
+  const shortName = k.replace(OFFICIAL_PREFIX, '').trim();
+  if (shortName !== k && LOOKUP.has(shortName)) return LOOKUP.get(shortName);
   // "Dubai, UAE" or "Riyadh (Saudi Arabia)": use the part we know
   const parts = k.split(/[,()]/).map((p) => p.trim()).filter(Boolean);
   for (const p of parts.reverse()) if (LOOKUP.has(p)) return LOOKUP.get(p);
