@@ -10,6 +10,9 @@
  *   - One SIGNAL (public.opp_signals) = one news event. Another link about the same row within SAME_EVENT_DAYS (2)
  *     is the same event: its link is added to extra_urls, no new signal.
  *   - A link already saved for this client is never saved twice (unique client_id + url).
+ *   - (19 Dec) TWO DIFFERENT DEALS are never joined: when two news of the same company + type both name a money
+ *     amount, but no amount is the same, they are different deals (Dilip Buildcon Rs 578.60 crore and Rs 901 crore
+ *     = 2 rows). No amount in one of them = joined as before.
  */
 
 const { createClient } = require('@supabase/supabase-js');
@@ -20,6 +23,27 @@ const DAY = 864e5;
 const dayOf = (d) => new Date(`${String(d).slice(0, 10)}T00:00:00Z`).getTime();
 const daysApart = (a, b) => Math.abs(dayOf(a) - dayOf(b)) / DAY;
 
+// money amounts in a text: a number next to a currency or a money word ("Rs 2,534 crore", "$417mln", "AED 1.4 billion")
+const CURRENCY = String.raw`(?:rs\.?|inr|₹|us\$|\$|usd|aed|qr|qar|omr|sar|kwd|bhd|tk|bdt|lkr|npr|eur|€|£|gbp|cny|rmb|krw|vnd|egp)`;
+const MONEY_WORD = String.raw`(?:crore|crores|cr|lakh|lakhs|million|mn|mln|billion|bn|trillion)`;
+const AMOUNT_RE = new RegExp(String.raw`${CURRENCY}\s*([\d][\d,]*(?:\.\d+)?)|([\d][\d,]*(?:\.\d+)?)\s*${MONEY_WORD}\b`, 'gi');
+function amountsOf(text) {
+  const out = new Set();
+  for (const m of String(text || '').matchAll(AMOUNT_RE)) {
+    const n = parseFloat(String(m[1] || m[2]).replace(/,/g, ''));
+    if (Number.isFinite(n) && n > 0) out.add(String(n));
+  }
+  return out;
+}
+/** true only when both news name money amounts and none of them is the same = two different deals */
+function differentDeal(a, b) {
+  const A = amountsOf(`${a.headline || ''} ${a.summary || ''}`);
+  const B = amountsOf(`${b.headline || ''} ${b.summary || ''}`);
+  if (!A.size || !B.size) return false;
+  for (const x of A) if (B.has(x)) return false;
+  return true;
+}
+
 /**
  * In memory: one company's fitted signals -> rows (type + 15 days) -> events (2 days) with extra links.
  * @param signals  this company's signals of this run (from readNews), any order
@@ -29,13 +53,14 @@ function rowsOfCompany(signals) {
   const sorted = [...signals].sort((a, b) => dayOf(b.eventDate) - dayOf(a.eventDate));
   const rows = [];
   for (const s of sorted) {
-    let row = rows.find((r) => r.type === s.type && daysApart(r.oldestDate, s.eventDate) <= LIMITS.MERGE_DAYS);
+    let row = rows.find((r) => r.type === s.type && daysApart(r.oldestDate, s.eventDate) <= LIMITS.MERGE_DAYS
+      && !r.events.some((e) => differentDeal(e.main, s)));
     if (!row) {
       row = { type: s.type, signalId: s.signalId, latestDate: s.eventDate, oldestDate: s.eventDate, events: [] };
       rows.push(row);
     }
     if (dayOf(s.eventDate) < dayOf(row.oldestDate)) row.oldestDate = s.eventDate;
-    const same = row.events.find((e) => daysApart(e.main.eventDate, s.eventDate) <= LIMITS.SAME_EVENT_DAYS);
+    const same = row.events.find((e) => daysApart(e.main.eventDate, s.eventDate) <= LIMITS.SAME_EVENT_DAYS && !differentDeal(e.main, s));
     if (same) { if (s.url !== same.main.url && !same.extraUrls.includes(s.url)) same.extraUrls.push(s.url); } else row.events.push({ main: s, extraUrls: [] });
   }
   return rows;
@@ -52,12 +77,15 @@ async function saveRow(clientId, company, row, fit) {
 
   // an existing row of this company + type close in time?
   const from = new Date(dayOf(row.latestDate) - LIMITS.MERGE_DAYS * DAY).toISOString().slice(0, 10);
-  const { data: existing, error: eErr } = await supabase.from('opp_opportunities')
-    .select('id, latest_event_date, signal_count, headline')
+  const { data: candidates, error: eErr } = await supabase.from('opp_opportunities')
+    .select('id, latest_event_date, signal_count, headline, summary')
     .eq('client_id', clientId).eq('company_id', company.id).eq('opportunity_type', row.type)
     .gte('latest_event_date', from)
-    .order('latest_event_date', { ascending: false }).limit(1);
+    .order('latest_event_date', { ascending: false }).limit(10);
   if (eErr) throw new Error(`opp_opportunities read failed: ${eErr.message}`);
+  // a row of this company + type in the window that is not a clearly different deal
+  const match = (candidates || []).find((c) => !differentDeal(c, newest));
+  const existing = match ? [match] : [];
 
   let opportunityId;
   let added = false;
@@ -140,4 +168,4 @@ async function saveRow(clientId, company, row, fit) {
   return { opportunityId, added, signalsAdded, linksAdded };
 }
 
-module.exports = { rowsOfCompany, saveRow };
+module.exports = { rowsOfCompany, saveRow, amountsOf, differentDeal };

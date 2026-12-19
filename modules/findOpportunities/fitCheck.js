@@ -46,6 +46,18 @@ async function askAI(messages) {
 
 const str = (v, max = 600) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 
+// 19 Dec: long text the dashboard shows (why it fits, next step) is cut at the LAST WHOLE WORD, never in the middle
+// of a word ("...infrastructure a"). A trailing comma / "and" / "or" is dropped and "..." is added.
+function wordCut(v, max) {
+  const t = str(v, 100000);
+  if (t.length <= max) return t;
+  let cut = t.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  if (lastSpace > max * 0.6) cut = cut.slice(0, lastSpace);
+  cut = cut.replace(/(?:[\s,;:\-]|\b(?:and|or|the|a|an|of|for|to|in)\b)+$/i, '').trim();
+  return `${cut}...`;
+}
+
 /** a place the code knows (a country or a region), else null. "JAPAN; USA" -> first known; "サウジアラビア" -> null */
 function knownPlace(value) {
   for (const part of String(value || '').split(/[,;/]|\band\b/i)) {
@@ -107,8 +119,8 @@ async function askFit(row, profile, template) {
       return { fits: false, why: `AI: does not fit - ${str(ans.why_not, 160) || 'no reason given'}` };
     }
     if (ans && (ans.fits === true || String(ans.fits).toLowerCase() === 'true')) {
-      const fitReason = str(ans.fit_reason, 300);
-      const advice = str(ans.advice, 200);
+      const fitReason = wordCut(ans.fit_reason, 400);
+      const advice = wordCut(ans.advice, 250);
       const missing = numbersMissing(`${fitReason} ${advice}`, newsText);
       if (fitReason && !missing.length) return { fits: true, fitReason, advice };
       problem = !fitReason ? '"fit_reason" is empty' : `these numbers are not in the news: ${missing.join(', ')} - use only numbers from the news`;

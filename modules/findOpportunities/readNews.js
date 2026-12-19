@@ -27,7 +27,17 @@
 
 const { callLLM } = require('../llmClient');
 const { getPrompt, fillPrompt } = require('../promptStore');
-const { standardPlaces } = require('../placeNames');
+const { standardPlaces, isCountry, placeFromAdjective, REGIONS } = require('../placeNames');
+
+/** 19 Dec: the AI's country -> the country NAME. "Indian" -> "India", "Egyptian" -> "Egypt", "UAE" -> "United Arab Emirates".
+ *  Not known at all = kept as written (as before). */
+function countryName(value) {
+  const raw = String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!raw || /^(null|none|unknown|n\/a)$/i.test(raw)) return null;
+  const p = standardPlaces([raw])[0] || null;
+  if (p && (isCountry(p) || REGIONS.has(p))) return p;
+  return placeFromAdjective(raw) || p;
+}
 const { LIMITS } = require('./constants');
 
 const PROMPT_ID = 'opp_news_reader_v1';
@@ -180,8 +190,8 @@ function checkAnswer(ans, item, profile, windowDays, today = new Date()) {
   if (!eventDay) return { ok: false, drop: true, reason: 'no date for the event' };
   if (eventDay < today.getTime() - (windowDays + 3) * DAY) return { ok: false, drop: true, reason: `the event is from ${new Date(eventDay).toISOString().slice(0, 10)}, older than this run's ${windowDays} days` };
 
-  const eventCountry = standardPlaces([str(ans.event_country, 80)])[0] || null;
-  const companyCountry = standardPlaces([str(ans.company_country, 80)])[0] || null;
+  const eventCountry = countryName(ans.event_country);
+  const companyCountry = countryName(ans.company_country);
 
   return {
     ok: true,
