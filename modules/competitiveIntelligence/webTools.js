@@ -64,7 +64,12 @@ async function exaPost(endpoint, body, counter) {
     signal: AbortSignal.timeout(60000),
   });
   const raw = await res.text();
-  if (!res.ok) throw new Error(`Exa HTTP ${res.status}: ${raw.slice(0, 200)}`);
+  if (!res.ok) {
+    const err = new Error(`Exa HTTP ${res.status}: ${raw.slice(0, 200)}`);
+    require('../serviceAlerts').reportProblem('exa', err);    // 20 Dec: no credits / key -> admins told (same error thrown)
+    throw err;
+  }
+  require('../serviceAlerts').noteOk('exa');
   return JSON.parse(raw);
 }
 

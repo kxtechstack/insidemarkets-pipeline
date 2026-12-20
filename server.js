@@ -1185,6 +1185,9 @@ registerBookmarksRoute(app);
 
 const { registerFindOpportunitiesRoute } = require('./modules/findOpportunities/route');
 registerFindOpportunitiesRoute(app);
+// 20 Dec: no credits / API key problems of Exa or the AI service -> warning in the admin console + email to admins
+const { registerServiceAlertsRoute } = require('./modules/serviceAlerts');
+registerServiceAlertsRoute(app);
 
 app.listen(PORT, () => {
   console.log(`KX Pipeline server running on port ${PORT}`);

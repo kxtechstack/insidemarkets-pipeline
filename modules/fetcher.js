@@ -151,13 +151,20 @@ const isRetryableExaError = (e) => {
   const msg = String((e && e.message) || '');
   return code === 429 || code >= 500 || /rate.?limit|too many requests|timeout|timed out|ECONNRESET|ETIMEDOUT|socket hang up|fetch failed/i.test(msg);
 };
+// 20 Dec: an Exa ACCOUNT problem (no credits / key not accepted) is reported to the admins (console + email, see
+// modules/serviceAlerts.js) and the error says so in plain words, so the run's error shows the real reason.
+const serviceAlerts = require('./serviceAlerts');
 const exaSearchWithRetry = async (promptText, options) => {
   await exaSlot();
   try {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await exa.searchAndContents(promptText, options);
+        const found = await exa.searchAndContents(promptText, options);
+        serviceAlerts.noteOk('exa');
+        return found;
       } catch (e) {
+        const accountProblem = serviceAlerts.reportProblem('exa', e);
+        if (accountProblem) { try { e.message = accountProblem; } catch (x) { /* read-only message: keep it */ } throw e; }
         if (attempt >= EXA_RETRY_WAITS_MS.length || !isRetryableExaError(e)) throw e;
         const wait = EXA_RETRY_WAITS_MS[attempt];
         console.log(`[Exa] ${e.message} - trying again in ${wait / 1000}s (attempt ${attempt + 2}/${EXA_RETRY_WAITS_MS.length + 1})`);

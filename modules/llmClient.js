@@ -25,6 +25,8 @@ const LLM_EXTRA_BODY = extraBody;
 if (extraBodyProblem) console.log(`  [llmClient] WARNING: ${extraBodyProblem}`);
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+// 20 Dec: an AI ACCOUNT problem (no credits / key not accepted) is reported to the admins (console + email)
+const serviceAlerts = require('./serviceAlerts');
 
 /**
  * @param {Array} messages - standard [{ role, content }, ...] array
@@ -60,6 +62,7 @@ const callLLM = async (messages, options = {}) => {
         },
       }));
 
+      serviceAlerts.noteOk('ai');
       const content = response.data.choices[0].message.content;
       if (!content || content.trim() === '') {
         console.log(`  [llmClient] WARNING: Empty response. finish_reason=${response.data.choices[0].finish_reason}, full response:`, JSON.stringify(response.data));
@@ -96,6 +99,7 @@ const callLLM = async (messages, options = {}) => {
 
       // NEW LINE — logs Groq's actual error message instead of just the status code
       console.log(`  [llmClient] Request failed. status=${status}, url=${LLM_API_URL}, model=${LLM_MODEL}, response=`, JSON.stringify(err.response?.data));
+      serviceAlerts.reportProblem('ai', err);
 
       throw err;
     }
