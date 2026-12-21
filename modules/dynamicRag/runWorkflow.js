@@ -928,6 +928,31 @@ async function typedNameFor(inputs, ctx, modules) {
   }
   return null;
 }
+// 21 Dec (baseline q17, "Tell me about the Shalimar Infra.Market share
+// swap"): the AI sometimes joins two names typed side by side into ONE
+// company, "Shalimar Infra.Market". No news writes that, so it was "found
+// nowhere" and nothing was found (another run kept them apart and answered).
+// When a company asked is nowhere in the data and its name is made of 2 or
+// more special words (not English, 4+ letters: "Shalimar", "Infra.Market"),
+// each found in the data ON ITS OWN, the search looks for each of them.
+// A name with only one special word ("Tata Steel": "steel" is English) is
+// never split, so a different company of the same first name is not taken.
+async function splitNameFor(inputs, ctx, modules) {
+  for (const name of inputs.companies || []) {
+    const parts = String(name).split(/\s+/).filter((p) => squeeze(p).length >= 4 && rareWordsOf(p, {}, ctx.understood).some((w) => !w.includes(' ')));
+    if (parts.length < 2 || parts.length > 4) continue;
+    let all = true;
+    for (const p of parts) {
+      const tryInputs = { ...inputs, companies: [p] };
+      const found = await readTags(tagPatterns(tryInputs, ctx.understood, 'company'), tryInputs, ctx, modules, { anyDate: true, limit: 1 });
+      if (!found) { all = false; break; }
+    }
+    if (all) return { name, parts };
+  }
+  return null;
+}
+const splitNote = (sp) => `companies: "${sp.name}" found nowhere in the data as one name; its parts ${sp.parts.map((p) => `"${p}"`).join(' and ')} each are, so they are searched`;
+
 // the filter accepts a name found only with one letter left out / changed
 const fuzzyOf = (inputs, only, inData) => (inData === 'fuzzy' ? (only && only.fuzzy) || fuzzyRegex(inputs.companies || []) : null);
 
@@ -1393,11 +1418,17 @@ async function industryAbsent(ctx) {
     const products = named(u.products).filter((p) => !industries.some((i) => sameAs(i.name, p.name)));
     const covered = new Set([...industries, ...products].flatMap((x) => x.words));
     const companyNames = (u.companies || []).map((c) => (c && ((c.matched && c.matched.name) || c.name)) || c).filter((x) => typeof x === 'string');
+    // 21 Dec (baseline run, 3 questions broken: "Infra.Market", "Anti-dumping",
+    // "Low-VOC and bio-based" were read as the special words "inframarket",
+    // "antidumping", "lowvoc" that no news writes that way): only a word the
+    // user typed as ONE plain word is checked, never one joined from a dot or
+    // a hyphen (those are searched as before)
+    const typedWords = new Set(plain(question).split(' '));
     const special = rareWordsOf(question, { companies: companyNames, countries: u.places || [] }, u)
       // only a word that can be checked surely: 5-20 letters and not one
       // letter away from an English word (else it may be a typo of a name,
       // "Shalimer"; then nothing changes, the search goes on as before)
-      .filter((w) => /^[a-z]+$/.test(w) && !covered.has(w) && fuzzyRegex([w]))
+      .filter((w) => /^[a-z]+$/.test(w) && typedWords.has(w) && !covered.has(w) && fuzzyRegex([w]))
       .map((w) => ({ name: typedForm(w, question), words: [w], special: true }));
     if (!industries.length && !products.length && !special.length) return null;
     // how many news name the word: in a title, and in summaries (up to need)
@@ -1439,11 +1470,49 @@ async function industryAbsent(ctx) {
   industryChecks.set(u, run);
   return run;
 }
+// 21 Dec (baseline q91 / q88, "Latest cosmetics launches in Korea", "Latest
+// news on the cement industry in India"): the industry IS named somewhere in
+// the data ("cosmetic-grade mica", Asian Paints' white cement plant), so the
+// check above passed, but most news the SEARCH found never name it (Korean
+// paint launches, construction leads): the answer was about something else.
+// For an industry the user names that is NOT the client's own (no word of
+// the client's industry in it: "decorative paints" is the client's own, not
+// checked), only the news found that name it (title or text) are kept; none
+// left -> the answer says the data has no news about it. A word is matched
+// with its common endings ("cosmetic" ~ "cosmetics", "waterproof" ~
+// "waterproofing"; small grammar set).
+const noEnding = (w) => String(w).replace(/(ings|ing|es|s|ed)$/, '');
+const namesWord = (text, w) => new RegExp(`(^|[^a-z0-9])${noEnding(w).replace(/[^a-z0-9]/g, '')}`, 'i').test(text);
+function foreignIndustries(u) {
+  if (!u) return [];
+  const ownText = `${(u.client && u.client.industry) || ''} ${(u.client && u.client.company_name) || ''}`;
+  const ownStems = new Set(plain(ownText).split(' ').filter((w) => w.length >= 3 && w !== 'and').map(noEnding));
+  
+  return (u.industries || []).map((x) => String(x || '').trim()).filter(Boolean)
+    .map((name) => ({ name, words: industryWordsOf(name, u) }))
+    .filter((x) => x.words.length && !plain(x.name).split(' ').some((w) => ownStems.has(noEnding(w))));
+}
+function itemsNamingIndustry(out, u) {
+  const foreign = foreignIndustries(u);
+  if (!foreign.length) return out;
+  const kept = out.items.filter((it) => {
+    const text = plain(`${it.title || ''} ${it.text || ''}`);
+    return foreign.some((ind) => ind.words.every((w) => namesWord(text, w)));
+  });
+  if (kept.length === out.items.length) return out;
+  const names = foreign.map((x) => x.name);
+  if (!kept.length) {
+    const note = `${names.join(', ')}: none of the ${out.items.length} news found names it (found only by closeness of meaning), so they were left out`;
+    return { ...out, items: [], industry_absent: names, industry_absent_kind: 'industry', note: [out.note, note].filter(Boolean).join('; ') };
+  }
+  const note = `${names.join(', ')}: ${out.items.length - kept.length} news found that do not name it were left out`;
+  return { ...out, items: kept, note: [out.note, note].filter(Boolean).join('; ') };
+}
 async function withIndustryCheck(out, ctx) {
   const on = industryOn === null ? INDUSTRY_CHECK_ON : industryOn;
   if (!on || !out || !Array.isArray(out.items)) return out;
   const absent = await industryAbsent(ctx);
-  if (!absent) return out;
+  if (!absent) return itemsNamingIndustry(out, ctx.understood);
   const rx = new RegExp(absent.words.map(industryWordRegex).join('|'), 'i');
   // only a client document whose title / heading names the industry stays
   const kept = out.items.filter((it) => it.module === 'custom' && rx.test(plain(it.title)));
@@ -1665,6 +1734,15 @@ async function retrieveDataOnce(inputs, ctx) {
     if (w) {
       notes.push(`companies: ${inputs.companies.join(', ')} found nowhere in the data; the word as typed, "${w}", is, so it is searched`);
       inputs = { ...inputs, companies: [w] };
+      only = codeFilters ? await taggedSignals(inputs, ctx, modules) : null;
+      inData = await companyInData(inputs, ctx, modules, only);
+    }
+  }
+  if (inData === 'nowhere') {
+    const sp = await splitNameFor(inputs, ctx, modules);
+    if (sp) {
+      notes.push(splitNote(sp));
+      inputs = { ...inputs, companies: [...(inputs.companies || []).filter((n) => n !== sp.name), ...sp.parts] };
       only = codeFilters ? await taggedSignals(inputs, ctx, modules) : null;
       inData = await companyInData(inputs, ctx, modules, only);
     }
@@ -1962,6 +2040,15 @@ async function structuredSearch(inputs, ctx) {
     if (w) {
       notes.push(`companies: ${inputs.companies.join(', ')} found nowhere in the data; the word as typed, "${w}", is, so it is searched`);
       inputs = { ...inputs, companies: [w] };
+      named = await readTags(tagPatterns(inputs, ctx.understood, 'company'), inputs, ctx, modules);
+      inData = await companyInData(inputs, ctx, modules, named);
+    }
+  }
+  if (inData === 'nowhere') {
+    const sp = await splitNameFor(inputs, ctx, modules);
+    if (sp) {
+      notes.push(splitNote(sp));
+      inputs = { ...inputs, companies: [...(inputs.companies || []).filter((n) => n !== sp.name), ...sp.parts] };
       named = await readTags(tagPatterns(inputs, ctx.understood, 'company'), inputs, ctx, modules);
       inData = await companyInData(inputs, ctx, modules, named);
     }
@@ -3373,7 +3460,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

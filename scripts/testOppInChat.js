@@ -107,6 +107,20 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
     const got = ['latest find opportunities', 'show the opportunity list', 'any sales leads in Qatar?', 'potential customers in the energy sector'].map((q) => modulesNamed(q, null, true));
     return got.every((g) => JSON.stringify(g) === '["opportunities"]') || got;
   });
+  // 21 Dec (Govind's review #4-#6)
+  await check('"today\'s opportunities", "leads for today", "latest leads" and other ways of asking for the newest leads name the Find Opportunities tab', async () => {
+    const qs = ["today's opportunities", 'What are today’s opportunities?', 'leads for today', 'latest leads', 'any new leads?', 'show me leads',
+      'opportunities this week', 'recent opportunities in Qatar', 'new leads in UAE', 'Give me the latest leads', 'leads from yesterday'];
+    const got = qs.map((q) => [q, modulesNamed(q, null, true)]);
+    return got.every(([, g]) => JSON.stringify(g) === '["opportunities"]') || got.filter(([, g]) => JSON.stringify(g) !== '["opportunities"]');
+  });
+  await check('must not change: opportunities as a TOPIC, "leads" as a verb and "lead" the metal name no tab', async () => {
+    const qs = ['what opportunities do we have in coatings', 'growth opportunities for Asian Paints in India', 'best opportunities for us',
+      'new opportunities in coatings for us', 'who leads the paint market?', 'Asian Paints leads in decorative paints', 'lead-free paint rules',
+      'latest lead content regulations', 'which company leads in emulsions', 'Berger leads with new launches'];
+    const got = qs.map((q) => [q, modulesNamed(q, null, true)]);
+    return got.every(([, g]) => g.length === 0) || got.filter(([, g]) => g.length);
+  });
   await check('must not change: "opportunities for us", "growth prospects" name no tab; "policy alerts", "ESG alerts", "competitor moves" as before', async () => {
     const got = {
       opp: modulesNamed('what opportunities do we have in coatings', null, true),
@@ -210,6 +224,18 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
     const b = mk('latest news');
     const c = mk('latest policy alerts');
     return (a.got && a.c.dashboard_request && a.r.dashboard_request && a.rm.length === 1 && !b.got && !b.c.dashboard_request && !c.got) || { a, b, c };
+  });
+  await check('21 Dec: "today\'s opportunities" with the AI goal "opportunities" (general ideas) becomes a list of the tab\'s rows; other goals stay', async () => {
+    const { markOppTab } = require('../modules/dynamicRag/understandQuery');
+    const mk = (q, goal, more = []) => { const c = { dashboard_request: false, primary_goal: goal, secondary_goals: more.slice() }; const r = { primary_goal: goal, secondary_goals: more.slice() }; const rm = []; return { got: markOppTab(q, c, r, rm), c, r, rm }; };
+    const a = mk("today's opportunities", 'opportunities');
+    const b = mk('latest leads', 'list', ['opportunities']);
+    const c = mk('leads for today', 'trends');
+    const d = mk('what opportunities do we have in coatings', 'opportunities');
+    return (a.got && a.r.primary_goal === 'list' && a.c.primary_goal === 'list' && a.rm.some((x) => x.field === 'primary_goal')
+      && b.r.primary_goal === 'list' && b.r.secondary_goals.length === 0
+      && c.r.primary_goal === 'trends' && c.c.dashboard_request
+      && !d.got && d.r.primary_goal === 'opportunities') || { a, b, c, d };
   });
   await check('understandQuery uses it before deciding to ask back ("What should I look at?")', async () => {
     const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/understandQuery'), 'utf8');

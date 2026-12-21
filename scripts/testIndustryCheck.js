@@ -167,8 +167,56 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     const c = await rw.industryAbsent(ctxFor(understood(['paint industry'], 'What can I expect in future of Paint industry in the Indian market?', { products: ['paint'] }), fakeStore(PAINT_DATA)));
     return (a === null && b === null && c === null) || { a, b, c };
   });
+  await check('21 Dec baseline: names written with a dot or hyphen ("Infra.Market", "Anti-dumping", "Low-VOC", "bio-based") are never checked as special words (they were wrongly "not found")', async () => {
+    const data = { market_dynamics_signals: [{ client_id: CLIENT, article_id: 'm1', signal_title: 'Shalimar Paints completes Infra.Market share swap', summary: 'x' }],
+      policy_signals: [{ client_id: CLIENT, article_id: 'p1', signal_title: 'India recommends extended duties on phthalic anhydride imports', summary: 'Anti-dumping duties on resin inputs.' }] };
+    const a = await rw.industryAbsent(ctxFor(understood([], 'Tell me about the Shalimar Infra.Market share swap'), fakeStore(data)));
+    const b = await rw.industryAbsent(ctxFor(understood([], 'Anti-dumping duties affecting paint raw materials'), fakeStore(data)));
+    const c = await rw.industryAbsent(ctxFor(understood([], 'Low-VOC and bio-based raw material trends'), fakeStore(data)));
+    return (a === null && b === null && c === null) || { a, b, c };
+  });
   await check('typedForm: the word as the user wrote it', async () => {
     return (rw.typedForm('fmcg', 'latest on FMCG industry') === 'FMCG' && rw.typedForm('ionkraft', 'IonKraft funding') === 'IonKraft' && rw.typedForm('abc', 'xyz') === 'abc') || 'wrong';
+  });
+
+  console.log('\n2c. The news FOUND must name a foreign industry (21 Dec, cosmetics / cement)');
+  const UQ = (ind, q) => understood(ind, q);
+  const found = [
+    { module: 'sustainability', title: 'Gangnam Jevisco launches peelable water-based paint', text: 'Korean coating maker' },
+    { module: 'custom', title: 'Asian Paints Annual Report FY25-26 · White Cement plant in · page 15', text: 'our white cement plant' },
+    { module: 'opportunities', title: 'Kalpataru Projects won Rs 2,534 crore orders', text: 'buildings and factories' },
+  ];
+  await check('"cosmetics" (none of the news found names it) -> nothing kept, the industry message', async () => {
+    const r = rw.itemsNamingIndustry({ items: found.slice(), note: 'n' }, UQ(['cosmetics'], 'Latest cosmetics launches in Korea'));
+    return (r.items.length === 0 && r.industry_absent.join() === 'cosmetics' && r.industry_absent_kind === 'industry') || r;
+  });
+  await check('"cement industry" -> only the news that names cement stays (the white cement plant)', async () => {
+    const r = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['cement industry'], 'Latest news on the cement industry in India'));
+    return (r.items.length === 1 && /White Cement/.test(r.items[0].title) && !r.industry_absent && /left out/.test(r.note)) || r;
+  });
+  await check('must not change: the client\'s own industry or a part of it ("paint industry", "decorative paints", "industrial coatings") -> nothing filtered', async () => {
+    const a = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['paint industry'], 'future of Paint industry'));
+    const b = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['decorative paints'], 'How is Berger doing in decorative paints?'));
+    const c = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['industrial coatings'], 'Future of industrial coatings in India'));
+    return (a.items.length === 3 && b.items.length === 3 && c.items.length === 3) || { a, b, c };
+  });
+  await check('must not change: no industry asked, or every news found names it -> the same result object', async () => {
+    const out = { items: found.slice() };
+    const a = rw.itemsNamingIndustry(out, UQ([], 'latest news'));
+    const out2 = { items: [{ module: 'market', title: 'Cement maker expands', text: '' }] };
+    const b = rw.itemsNamingIndustry(out2, UQ(['cement industry'], 'cement industry news'));
+    return (a === out && b === out2) || { a, b };
+  });
+  await check('through the search: cosmetics IS in a title of the data, but not in the news found -> nothing kept, the message', async () => {
+    rw.useIndustryCheck(true);
+    const data = { policy_signals: [{ client_id: CLIENT, article_id: 'p1', signal_title: 'EU limits mica in cosmetics', summary: 'x' }] };
+    const r = await rw.withIndustryCheck({ items: [found[0]] }, ctxFor(UQ(['cosmetics'], 'Latest cosmetics launches in Korea'), fakeStore(data)));
+    rw.useIndustryCheck(null);
+    return (r.items.length === 0 && r.industry_absent.join() === 'cosmetics') || r;
+  });
+  await check('a word with an ending in the news still counts ("cosmetics" ~ "cosmetic-grade")', async () => {
+    const r = rw.itemsNamingIndustry({ items: [{ module: 'policy', title: 'Mica pigments', text: 'excluding cosmetic-grade material' }, found[0]] }, UQ(['cosmetics'], 'cosmetics news'));
+    return (r.items.length === 1 && /Mica/.test(r.items[0].title)) || r;
   });
 
   console.log('\n3. The search result');

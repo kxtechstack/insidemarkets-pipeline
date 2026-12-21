@@ -141,7 +141,20 @@ const MODULE_WORDS = [
   // Only its NAME picks the tab ("find opportunities", "opportunity list",
   // "sales leads", "potential customers"); "opportunities for us" alone is a
   // question about opportunities in all the news (the opportunities job).
-  ...(OPP_IN_CHAT_ON ? [['opportunities', /\b(find opportunit(y|ies)|opportunit(y|ies) (tab|module|list|signals?|alerts?|leads?)|sales (leads?|opportunit(y|ies))|(potential|possible|prospective|target) (customers?|buyers?|clients?))\b/i]] : []),
+  // 21 Dec (Govind's review #4-#6: "today's opportunities", "leads for today",
+  // "latest leads" gave general ideas or competitor news): a TIME word with
+  // "opportunities", and "leads" as a noun ("latest leads", "any leads",
+  // "leads for today"), name the tab too. "opportunities for us", "growth
+  // opportunities in India" and "who leads the market" still do not; "lead"
+  // (one, the metal: "lead-free paint") never does. Small grammar set.
+  ...(OPP_IN_CHAT_ON ? [['opportunities', new RegExp([
+    /\b(find opportunit(y|ies)|opportunit(y|ies) (tab|module|list|signals?|alerts?|leads?)|sales (leads?|opportunit(y|ies))|(potential|possible|prospective|target) (customers?|buyers?|clients?))\b/.source,
+    /\b(latest|newest|recent|fresh|today(['’]?s)?|this week(['’]?s)?|yesterday(['’]?s)?) (sales |business )?opportunit(y|ies)\b/.source,
+    /\bopportunit(y|ies) (for |of )?(today|this week|yesterday)\b/.source,
+    /\b(latest|newest|new|recent|fresh|today(['’]?s)?|this week(['’]?s)?|yesterday(['’]?s)?|any|my|our|more|hot|qualified|business|customer) leads\b/.source,
+    /\bleads (for |from |of )?(today|this week|yesterday|us|me)\b/.source,
+    /\b(show|give|list|find|get)( me| us)?( the| some| all| any)? leads\b/.source,
+  ].join('|'), 'i')]] : []),
 ];
 // 27 Nov (dbcheck on Hy4 Flash, "exosome skincare regulation": the 3 news
 // were in Forward Outlook, the search looked in Policy only): a TOPIC word
@@ -1448,7 +1461,14 @@ function searchTask(search, plan, understood, question, allSearches = [search]) 
   // topic at all ("high impact signals last month", "estée lauder news").
   // A list question WITH a topic ("policy signals about packaging") is
   // searched by meaning, kept to the module it names.
-  const exactRead = allList && unknownPlaces.length === 0 && asksOnlyForLatest(question, understood);
+  // 21 Dec (baseline q75, "Summarise this week's important news" found
+  // nothing): the AI's goal was not "list", so the newest news of the week
+  // were searched BY MEANING for "important news items", which is close to
+  // nothing. A question with NO topic at all but with dates (this week, last
+  // month, today) asks for the news of those dates: the same exact read, the
+  // analysis the AI planned still runs on it.
+  const timed = ((understood.time && understood.time.ranges) || []).length > 0;
+  const exactRead = (allList || timed) && unknownPlaces.length === 0 && asksOnlyForLatest(question, understood);
 
   const time = understood.time;
   const own = understood.client && understood.client.company_name;

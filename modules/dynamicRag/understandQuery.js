@@ -661,7 +661,18 @@ function resolveOne(expr, today, yearHint = null) {
       if (t === 'yesterday') { const d = addDays(today, -1); return range(d, d); }
       if (t.includes('to date') || t.includes('to-date') || t === 'ytd') return range(utc(today.getUTCFullYear(), 0, 1), today);
       const unit = unitOf(t.split(/\s+/).pop());
-      return { from: calendarUnit(today, unit, 0).from, to: ymd(today) };
+      const from = calendarUnit(today, unit, 0).from;
+      // 21 Dec (baseline q75, "this week's important news" asked on a Monday
+      // read only that one day and found nothing): when the week (month) has
+      // only just begun, fewer than 3 (7) days so far, "this week" ("this
+      // month") is the last 7 (30) days. Later in the week / month it is the
+      // week / month so far, as before.
+      const SHORT = { week: [3, 7], month: [7, 30] };
+      const daysSoFar = Math.round((Date.parse(ymd(today)) - Date.parse(from)) / 86400000) + 1;
+      if (SHORT[unit] && daysSoFar < SHORT[unit][0]) {
+        return { from: ymd(addDays(today, -(SHORT[unit][1] - 1))), to: ymd(today), note: `the ${unit} has only just begun, so the last ${SHORT[unit][1]} days` };
+      }
+      return { from, to: ymd(today) };
     }
     case 'relative_period': {
       const numberWord = Object.keys(NUMBER_WORDS).join('|');
@@ -704,6 +715,44 @@ function yearOf(expr, r, today) {
 // A phrase that only says the year ("2025", "this year"): when it gives its
 // year to months in the same question, it is not a date range of its own.
 const isYearOnly = (expr) => expr.kind === 'year' || /^(this|current|last|previous|next) year$/i.test(expr.text);
+
+// 21 Dec (baseline q48 / q49: "What is JSW Dulux's Q2 performance?", "Berger
+// Paints January price hike" missed the right news): a month or a quarter
+// written just BEFORE a thing ("January price hike", "Q2 performance", "Q2
+// FY27 results") says WHICH hike / results are asked, not when the news came
+// out (a January hike is news in December, Q2 results come out after Q2). It
+// is not used as a date filter. With a time word before it ("in January",
+// "from Q2", "this January") or a news word after it ("January news", "Q2
+// updates") it is still the dates of the news, as before. Small grammar sets.
+const DATE_PREP_WORDS = new Set(['in', 'from', 'during', 'since', 'for', 'of', 'between', 'before', 'after', 'until', 'till', 'by',
+  'last', 'this', 'next', 'past', 'over', 'around', 'within', 'to', 'on', 'through', 'throughout', 'early', 'mid', 'late', 'end']);
+const NEWS_NOUN_WORDS = new Set(['news', 'update', 'updates', 'alert', 'alerts', 'signal', 'signals', 'headline', 'headlines',
+  'development', 'developments', 'announcement', 'announcements', 'story', 'stories', 'event', 'events', 'happenings', 'and', 'or', 'to',
+  'versus', 'vs', 'against', 'with', 'compared']);
+function describingDates(question, exprs) {
+  const kept = [];
+  const described = [];
+  const text = String(question || '');
+  for (const e of exprs || []) {
+    if (!e || !['month', 'quarter'].includes(e.kind)) { kept.push(e); continue; }
+    const own = String(e.text || '').trim();
+    const at = text.toLowerCase().indexOf(own.toLowerCase());
+    const firstWord = own.toLowerCase().split(/\s+/)[0];
+    if (at < 0 || DATE_PREP_WORDS.has(firstWord)) { kept.push(e); continue; }
+    const before = text.slice(0, at).toLowerCase().match(/([a-z]+)[^a-z]*$/);
+    const after = text.slice(at + own.length).match(/^\s+([A-Za-z][A-Za-z-]*)/);
+    const prev = before ? before[1] : '';
+    const next = after ? after[1].toLowerCase() : '';
+    if (DATE_PREP_WORDS.has(prev) || !next || NEWS_NOUN_WORDS.has(next)) { kept.push(e); continue; }
+    described.push({ text: own, next: after[1] });
+  }
+  // "compare January and February price hikes": when one month / quarter of
+  // the question is still a date, they all stay dates (one meaning per question)
+  if (described.length && kept.some((e) => e && ['month', 'quarter'].includes(e.kind))) {
+    return { kept: (exprs || []).slice(), described: [] };
+  }
+  return { kept, described };
+}
 
 function resolveTime(timeExpressions, today) {
   const exprs = timeExpressions || [];
@@ -1344,7 +1393,8 @@ async function understandQuery(request, cleaned, options = {}) {
   const leftOutDates = excludedItems(question).filter((x) => !x.weak)
     .filter((x) => preprocessText(x.text, [], [], { fixWords: false }).time_expressions.length > 0)
     .map((x) => normalise(x.text));
-  const timeExpressions = (cleaned.time_expressions || []).filter((t) => !leftOutDates.includes(normalise(t.text)));
+  const desc = describingDates(cleaned.original_query || question, (cleaned.time_expressions || []).filter((t) => !leftOutDates.includes(normalise(t.text))));
+  const timeExpressions = desc.kept;
   const time = resolveTime(timeExpressions, today);
   const unclear = unreadDates({ ...cleaned, time_expressions: timeExpressions }, time);
   if (unclear.length) {
@@ -1444,6 +1494,9 @@ async function understandQuery(request, cleaned, options = {}) {
   for (const d of (checked.excluded && checked.excluded.dates) || []) {
     removed.push({ field: 'time', value: d, why: 'the user left this period out: it is not searched on its own, but it is still inside the searched dates (a period cannot be cut out yet)' });
   }
+  for (const d of desc.described) {
+    removed.push({ field: 'time', value: d.text, why: `"${d.text} ${d.next}" says which ${d.next} is asked, not when the news came out: not used as dates (that news can come out before or after it)` });
+  }
 
   // A question that names only a time ("what changed this month vs last
   // month?", "compare January and February", "what happened on 1 March?")
@@ -1473,12 +1526,32 @@ async function understandQuery(request, cleaned, options = {}) {
 }
 
 /** 19 Dec: a question naming the Find Opportunities tab has something to work on (tested). */
+// 21 Dec (Govind's review #4-#6, "today's opportunities"): the AI read
+// "opportunities" as the goal "find opportunities in all the news" and the
+// answer was general ideas. A question that names the TAB wants the tab's
+// rows, so that goal becomes "a list" (the rows ARE the opportunities).
 function markOppTab(question, checked, result, removed) {
-  if (checked.dashboard_request || !require('./buildWorkflow').modulesNamed(question, null, true).includes('opportunities')) return false;
-  checked.dashboard_request = true;
-  result.dashboard_request = true;
-  removed.push({ field: 'dashboard_request', value: true, why: 'the question names the Find Opportunities tab (added by code)' });
-  return true;
+  if (!require('./buildWorkflow').modulesNamed(question, null, true).includes('opportunities')) return false;
+  let changed = false;
+  if (!checked.dashboard_request) {
+    checked.dashboard_request = true;
+    result.dashboard_request = true;
+    removed.push({ field: 'dashboard_request', value: true, why: 'the question names the Find Opportunities tab (added by code)' });
+    changed = true;
+  }
+  if (result.primary_goal === 'opportunities') {
+    result.primary_goal = 'list';
+    checked.primary_goal = 'list';
+    removed.push({ field: 'primary_goal', value: 'opportunities', why: 'the question asks for the Find Opportunities tab, so its rows are listed (goal changed to list by code)' });
+    changed = true;
+  }
+  if ((result.secondary_goals || []).includes('opportunities')) {
+    result.secondary_goals = result.secondary_goals.filter((g) => g !== 'opportunities');
+    checked.secondary_goals = result.secondary_goals;
+    removed.push({ field: 'secondary_goals', value: 'opportunities', why: 'the question asks for the Find Opportunities tab (its rows are listed)' });
+    changed = true;
+  }
+  return changed;
 }
 
 // "compared to", "vs", "versus": the user asked for a comparison, even when
@@ -1502,6 +1575,7 @@ function addComparisonGoal(result, questionText) {
 }
 
 module.exports = {
+  describingDates,
   understandQuery,
   excludedItems,
   readExclusions,

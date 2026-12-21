@@ -1,0 +1,218 @@
+/**
+ * scripts/checkBaseline.js
+ *
+ * 21 Dec (Sneha: "first we check around 100 sample questions of all kinds,
+ * then after the change we check the same again, so we know if the change
+ * made it better or worse"). Runs the questions of
+ * scripts/baselineQuestionsAsianPaints.json through the REAL chat (the
+ * laptop server, real AI), saves every answer, and compares two runs.
+ * Nothing in the chat is changed by this script.
+ *
+ *   1. node server.js                       (in another terminal, as usual)
+ *   2. node scripts/checkBaseline.js run before          -> all 100 questions
+ *      node scripts/checkBaseline.js run before q1-50    -> only some (q1-50, q51-, q7)
+ *   3. (make the change, restart the server)
+ *   4. node scripts/checkBaseline.js run after
+ *   5. node scripts/checkBaseline.js compare before after
+ *
+ * Needs in .env: DR_PLAYGROUND=on, DR_PLAYGROUND_KEY (the test key), and the
+ * client and user to ask as: DR_BASELINE_CLIENT_ID, DR_BASELINE_USER_ID
+ * (default: Asian Paints on TEST and the playground user).
+ * A run is saved in scripts/logs/baseline_<name>.json (a second run with the
+ * same name adds to it / replaces the same questions). The compare report is
+ * scripts/logs/baselineCompare_<before>_vs_<after>.txt. The test chats are
+ * deleted at the end of a run.
+ *
+ * What is compared for every question (no AI judge, only facts of the answer):
+ *   - status (answered / nothing_found / asked back ...), and the expected one
+ *   - how many sources, and how many of them come from the tab the question
+ *     is about ("tab" in the question file), from documents (PDF) and from
+ *     other tabs
+ *   - the sources that came in or went out, the length of the answer
+ *   - the answer text itself, both runs one under the other, to read
+ */
+'use strict';
+require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
+
+const BASE_URL = process.env.DR_TEST_URL || 'http://localhost:3000';
+const CLIENT_ID = process.env.DR_BASELINE_CLIENT_ID || '95ad0a1f-9048-4b60-80d7-db019b5d954b';   // Asian Paints (TEST)
+const USER_ID = process.env.DR_BASELINE_USER_ID || 'f303ad3e-b134-42a3-848e-c351069fcde3';
+const BANK = path.join(__dirname, 'baselineQuestionsAsianPaints.json');
+const LOGS = path.join(__dirname, 'logs');
+// our AI account allows about 50 AI calls a minute; one full answer uses up to
+// about 10, so one question at a time with a short pause between them
+const PAUSE_MS = Number(process.env.DR_BASELINE_PAUSE_MS) || 8000;
+const TIMEOUT_MS = 180000;
+
+const fileOf = (name) => path.join(LOGS, `baseline_${String(name).replace(/[^\w-]/g, '_')}.json`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// "q1-50", "q51-", "q7", "q3 q9-12" -> which question numbers to run
+function wanted(args) {
+  const parts = args.filter((a) => /^q\d+(-\d*)?$/i.test(a));
+  if (!parts.length) return () => true;
+  const ranges = parts.map((p) => { const m = p.match(/^q(\d+)(?:-(\d*))?$/i); const a = Number(m[1]); return [a, m[2] === undefined ? a : m[2] === '' ? Infinity : Number(m[2])]; });
+  return (k) => ranges.some(([a, b]) => k >= a && k <= b);
+}
+
+async function askChat(question) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const t0 = Date.now();
+  try {
+    const res = await fetch(`${BASE_URL}/dynamic-rag/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(process.env.DR_PLAYGROUND_KEY ? { 'x-playground-key': process.env.DR_PLAYGROUND_KEY } : {}) },
+      body: JSON.stringify({ question, clientId: CLIENT_ID, userId: USER_ID }),
+      signal: ctrl.signal,
+    });
+    let json = null;
+    try { json = await res.json(); } catch (e) { /* not JSON */ }
+    return { http: res.status, json, ms: Date.now() - t0 };
+  } catch (e) {
+    return { http: 0, json: null, ms: Date.now() - t0, error: String(e.message || e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// only the facts of the answer that are compared (kept small)
+function factsOf(item, r) {
+  const j = r.json || {};
+  const det = j.answer_details || {};
+  const src = (list) => (list || []).map((s) => ({ module: s.module, title: String(s.title || '').slice(0, 140), id: s.source_id }));
+  return {
+    q: item.q, kind: item.kind, tab: item.tab, expect: item.status || 'answered',
+    status: det.status || j.status || (r.error ? `error: ${r.error}` : `http ${r.http}`),
+    evidence: det.confidence ? det.confidence.level : null,
+    ms: r.ms,
+    sources: src(det.sources),
+    other_sources: src(det.other_sources),
+    limits: (det.limits || []).slice(0, 6),
+    answer: String((typeof j.answer === 'string' ? j.answer : (det.summary || '')) || '').slice(0, 6000),
+    conversation_id: j.conversation_id || null,
+  };
+}
+
+async function deleteChats(ids) {
+  if (!ids.length || !process.env.SUPABASE_URL || !process.env.SUPABASE_KEY) return;
+  try {
+    const { createClient } = require('@supabase/supabase-js');
+    const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
+    for (let i = 0; i < ids.length; i += 50) await db.from('dr_conversations').delete().in('id', ids.slice(i, i + 50));
+    console.log(`Test chats deleted: ${ids.length}`);
+  } catch (e) {
+    console.log(`Test chats NOT deleted (${e.message}); they are in dr_conversations for the test user.`);
+  }
+}
+
+async function run(name, args) {
+  if (!name) throw new Error('give a name for the run: node scripts/checkBaseline.js run before');
+  const bank = JSON.parse(fs.readFileSync(BANK, 'utf8')).questions;
+  const want = wanted(args);
+  fs.mkdirSync(LOGS, { recursive: true });
+  const file = fileOf(name);
+  const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { name, client_id: CLIENT_ID, started: new Date().toISOString(), answers: {} };
+  try { await fetch(BASE_URL); } catch (e) { throw new Error(`the chat server is not running at ${BASE_URL}. Start it first: node server.js`); }
+  const chats = [];
+  const todo = bank.map((item, i) => ({ item, k: i + 1 })).filter((x) => want(x.k));
+  console.log(`Run "${name}": ${todo.length} questions, client ${CLIENT_ID} (one at a time, about 1 minute each)`);
+  for (const [n, { item, k }] of todo.entries()) {
+    const r = await askChat(item.q);
+    const f = factsOf(item, r);
+    if (f.conversation_id) chats.push(f.conversation_id);
+    saved.answers[`q${k}`] = f;
+    saved.updated = new Date().toISOString();
+    fs.writeFileSync(file, JSON.stringify(saved, null, 2), 'utf8');   // saved after every question (a stop loses nothing)
+    const onTab = f.sources.filter((s) => s.module === f.tab).length;
+    console.log(`  q${k} [${n + 1}/${todo.length}] ${f.status} · ${f.sources.length} sources${['any', 'none'].includes(f.tab) ? '' : ` (${onTab} from ${f.tab})`} · ${Math.round(f.ms / 1000)} s · ${item.q}`);
+    if (n < todo.length - 1) await sleep(PAUSE_MS);
+  }
+  await deleteChats(chats);
+  console.log(`Saved: ${file}`);
+}
+
+function compare(a, b) {
+  if (!a || !b) throw new Error('give two run names: node scripts/checkBaseline.js compare before after');
+  const A = JSON.parse(fs.readFileSync(fileOf(a), 'utf8')).answers;
+  const B = JSON.parse(fs.readFileSync(fileOf(b), 'utf8')).answers;
+  const keys = Object.keys(A).filter((k) => B[k]).sort((x, y) => Number(x.slice(1)) - Number(y.slice(1)));
+  const L = [];
+  const out = (s = '') => L.push(s);
+  const share = (f) => (f.sources.length ? f.sources.filter((s) => s.module === f.tab).length / f.sources.length : 0);
+  const docs = (f) => f.sources.filter((s) => s.module === 'custom').length;
+  const okStatus = (f) => (f.expect === 'nothing_found' ? f.status === 'nothing_found' : f.status === 'answered');
+  const sum = { better: 0, worse: 0, same: 0, statusFixed: 0, statusBroken: 0 };
+  const rows = [];
+  for (const k of keys) {
+    const x = A[k]; const y = B[k];
+    const notes = [];
+    let score = 0;
+    if (okStatus(x) !== okStatus(y)) { if (okStatus(y)) { score += 2; sum.statusFixed += 1; notes.push(`status now right (${x.status} -> ${y.status})`); } else { score -= 2; sum.statusBroken += 1; notes.push(`status now WRONG (${x.status} -> ${y.status})`); } } else if (x.status !== y.status) notes.push(`status ${x.status} -> ${y.status}`);
+    if (!['any', 'none'].includes(x.tab) && y.sources.length && x.sources.length) {
+      const d = share(y) - share(x);
+      if (Math.abs(d) >= 0.15) { score += d > 0 ? 1 : -1; notes.push(`sources from ${x.tab}: ${Math.round(share(x) * 100)}% -> ${Math.round(share(y) * 100)}%`); }
+    }
+    if (docs(x) !== docs(y)) notes.push(`document (PDF) sources ${docs(x)} -> ${docs(y)}`);
+    if (x.sources.length && !y.sources.length && y.expect !== 'nothing_found') { score -= 1; notes.push('no sources any more'); }
+    const verdict = score > 0 ? 'BETTER' : score < 0 ? 'WORSE' : 'same';
+    sum[verdict === 'BETTER' ? 'better' : verdict === 'WORSE' ? 'worse' : 'same'] += 1;
+    rows.push({ k, x, y, verdict, notes });
+  }
+  out(`Baseline compare: "${a}" (before) vs "${b}" (after), ${keys.length} questions`);
+  out(`Better ${sum.better} · worse ${sum.worse} · same ${sum.same} · status fixed ${sum.statusFixed} · status broken ${sum.statusBroken}`);
+  out('("same" = no change in status, in the share of sources from the expected tab, or in sources found. Read the answers below too: wording is not scored.)');
+  out('');
+  out('BY KIND:');
+  const kinds = [...new Set(rows.map((r) => r.x.kind))];
+  for (const kd of kinds) {
+    const rs = rows.filter((r) => r.x.kind === kd);
+    out(`  ${kd}: better ${rs.filter((r) => r.verdict === 'BETTER').length}, worse ${rs.filter((r) => r.verdict === 'WORSE').length}, same ${rs.filter((r) => r.verdict === 'same').length}`);
+  }
+  for (const order of ['WORSE', 'BETTER', 'same']) {
+    const rs = rows.filter((r) => r.verdict === order);
+    if (!rs.length) continue;
+    out(`\n════ ${order} (${rs.length}) ════`);
+    for (const { k, x, y, notes } of rs) {
+      out(`\n${k} [${x.kind}] ${x.q}`);
+      if (notes.length) out(`   ${notes.join(' · ')}`);
+      const gone = x.sources.filter((s) => !y.sources.some((t) => t.id === s.id));
+      const came = y.sources.filter((s) => !x.sources.some((t) => t.id === s.id));
+      for (const s of gone.slice(0, 6)) out(`   - out: [${s.module}] ${s.title}`);
+      for (const s of came.slice(0, 6)) out(`   + in:  [${s.module}] ${s.title}`);
+      if (order !== 'same') {
+        out(`   BEFORE (${x.status}, ${x.sources.length} sources): ${x.answer.split('\n')[0].slice(0, 700)}`);
+        out(`   AFTER  (${y.status}, ${y.sources.length} sources): ${y.answer.split('\n')[0].slice(0, 700)}`);
+      }
+    }
+  }
+  fs.mkdirSync(LOGS, { recursive: true });
+  const report = path.join(LOGS, `baselineCompare_${a}_vs_${b}.txt`.replace(/[^\w.-]/g, '_'));
+  fs.writeFileSync(report, `${L.join('\n')}\n`, 'utf8');
+  console.log(L.slice(0, 3 + kinds.length + 2).join('\n'));
+  console.log(`\nFull report: ${report}`);
+}
+
+// a short look at one run: status and sources per question
+function show(name) {
+  const A = JSON.parse(fs.readFileSync(fileOf(name), 'utf8')).answers;
+  for (const [k, f] of Object.entries(A).sort((x, y) => Number(x[0].slice(1)) - Number(y[0].slice(1)))) {
+    const byTab = {};
+    for (const s of f.sources) byTab[s.module] = (byTab[s.module] || 0) + 1;
+    console.log(`${k} ${f.status}${f.expect !== 'answered' ? ` (expected ${f.expect})` : ''} · ${Object.entries(byTab).map(([m, n]) => `${m} ${n}`).join(', ') || 'no sources'} · ${f.q}`);
+  }
+}
+
+module.exports = { wanted, factsOf };
+
+if (require.main === module) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const go = cmd === 'run' ? run(rest[0], rest.slice(1)) : cmd === 'compare' ? Promise.resolve(compare(rest[0], rest[1])) : cmd === 'show' ? Promise.resolve(show(rest[0])) : null;
+  if (!go) {
+    console.log('Use: node scripts/checkBaseline.js run <name> [q1-50]   |   compare <before> <after>   |   show <name>');
+    process.exit(1);
+  }
+  go.catch((e) => { console.error(`STOPPED: ${e.message}`); process.exit(1); });
+}
