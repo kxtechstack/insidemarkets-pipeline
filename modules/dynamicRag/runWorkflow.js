@@ -892,7 +892,13 @@ async function companyInData(inputs, ctx, modules, tagged) {
     }
   }
   const rare = (inputs.companies || []).some((n) => rareWordsOf(n, {}, ctx.understood).some((w) => !w.includes(' ')));
-  return readOk && rare ? 'nowhere' : false;
+  // 21 Dec (Sneha, "Tesla's latest quarterly results" gave 20 news about paint
+  // makers' results): "tesla" is an English word, so the name was searched by
+  // its words. But a ONE-word name's only word IS the name, and the database
+  // was just read for it (company, title and text) and holds it nowhere, so
+  // searching by it can only bring news about something else
+  const oneWord = (inputs.companies || []).some((n) => companyCore(n).split(' ').filter(Boolean).length === 1);
+  return readOk && (rare || oneWord) ? 'nowhere' : false;
 }
 // 27 Nov (bank run on Hy4, "faivleytech sustainable packaging"): the AI
 // wrote the name as "FairleyTech" (one letter changed from what the user
@@ -3460,6 +3466,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
+  companyInData,
   runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
