@@ -681,7 +681,7 @@ function industryGap(run, workflow) {
     return r && r.status === 'done' && r.output ? r.output : null;
   });
   if (!outs.length || outs.some((o) => !o || o.items.length || !Array.isArray(o.industry_absent))) return null;
-  return [...new Set(outs.flatMap((o) => o.industry_absent))];
+  return { names: [...new Set(outs.flatMap((o) => o.industry_absent))], industry: outs.some((o) => o.industry_absent_kind !== 'topic') };
 }
 // "More targeted actives" -> "more targeted actives"; "AI ...", "Skims
 // Beauty ...", "Shiseido ..." stay as they are
@@ -1138,8 +1138,11 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // 21 Dec (Govind's review #2): the industry asked is the subject of no news
   const noIndustry = nothing && !gap ? industryGap(run, workflow) : null;
   if (noIndustry) {
+    // "Your news covers the X industry" only when an INDUSTRY was asked; a
+    // product or a word missing inside the client's own industry ("graphene
+    // paint") gets the plain sentence
     const own = understood && understood.client && understood.client.industry;
-    summary = (own ? ANSWER_TEXT.nothing_on_industry.replace('{own}', own) : ANSWER_TEXT.nothing_on_industry_plain).replace('{industry}', noIndustry.join(', '));
+    summary = (own && noIndustry.industry ? ANSWER_TEXT.nothing_on_industry.replace('{own}', own) : ANSWER_TEXT.nothing_on_industry_plain).replace('{industry}', noIndustry.names.join(', '));
   }
   let summaryBy = 'code';
 

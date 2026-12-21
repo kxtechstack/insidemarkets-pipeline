@@ -131,6 +131,46 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     return (n > 0 && st.reads.length === n) || { n, after: st.reads.length };
   });
 
+  console.log('\n2b. Products and special words (21 Dec: "not just industry")');
+  await check('a product the data never names, inside the client\'s own industry ("graphene paint") -> absent, not an industry', async () => {
+    const u = understood([], 'Is there any news on graphene paint?', { products: ['graphene paint'] });
+    const r = await rw.industryAbsent(ctxFor(u, fakeStore(PAINT_DATA)));
+    return (r && r.names.join() === 'graphene paint' && r.industry === false) || r;
+  });
+  await check('must not change: a product in ONE summary is in the news (null)', async () => {
+    const data = { ...PAINT_DATA, trend_signals: [{ client_id: CLIENT, article_id: 't1', signal_title: 'Wall care demand', summary: 'Wall putty sales rose in Q3.' }] };
+    const r = await rw.industryAbsent(ctxFor(understood([], 'latest news on wall putty', { products: ['wall putty'] }), fakeStore(data)));
+    return r === null || r;
+  });
+  await check('a special word (not English, not a company / place) in no title or summary -> absent, written as typed', async () => {
+    const r = await rw.industryAbsent(ctxFor(understood([], 'Any news on Zorvalex coatings?'), fakeStore(PAINT_DATA)));
+    return (r && r.names.join() === 'Zorvalex' && r.words.join() === 'zorvalex' && r.industry === false) || r;
+  });
+  await check('must not change: a special word in a title, in one summary, or typed with one letter wrong ("Ingevty") is found (null)', async () => {
+    const data = { ...PAINT_DATA, policy_signals: [{ client_id: CLIENT, article_id: 'p1', signal_title: 'Ingevity opens a new plant', summary: 'Zorvalex also grew.' }] };
+    const a = await rw.industryAbsent(ctxFor(understood([], 'news on Ingevity'), fakeStore(data)));
+    const b = await rw.industryAbsent(ctxFor(understood([], 'news on Zorvalex'), fakeStore(data)));
+    const c = await rw.industryAbsent(ctxFor(understood([], 'news on Ingevty'), fakeStore(data)));
+    return (a === null && b === null && c === null) || { a, b, c };
+  });
+  await check('must not change: a word that may be a typo of a name ("Shalimer": one letter from an English word) is not checked (null)', async () => {
+    const r = await rw.industryAbsent(ctxFor(understood([], 'news on Shalimer'), fakeStore(PAINT_DATA)));
+    return r === null || r;
+  });
+  await check('must not change: a company the question names is not checked as a special word (the company rule already handles it)', async () => {
+    const r = await rw.industryAbsent(ctxFor(understood([], 'latest on Zorvalex Paints', { companies: [{ name: 'Zorvalex Paints' }] }), fakeStore(PAINT_DATA)));
+    return r === null || r;
+  });
+  await check('must not change: the price, ESG and paint-future questions check nothing new (null)', async () => {
+    const a = await rw.industryAbsent(ctxFor(understood([], 'what are competitors doing on price increases?'), fakeStore(PAINT_DATA)));
+    const b = await rw.industryAbsent(ctxFor(understood([], 'latest ESG alerts'), fakeStore(PAINT_DATA)));
+    const c = await rw.industryAbsent(ctxFor(understood(['paint industry'], 'What can I expect in future of Paint industry in the Indian market?', { products: ['paint'] }), fakeStore(PAINT_DATA)));
+    return (a === null && b === null && c === null) || { a, b, c };
+  });
+  await check('typedForm: the word as the user wrote it', async () => {
+    return (rw.typedForm('fmcg', 'latest on FMCG industry') === 'FMCG' && rw.typedForm('ionkraft', 'IonKraft funding') === 'IonKraft' && rw.typedForm('abc', 'xyz') === 'abc') || 'wrong';
+  });
+
   console.log('\n3. The search result');
   const items = [
     { module: 'market', title: 'Shalimar Paints names CEO and CFO' },
@@ -166,6 +206,11 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     const a = await ga.generateAnswer(runOf({ items: [], industry_absent: ['FMCG'], note: 'x' }), workflow, u, { request_id: 'r1', client_id: CLIENT, original_query: u.question_typed }, { aiCalls: 0, detailed: false });
     const want = ANSWER_TEXT.nothing_on_industry.replace('{own}', 'Paints & Coatings').replace('{industry}', 'FMCG');
     return (a.status === 'nothing_found' && a.summary === want) || { status: a.status, summary: a.summary };
+  });
+  await check('a product missing inside the client\'s own industry: the plain message (no "Your news covers ...")', async () => {
+    const u = understood([], 'Is there any news on graphene paint?', { products: ['graphene paint'] });
+    const a = await ga.generateAnswer(runOf({ items: [], industry_absent: ['graphene paint'], industry_absent_kind: 'topic', note: 'x' }), workflow, u, { request_id: 'r3', client_id: CLIENT, original_query: u.question_typed }, { aiCalls: 0, detailed: false });
+    return (a.status === 'nothing_found' && a.summary === ANSWER_TEXT.nothing_on_industry_plain.replace('{industry}', 'graphene paint')) || { status: a.status, summary: a.summary };
   });
   await check('must not change: nothing found for another reason -> the old message', async () => {
     const u = understood([], 'latest news on zzz');
