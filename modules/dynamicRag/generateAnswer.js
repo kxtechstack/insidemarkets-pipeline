@@ -784,8 +784,27 @@ function pointsFor(sentence, points) {
     .filter((x, k, all) => x.shared >= all[0].shared * 0.6)
     .slice(0, 3).map((x) => x.p);
 }
+// 21 Dec (TEST, "latest ESG alerts"): "Asian Paints disclosed on 3 September
+// 2026 ..." was taken out: "3" is not in the source, whose date is written
+// 2026-09-03. A day written WITH its month name, when it is the date of one of
+// the sentence's own sources, is that source's date (the year is still
+// checked). Month names come from the date tools, no word list.
+const monthName = (m) => new Date(Date.UTC(2000, m - 1, 1)).toLocaleString('en', { month: 'long', timeZone: 'UTC' });
+function withoutSourceDays(text, ns, book) {
+  let t = text;
+  for (const n of ns) {
+    const it = book.item(n);
+    const m = it && /^(\d{4})-(\d{2})-(\d{2})/.exec(String(it.date || ''));
+    if (!m) continue;
+    const name = monthName(Number(m[2]));
+    const day = `${Number(m[3])}(?:st|nd|rd|th)?(?!\\d)`;
+    const mon = `(?:${name}|${name.slice(0, 3)})\\b\\.?`;
+    t = t.replace(new RegExp(`(?<![\\d.,])${day}\\s+(?:of\\s+)?${mon}|${mon}\\s+${day}`, 'gi'), ` ${name} `);
+  }
+  return t;
+}
 function numbersIn(sentence, ns, book, points, question) {
-  const bare = sentence.replace(/\[\d+\]/g, ' ');
+  const bare = withoutSourceDays(sentence.replace(/\[\d+\]/g, ' '), ns, book);
   const nums = bare.match(/\d+(?:[.,]\d+)*%?/g) || [];
   const hay = [question, ...points.filter((p) => p.sources.some((n) => ns.includes(n))).map((p) => p.text),
     ...ns.filter((n) => book.item(n)).map((n) => { const it = book.item(n); return `${it.title} ${it.text} ${it.date}`; })]
@@ -877,7 +896,11 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
   // a sentence (the news decides, no list of short words).
   const newsText = [...new Set(points.flatMap((p) => p.sources))].map((k) => { const it = book.item(k); return it ? `${it.title} ${it.text || ''}` : ''; }).join(' ').toLowerCase().replace(/\s+/g, ' ');
   const KEEP = '\u2024';   // a one-dot leader: never a sentence end, put back below
-  t = t.replace(/(\S+)\.\s+(\S+)/g, (m, a, b) => (newsText.includes(`${a}. ${b}`.toLowerCase()) ? `${a}${KEEP} ${b}` : m));
+  // 21 Dec (TEST, ESG: "SES ESG Research Pvt [2][3][5]. Ltd., with the score
+  // ..."): the next word was "Ltd.," and the news writes "Pvt. Ltd" - the
+  // comma or dot after the next word is not part of the name
+  const bareWord = (w) => w.replace(/[.,;:)]+$/, '');
+  t = t.replace(/(\S+)\.\s+(\S+)/g, (m, a, b) => (newsText.includes(`${a}. ${b}`.toLowerCase()) || (bareWord(b) && bareWord(b) !== b && newsText.includes(`${a}. ${bareWord(b)}`.toLowerCase())) ? `${a}${KEEP} ${b}` : m));
   const sentences = t.split(/(?<=(?:[a-z0-9%)\]]|[a-z]{2}\.|(?:^|[\s(])[A-Z]{2,})[.!?])\s+(?=["'A-Z])/).filter((x) => x.trim()).map((x) => x.split(KEEP).join('.'));
   const kept = [];
   let firstOut = false;
@@ -1300,4 +1323,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable };
+  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn };

@@ -64,6 +64,39 @@ function copies(sentence, other) {
 // a checked paragraph ends each sentence with its source numbers: "... [2]."
 const sentencesOf = (text) => String(text).split(/(?<=\]\.)\s+/).map((s) => s.trim()).filter(Boolean);
 
+// 21 Dec (Govind's review, "Repetitive information": the first section said
+// the top paragraph again in other words - "expected to expand from Rs.
+// 93,094 crore in 2025 to Rs. 1,45,782 crore by 2030" after "projected to rise
+// from Rs. 93,094 crore in 2025 to Rs. 1,45,782 crore by 2030"). copies()
+// above catches only a near word-for-word copy of ONE sentence. A sentence
+// says nothing new when its facts are all already written above (in any
+// sentence): every number and every name in it is above, and much of its
+// wording too. General: numbers, names and word stems only (no word lists).
+const noCites = (t) => String(t).replace(/\[\d+\]/g, ' ');
+const numsOf = (t) => (noCites(t).match(/\d[\d,.]*\d|\d/g) || []).map((n) => n.replace(/,/g, '').replace(/\.0+$/, ''));
+const isYear = (n) => /^(19|20)\d\d$/.test(n);
+// the first letters of a word stand for it: "India's" ~ "Indian", "paints" ~ "paint"
+const stem = (w) => w.toLowerCase().replace(/['’]s$/, '').slice(0, 5);
+const stemsOf = (t) => (noCites(t).match(/\p{L}{4,}/gu) || []).map(stem);
+// capitalised words after the first word of the sentence (the first word is capitalised anyway)
+const namesOf = (t) => (noCites(t).trim().split(/\s+/).slice(1).join(' ').match(/\p{Lu}[\p{L}&'’-]*/gu) || []).map(stem);
+function restates(sentence, aboveText) {
+  const above = String(aboveText || '');
+  if (!above) return false;
+  const nums = numsOf(sentence);
+  const aboveNums = new Set(numsOf(above));
+  if (!nums.every((n) => aboveNums.has(n))) return false;
+  const aboveStems = new Set(stemsOf(above));
+  if (!namesOf(sentence).every((n) => aboveStems.has(n) || n.length < 4)) return false;
+  const words = stemsOf(sentence);
+  if (!words.length) return false;
+  const cover = words.filter((w) => aboveStems.has(w)).length / words.length;
+  // the same figures (at least 2 amounts, not only years) with the same names
+  if (nums.filter((n) => !isYear(n)).length >= 2 && cover >= 0.4) return true;
+  // or nearly all of its wording is already there
+  return words.length >= 6 && cover >= 0.8;
+}
+
 // 15 Dec (TEST): "Nothing important for the question was reported as
 // missing [1][3]." says nothing: taken out (small grammar pattern)
 const NO_GAP = /^nothing(?:\s+(?:important|significant|major|key|else|relevant))?\b.*\b(?:missing|not\s+found|left\s+out)\b/i;
@@ -75,6 +108,30 @@ const withoutNoGapLines = (text) => sentencesOf(text).filter((s) => !isNoGap(s))
 // a paragraph whose first sentence points back ("This suggests ...", "These
 // moves ...") has lost what it points to: it is not shown (small grammar set)
 const LEANS_BACK = /^["']?(?:this|that|these|those|it|its|they|their|such|both|also|however|but)\b/i;
+// 21 Dec (TEST, after the repeat fix): when a paragraph's FIRST sentence was
+// left out, the rest can lose who it is about. Seen: "The extra increases
+// added up to about 3.2-3.5% ... The company said ..." (JSW Dulux) and "The
+// score places the company in the aspiring category" (NSE score). Their
+// headings ("JSW Dulux tranches", "Unchanged NSE score") were then left out
+// too (the name was only in the cut sentence), so the text sat under the
+// heading ABOVE it ("Indigo timing", "Earlier upgrades"): it read as news of
+// the wrong company. General rule, only when the first sentence was left out:
+//   - its heading was left out too -> the whole paragraph is left out
+//   - the new first sentence points back in its first words ("The reports
+//     place this ...", "The score places the company ...") -> left out
+// (small grammar set). A paragraph whose first sentence stays is not touched.
+// 21 Dec (TEST, price answer: "Birla Opus also saw trade discounts ..." after
+// the Berger sentence was cut): "also" in the first words points back too
+const POINTS_BACK_EARLY = /^["']?(?:\S+\s+){0,3}(?:this|these|those|such|also|the\s+company|the\s+firm|the\s+same)\b/i;
+// 21 Dec (TEST, paint future: "For Asian Paints, the future market may reward
+// stronger offerings in these higher-value ... categories"): "these" /
+// "those" / "such" (not "such as") point back wherever they are in the
+// sentence; "this" only in the first words ("this year" is fine later)
+// 21 Dec (TEST, paint answer: "Birla Opus's large-scale entry is part of
+// this supply expansion" after its first sentence was cut): "this" + a thing
+// points back too, except a time ("this year", "this quarter"; small grammar set)
+const POINTS_BACK_ANYWHERE = /\b(?:these|those)\b|\bsuch\b(?!\s+as\b)|\bthis\b(?!\s+(?:year|month|week|quarter|period|time|season|decade|fiscal|financial)\b)/i;
+const startWords = (t) => String(t).toLowerCase().replace(/\[\d+\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').slice(0, 6).join(' ');
 
 /**
  * The detail paragraphs, each checked with the same check as the answer.
@@ -126,6 +183,7 @@ function checkDetails(details, check, above, shown, question = '') {
     const kept = [];
     for (const s of sentencesOf(res.text)) {
       if ([...written, ...kept].some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (repeats a sentence above): ${cutAt(s, 100)}`); continue; }
+      if (restates(s, [...written, ...kept].join(' '))) { problems.push(`detail ${k + 1}: left out (says again facts already written above): ${cutAt(s, 100)}`); continue; }
       if (shown.some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (copies a point shown below): ${cutAt(s, 100)}`); continue; }
       kept.push(s);
     }
@@ -137,13 +195,28 @@ function checkDetails(details, check, above, shown, question = '') {
     // intensify competition ..."): a paragraph that starts by pointing back
     // has lost its first fact, so the whole paragraph is left out
     if (LEANS_BACK.test(kept[0])) { problems.push(`detail ${k + 1}: left out (starts by pointing back, its fact was left out): ${cutAt(kept[0], 100)}`); continue; }
-    written.push(...kept);
     const body = kept.join(' ');
     const heading = wanted ? headingOf(wanted, body, question) : null;
+    const lostFirst = startWords(raw) !== startWords(kept[0]);
+    if (lostFirst && wanted && !heading) { problems.push(`detail ${k + 1}: left out (its first sentence and its heading were left out, the rest would sit under the heading above): ${cutAt(kept[0], 100)}`); continue; }
+    if (lostFirst && (POINTS_BACK_EARLY.test(kept[0]) || POINTS_BACK_ANYWHERE.test(kept[0]))) { problems.push(`detail ${k + 1}: left out (its first sentence was left out and the next one points back to it): ${cutAt(kept[0], 100)}`); continue; }
+    written.push(...kept);
     if (wanted && !heading) problems.push(`detail ${k + 1}: heading left out (too long, or a number or name not in its paragraph): ${cutAt(wanted, 80)}`);
     paragraphs.push(heading ? `#### ${heading}\n\n${body}` : body);
+  }
+  // 21 Dec (TEST: "Berger's 3-4% increase was from late October ..." showed
+  // under "Hike sizes", the company's own report under "Other company
+  // ratings"): a paragraph whose heading was left out read as part of the
+  // section above it. Paragraphs without a heading go first, right under the
+  // direct answer; the sections with headings follow (each order kept).
+  const headed = (p) => p.startsWith('#### ');
+  if (paragraphs.some(headed) && paragraphs.some((p) => !headed(p))) {
+    const plain = paragraphs.filter((p) => !headed(p));
+    const titled = paragraphs.filter(headed);
+    paragraphs.length = 0;
+    paragraphs.push(...plain, ...titled);
   }
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, sentencesOf, headingOf, withoutNoGapLines };
+module.exports = { pointText, checkDetails, copies, restates, sentencesOf, headingOf, withoutNoGapLines };
