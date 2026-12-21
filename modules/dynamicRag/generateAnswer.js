@@ -900,7 +900,14 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
   // ..."): the next word was "Ltd.," and the news writes "Pvt. Ltd" - the
   // comma or dot after the next word is not part of the name
   const bareWord = (w) => w.replace(/[.,;:)]+$/, '');
-  t = t.replace(/(\S+)\.\s+(\S+)/g, (m, a, b) => (newsText.includes(`${a}. ${b}`.toLowerCase()) || (bareWord(b) && bareWord(b) !== b && newsText.includes(`${a}. ${bareWord(b)}`.toLowerCase())) ? `${a}${KEEP} ${b}` : m));
+  // 21 Dec (dashboard, price answer: "... in the third week of November. The
+  // reporting placed this ..." stayed ONE sentence, because the news also
+  // writes "November. The"; the first half was shown with no source number).
+  // Only a SHORT word (1-4 letters: "Dr", "Pvt", "Ltd", "Inc") or a word with
+  // a dot inside ("U.S") can be a short form; a longer word or a number
+  // before the dot ends the sentence, as everywhere else.
+  const canBeShort = (a) => { const w = a.replace(/^[("'\u201c\u2018]+/, ''); return /\p{L}\.\p{L}/u.test(w) || /^\p{L}{1,4}$/u.test(w); };
+  t = t.replace(/(\S+)\.\s+(\S+)/g, (m, a, b) => (canBeShort(a) && (newsText.includes(`${a}. ${b}`.toLowerCase()) || (bareWord(b) && bareWord(b) !== b && newsText.includes(`${a}. ${bareWord(b)}`.toLowerCase()))) ? `${a}${KEEP} ${b}` : m));
   const sentences = t.split(/(?<=(?:[a-z0-9%)\]]|[a-z]{2}\.|(?:^|[\s(])[A-Z]{2,})[.!?])\s+(?=["'A-Z])/).filter((x) => x.trim()).map((x) => x.split(KEEP).join('.'));
   const kept = [];
   let firstOut = false;

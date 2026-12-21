@@ -310,6 +310,25 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return (/76\.8 \[1\]\.$/.test(r.text) && !/40 new plants/.test(r.text)) || r;
   });
 
+  await check('checkSummary: "November. The" written in the news does not glue two sentences (each gets its own check and sources)', async () => {
+    const book2 = ga.sourceBook({ sources: { 'competitor:i': { module: 'competitor', title: 'Indigo Paints takes Q3 price increase, second due in third week of November', text: 'Indigo took one Q3 increase by 2 November, second due in the third week of November. The reports say nearly every major decorative paints company is raising prices.', url: 'u', date: '2026-11-02' } } });
+    const pts = [{ text: 'Indigo Paints took one Q3 price increase by 2 November, second due in the third week of November', sources: book2.nums(['competitor:i']) }];
+    const r = ga.checkSummary('Indigo Paints took one Q3 price increase by 2 November, with a second due in the third week of November. The reports say nearly every major company was raising prices [1].', book2, pts, 'competitor price increases');
+    return (/November \[1\]\. The reports/.test(r.text)) || r;
+  });
+  await check('must not change: "Dr. Groot", "Pvt. Ltd" and "U.S. Steel" written in the news still stay one sentence', async () => {
+    const book2 = ga.sourceBook({ sources: { 'competitor:u': { module: 'competitor', title: 'U.S. Steel and Dr. Groot', text: 'U.S. Steel signed with Dr. Groot and SES Pvt. Ltd on coatings, i.e. Berger rivals.', url: 'u', date: '2026-11-02' } } });
+    const pts = [{ text: 'U.S. Steel signed a coatings deal with Dr. Groot and SES Pvt. Ltd', sources: book2.nums(['competitor:u']) }];
+    const r = ga.checkSummary('A deal tied U.S. Steel to Dr. Groot and SES Pvt. Ltd on coatings, i.e. Berger rivals [1].', book2, pts, 'coatings deals');
+    return (r.ok && /U\.S\. Steel to Dr\. Groot and SES Pvt\. Ltd on coatings, i\.e\. Berger rivals \[1\]\.$/.test(r.text)) || r;
+  });
+  await check('a "No important gap was found" sentence is a no-gap line; other "No ..." sentences are not', async () => {
+    const a = da.withoutNoGapLines('Competitors raised prices [1]. No important gap was found in the supplied information [1][2].');
+    const b = da.withoutNoGapLines('Competitors raised prices [1]. No new plants were announced in November [2].');
+    const c = da.withoutNoGapLines('Competitors raised prices [1]. No significant gaps were identified [2].');
+    return (a === 'Competitors raised prices [1].' && /No new plants/.test(b) && c === 'Competitors raised prices [1].') || { a, b, c };
+  });
+
   // 21 Dec: a day written with its month name is the source's own date
   const book = { item: (n) => ({ 1: { title: 'Asian Paints keeps ESG score at 71', text: 'retained a score of 71', date: '2026-09-03' }, 2: { title: 'X', text: 'y', date: '2026-11-17' } })[n] };
   await check('numbersIn: "3 September 2026" / "September 3" match the source date 2026-09-03', async () => {

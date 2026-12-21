@@ -102,7 +102,9 @@ function restates(sentence, aboveText) {
 const NO_GAP = /^nothing(?:\s+(?:important|significant|major|key|else|relevant))?\b.*\b(?:missing|not\s+found|left\s+out)\b/i;
 // 19 Dec (QatarEnergy answer: "No other important information was found [1]."):
 // the same sentence written with "No ... information was found"
-const NO_GAP_2 = /^no\s+(?:other\s+|further\s+|additional\s+)?(?:important\s+|significant\s+|major\s+|key\s+|relevant\s+)?(?:information|details?|facts?|news|data)\s+(?:was|were)\s+(?:found|reported|given|available)\b/i;
+// 21 Dec (dashboard: "No important gap was found in the supplied information
+// [1][2]..." at the top of the price answer): the same sentence with "gap"
+const NO_GAP_2 = /^no\s+(?:other\s+|further\s+|additional\s+)?(?:important\s+|significant\s+|major\s+|key\s+|relevant\s+)?(?:information|details?|facts?|news|data|gaps?)\s+(?:was|were)\s+(?:found|reported|given|available|identified)\b/i;
 const isNoGap = (s) => NO_GAP.test(s) || NO_GAP_2.test(String(s).trim());
 const withoutNoGapLines = (text) => sentencesOf(text).filter((s) => !isNoGap(s)).join(' ');
 // a paragraph whose first sentence points back ("This suggests ...", "These
