@@ -673,6 +673,16 @@ function datesGap(run, workflow) {
   if (!gaps.length || gaps.some((g) => !g)) return null;
   return { from: gaps.map((g) => g.from).sort()[0], to: gaps.map((g) => g.to).sort().pop(), newest: gaps.map((g) => g.newest).sort().pop() };
 }
+// 21 Dec: every search found nothing because the industry asked is the
+// subject of no news (Step 9, withIndustryCheck): the industries, else null
+function industryGap(run, workflow) {
+  const outs = ((workflow && workflow.tasks) || []).filter((t) => SEARCHES.includes(t.capability)).map((t) => {
+    const r = run.results && run.results[t.task_id];
+    return r && r.status === 'done' && r.output ? r.output : null;
+  });
+  if (!outs.length || outs.some((o) => !o || o.items.length || !Array.isArray(o.industry_absent))) return null;
+  return [...new Set(outs.flatMap((o) => o.industry_absent))];
+}
 // "More targeted actives" -> "more targeted actives"; "AI ...", "Skims
 // Beauty ...", "Shiseido ..." stay as they are
 function smallFirstLetter(text) {
@@ -1125,6 +1135,12 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   if (ranking && !nothing) summary = secRankingSentence(ranking, run);
   const gap = nothing ? datesGap(run, workflow) : null;
   if (gap) summary = ANSWER_TEXT.nothing_in_dates.replace('{from}', dayText(gap.from)).replace('{to}', dayText(gap.to)).replace('{newest}', dayText(gap.newest));
+  // 21 Dec (Govind's review #2): the industry asked is the subject of no news
+  const noIndustry = nothing && !gap ? industryGap(run, workflow) : null;
+  if (noIndustry) {
+    const own = understood && understood.client && understood.client.industry;
+    summary = (own ? ANSWER_TEXT.nothing_on_industry.replace('{own}', own) : ANSWER_TEXT.nothing_on_industry_plain).replace('{industry}', noIndustry.join(', '));
+  }
   let summaryBy = 'code';
 
   // the AI writes only the short answer, when there is something to say

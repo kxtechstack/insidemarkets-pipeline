@@ -276,6 +276,9 @@ module.exports = {
     nothing_answers: 'The news in your data does not answer this question, so I am not giving an answer that the news does not support.',
     // nothing found, and the dates asked are after the newest news in the data
     nothing_in_dates: 'Your data has no news from {from} to {to}. The newest news in your data is from {newest}, so I can not answer for those dates.',
+    // 21 Dec: the industry asked is the subject of no news in the data
+    nothing_on_industry: 'I could not find news about {industry} in your data. Your news covers the {own} industry, so I am not giving an answer that the news does not support.',
+    nothing_on_industry_plain: 'I could not find news about {industry} in your data, so I am not giving an answer that the news does not support.',
     list_intro: 'Here are the {n} news items from your data that match the question, with their sources.',
     list_intro_one: 'Here is the 1 news item from your data that matches the question, with its source.',
     // the AI points did not pass the checks, but news naming the company was found
@@ -354,6 +357,12 @@ module.exports = {
   // Off unless .env says DR_CUSTOM_SOURCES=on. Off = the chat works exactly
   // as before (no document is ever searched).
   CUSTOM_SOURCES_ON: String(process.env.DR_CUSTOM_SOURCES || '').toLowerCase() === 'on',
+  // 21 Dec (Govind's review #2, FMCG): an industry the user names must be the
+  // subject of some news (a title, or the summary of at least this many news),
+  // else the answer says the data has no news about it. Off unless .env says
+  // DR_INDUSTRY_CHECK=on (off = exactly as before).
+  INDUSTRY_CHECK_ON: /^(on|true|1|yes)$/i.test(String(process.env.DR_INDUSTRY_CHECK || '').trim()),
+  INDUSTRY_SUMMARY_MIN: 3,
   // After a news search, at most this many pieces of the client's documents
   // are added to what the AI reads ...
   CUSTOM_MAX_ITEMS: Number(process.env.DR_CUSTOM_MAX_ITEMS) || 5,

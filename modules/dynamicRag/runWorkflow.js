@@ -43,7 +43,7 @@ const {
   SEARCH_MAX_PIECES, EXACT_READ_MAX_ROWS, TAGGED_MAX_SIGNALS, RARE_WORD_MAX_SIGNALS,
   JOB_PROMPT_IDS, AI_ITEM_CHARS, AI_MAX_FINDINGS_IN, CLUSTER_AI_MIN, ANSWER_AI_CALLS, AI_CALL_TIMEOUT_MS,
   REPORTED_LATER_DAYS, MIN_SUPPORTED, ANSWER_TEXT, POINT_SOURCES_CHECK_FROM,
-  CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS, CUSTOM_JOINED_CHARS,
+  INDUSTRY_CHECK_ON, INDUSTRY_SUMMARY_MIN, CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS, CUSTOM_JOINED_CHARS,
   DEEP_NEWS_MAX_TO_AI, SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI, SEC_PICK_TOKENS,
   AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING, SUMMARISE_POINTS_PER_HEADING, SUMMARISE_MAX_POINTS,
   RISK_HEADINGS, RISKS_PER_HEADING, RISKS_MAX, AI_RISKS_TOKENS, COMPARE_SAME_NEWS_SHARE,
@@ -1324,7 +1324,89 @@ function startSecRanking(understood, ctx) {
 }
 
 async function retrieveData(inputs, ctx) {
-  return withPinned(await withSecSources(await withCustomSources(await retrieveNews(inputs, ctx), inputs, ctx), inputs, ctx), ctx);
+  return withPinned(await withIndustryCheck(await withSecSources(await withCustomSources(await retrieveNews(inputs, ctx), inputs, ctx), inputs, ctx), ctx), ctx);
+}
+
+// 21 Dec (Govind's review #2: "What is the latest news on FMCG industry in
+// India?" for Asian Paints got paint news, written as "FMCG and coatings
+// news"). The client's data has no news ABOUT FMCG: the word is only inside
+// a few texts (a person's past job, a page of an annual report). The search
+// by meaning then gave the closest news, which is paint news.
+// General rule (any client, any industry, no word list): an INDUSTRY the
+// user names in the question (Step 5 "industries", its words typed in the
+// question, not the client's own industry) must be the subject of some news:
+// each of its words in a news TITLE (any tab, any date), or in the SUMMARY
+// of at least INDUSTRY_SUMMARY_MIN news. When no named industry passes, the
+// search keeps only the client's document pieces whose title / heading names
+// it, and the answer says plainly that the data has no news about it
+// (output.industry_absent). A failed read, no industry named, or the
+// client's own industry: nothing changes. Only when .env says
+// DR_INDUSTRY_CHECK=on (off = exactly as before).
+let industryOn = null;
+/** Tests: turn the industry check on / off; null = .env (DR_INDUSTRY_CHECK). */
+function useIndustryCheck(on) { industryOn = on; }
+const industryChecks = new WeakMap();   // key: the question's understood object
+// words that make a phrase an industry, not what it is about (small grammar set)
+const INDUSTRY_KIND_WORDS = new Set(['industry', 'industries', 'sector', 'sectors', 'market', 'markets', 'segment', 'segments',
+  'space', 'business', 'businesses', 'category', 'categories', 'company', 'companies', 'firms', 'players', 'trade', 'and']);
+// a word as a whole word, also with a plural ending ("paint" ~ "paints", "coating" ~ "coatings")
+function industryWordRegex(w) {
+  const stem = w.length > 4 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w;
+  return `(^|[^a-z0-9])(${stem.replace(/[^a-z0-9]/g, '')})(s|es)?([^a-z0-9]|$)`;
+}
+function industryWordsOf(industry, u) {
+  const typed = plain((u && (u.question_typed || u.question_text)) || '').split(' ');
+  const own = plain((u && u.client && u.client.company_name) || '').split(' ');
+  return [...new Set(plain(industry).split(' ').filter((w) => w.length >= 3 && /[a-z]/.test(w)
+    && !INDUSTRY_KIND_WORDS.has(w) && !own.includes(w) && !PLACES[standardPlace(w)] && typed.includes(w)))];
+}
+async function industryAbsent(ctx) {
+  const u = ctx.understood;
+  if (!u || !ctx.clientId) return null;
+  if (industryChecks.has(u)) return industryChecks.get(u);
+  const run = (async () => {
+    const s = getStore();
+    if (typeof s.readTagged !== 'function') return null;
+    const ownIndustry = plain((u.client && u.client.industry) || '');
+    const asked = (u.industries || []).map((x) => String(x || '').trim()).filter(Boolean)
+      .filter((x) => !ownIndustry || plain(x) !== ownIndustry)
+      .map((name) => ({ name, words: industryWordsOf(name, u) }))
+      .filter((x) => x.words.length);
+    if (!asked.length) return null;
+    const present = async (w) => {
+      const regex = industryWordRegex(w);
+      const reads = Object.values(TABLES).flatMap((t) => [
+        s.readTagged(t.table, { clientId: ctx.clientId, keyCol: t.key, column: t.titleCol, regex, dateCol: t.dateCol, limit: 1 }).then((k) => k.length >= 1),
+        (t.textCols || []).length ? s.readTagged(t.table, { clientId: ctx.clientId, keyCol: t.key, column: t.textCols[0], regex, dateCol: t.dateCol, limit: INDUSTRY_SUMMARY_MIN }) : Promise.resolve([]),
+      ]);
+      const got = await Promise.all(reads);
+      const titled = got.filter((x) => x === true).length > 0;
+      const inSummaries = got.filter(Array.isArray).reduce((a, k) => a + k.length, 0);
+      return titled || inSummaries >= INDUSTRY_SUMMARY_MIN;
+    };
+    try {
+      for (const a of asked) {
+        const each = await Promise.all(a.words.map(present));
+        if (each.every(Boolean)) return null;   // one named industry is in the news: nothing changes
+      }
+    } catch (e) {
+      return null;   // a failed read: nothing changes
+    }
+    return { names: asked.map((a) => a.name), words: [...new Set(asked.flatMap((a) => a.words))] };
+  })();
+  industryChecks.set(u, run);
+  return run;
+}
+async function withIndustryCheck(out, ctx) {
+  const on = industryOn === null ? INDUSTRY_CHECK_ON : industryOn;
+  if (!on || !out || !Array.isArray(out.items)) return out;
+  const absent = await industryAbsent(ctx);
+  if (!absent) return out;
+  const rx = new RegExp(absent.words.map(industryWordRegex).join('|'), 'i');
+  // only a client document whose title / heading names the industry stays
+  const kept = out.items.filter((it) => it.module === 'custom' && rx.test(plain(it.title)));
+  const note = `industries: ${absent.names.join(', ')} is the subject of no news in your data (no title, and fewer than ${INDUSTRY_SUMMARY_MIN} summaries name it), so ${out.items.length - kept.length} news found only by closeness of meaning were left out`;
+  return { ...out, items: kept, industry_absent: absent.names, note: [out.note, note].filter(Boolean).join('; ') };
 }
 
 // 11 Dec (Step 4 Stage 2, Sneha: "explain point 2" must read again the news
@@ -3097,7 +3179,7 @@ async function validateEvidence(inputs, ctx) {
 // The jobs written so far (filter_data: never planned, the searches filter
 // themselves; forecast: not in Layer 1).
 const JOBS = {
-  retrieve_data: retrieveData, structured_search: structuredSearch,
+  retrieve_data: retrieveData, structured_search: async (inputs, ctx) => withIndustryCheck(await structuredSearch(inputs, ctx), ctx),
   extract_facts: extractFacts, summarise, compare, cluster, identify_patterns: identifyPatterns,
   identify_gaps: identifyGaps, discover_opportunities: discoverOpportunities, analyse_risks: analyseRisks,
   validate_evidence: validateEvidence,
@@ -3249,7 +3331,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

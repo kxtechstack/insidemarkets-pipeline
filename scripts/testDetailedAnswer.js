@@ -329,6 +329,17 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return (a === 'Competitors raised prices [1].' && /No new plants/.test(b) && c === 'Competitors raised prices [1].') || { a, b, c };
   });
 
+  await check('a sentence about "the available points" / "the supplied information" is left out; normal sentences stay', async () => {
+    const a = da.withoutNoGapLines('Indigo took a Q3 increase [4]. No specific increase amount was found for Indigo Paints in the available points [2][4].');
+    const b = da.withoutNoGapLines('Indigo took a Q3 increase [4]. Points of sale grew to 20,000 outlets, with more information on dealers given in the report [12].');
+    return (a === 'Indigo took a Q3 increase [4].' && /20,000 outlets/.test(b)) || { a, b };
+  });
+  await check('first sentence cut, the next one says "that month": left out ("Indigo timing" on the dashboard)', async () => {
+    const res = da.checkDetails([{ heading: 'Indigo timing', text: 'Indigo Paints took one Q3 price increase by 2 November, with a second due in the third week of November [4]. The reporting said Indigo and nearly every major Indian decorative paints company were raising prices again that month [5][15]. No specific increase amount was found for Indigo Paints in the available points [2][4].' }],
+      ok, 'Competitors are pushing prices up [1].', ['Indigo Paints took one Q3 price increase by 2 November, with a second due in the third week of November.']);
+    return (res.paragraphs.length === 0 && res.problems.some((x) => /next one points back to it/.test(x))) || res;
+  });
+
   // 21 Dec: a day written with its month name is the source's own date
   const book = { item: (n) => ({ 1: { title: 'Asian Paints keeps ESG score at 71', text: 'retained a score of 71', date: '2026-09-03' }, 2: { title: 'X', text: 'y', date: '2026-11-17' } })[n] };
   await check('numbersIn: "3 September 2026" / "September 3" match the source date 2026-09-03', async () => {

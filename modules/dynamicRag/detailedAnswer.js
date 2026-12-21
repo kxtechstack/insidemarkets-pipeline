@@ -105,7 +105,12 @@ const NO_GAP = /^nothing(?:\s+(?:important|significant|major|key|else|relevant))
 // 21 Dec (dashboard: "No important gap was found in the supplied information
 // [1][2]..." at the top of the price answer): the same sentence with "gap"
 const NO_GAP_2 = /^no\s+(?:other\s+|further\s+|additional\s+)?(?:important\s+|significant\s+|major\s+|key\s+|relevant\s+)?(?:information|details?|facts?|news|data|gaps?)\s+(?:was|were)\s+(?:found|reported|given|available|identified)\b/i;
-const isNoGap = (s) => NO_GAP.test(s) || NO_GAP_2.test(String(s).trim());
+// 21 Dec (dashboard, price answer: "No specific increase amount ... was found
+// for Indigo Paints in the available points"): a sentence that talks about
+// the points / information the AI was GIVEN is the chat's inside wording,
+// never news for the user (small grammar set)
+const ABOUT_THE_INPUT = /\b(?:in|from|among|within)\s+the\s+(?:available|supplied|provided|given)\s+(?:points|information|items|facts|data|news|evidence)\b|\bthe\s+(?:supplied|provided)\s+(?:points|information|facts|items|evidence)\b/i;
+const isNoGap = (s) => NO_GAP.test(s) || NO_GAP_2.test(String(s).trim()) || ABOUT_THE_INPUT.test(String(s));
 const withoutNoGapLines = (text) => sentencesOf(text).filter((s) => !isNoGap(s)).join(' ');
 // a paragraph whose first sentence points back ("This suggests ...", "These
 // moves ...") has lost what it points to: it is not shown (small grammar set)
@@ -132,7 +137,9 @@ const POINTS_BACK_EARLY = /^["']?(?:\S+\s+){0,3}(?:this|these|those|such|also|th
 // 21 Dec (TEST, paint answer: "Birla Opus's large-scale entry is part of
 // this supply expansion" after its first sentence was cut): "this" + a thing
 // points back too, except a time ("this year", "this quarter"; small grammar set)
-const POINTS_BACK_ANYWHERE = /\b(?:these|those)\b|\bsuch\b(?!\s+as\b)|\bthis\b(?!\s+(?:year|month|week|quarter|period|time|season|decade|fiscal|financial)\b)/i;
+// (dashboard, price answer: "... was raising prices again that month" after
+// the cut sentence that named the month): "that month / week / year ..."
+const POINTS_BACK_ANYWHERE = /\b(?:these|those)\b|\bsuch\b(?!\s+as\b)|\bthis\b(?!\s+(?:year|month|week|quarter|period|time|season|decade|fiscal|financial)\b)|\bthat\s+(?:day|week|month|quarter|year|period|time|season)\b/i;
 const startWords = (t) => String(t).toLowerCase().replace(/\[\d+\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').slice(0, 6).join(' ');
 
 /**
