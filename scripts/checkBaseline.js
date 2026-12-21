@@ -11,6 +11,7 @@
  *   1. node server.js                       (in another terminal, as usual)
  *   2. node scripts/checkBaseline.js run before          -> all 100 questions
  *      node scripts/checkBaseline.js run before q1-50    -> only some (q1-50, q51-, q7)
+ *      node scripts/checkBaseline.js run before p1       -> one at a time (default: 3 at a time)
  *   3. (make the change, restart the server)
  *   4. node scripts/checkBaseline.js run after
  *   5. node scripts/checkBaseline.js compare before after
@@ -42,8 +43,19 @@ const USER_ID = process.env.DR_BASELINE_USER_ID || 'f303ad3e-b134-42a3-848e-c351
 const BANK = path.join(__dirname, 'baselineQuestionsAsianPaints.json');
 const LOGS = path.join(__dirname, 'logs');
 // our AI account allows about 50 AI calls a minute; one full answer uses up to
-// about 10, so one question at a time with a short pause between them
-const PAUSE_MS = Number(process.env.DR_BASELINE_PAUSE_MS) || 8000;
+// about 10. 22 Dec (Sneha: a full run took 1.5 hours): 3 questions at a time
+// by default ("p1" = one at a time, as before; "p2", "p4" ...). The AI client
+// already waits and retries when the AI says "too many calls" (429), and a
+// question that still fails (error / timeout) is asked once more, alone, at
+// the end, so a busy minute never shows up as "worse".
+const PAUSE_MS = Number(process.env.DR_BASELINE_PAUSE_MS) || 3000;
+const PARALLEL_DEFAULT = Number(process.env.DR_BASELINE_PARALLEL) || 3;
+const PARALLEL_MAX = 4;
+const parallelOf = (args) => {
+  const p = (args || []).find((a) => /^p\d+$/i.test(a));
+  return Math.min(PARALLEL_MAX, Math.max(1, p ? Number(p.slice(1)) : PARALLEL_DEFAULT));
+};
+const failedStatus = (st) => /^(error|http)/.test(String(st || ''));
 const TIMEOUT_MS = 180000;
 
 const fileOf = (name) => path.join(LOGS, `baseline_${String(name).replace(/[^\w-]/g, '_')}.json`);
@@ -118,19 +130,37 @@ async function run(name, args) {
   try { await fetch(BASE_URL); } catch (e) { throw new Error(`the chat server is not running at ${BASE_URL}. Start it first: node server.js`); }
   const chats = [];
   const todo = bank.map((item, i) => ({ item, k: i + 1 })).filter((x) => want(x.k));
-  console.log(`Run "${name}": ${todo.length} questions, client ${CLIENT_ID} (one at a time, about 1 minute each)`);
-  for (const [n, { item, k }] of todo.entries()) {
+  const parallel = parallelOf(args);
+  const t0 = Date.now();
+  console.log(`Run "${name}": ${todo.length} questions, client ${CLIENT_ID} (${parallel} at a time)`);
+  let done = 0;
+  const askOne = async ({ item, k }, again = false) => {
     const r = await askChat(item.q);
     const f = factsOf(item, r);
     if (f.conversation_id) chats.push(f.conversation_id);
     saved.answers[`q${k}`] = f;
     saved.updated = new Date().toISOString();
     fs.writeFileSync(file, JSON.stringify(saved, null, 2), 'utf8');   // saved after every question (a stop loses nothing)
+    if (!again) done += 1;
     const onTab = f.sources.filter((s) => s.module === f.tab).length;
-    console.log(`  q${k} [${n + 1}/${todo.length}] ${f.status} · ${f.sources.length} sources${['any', 'none'].includes(f.tab) ? '' : ` (${onTab} from ${f.tab})`} · ${Math.round(f.ms / 1000)} s · ${item.q}`);
-    if (n < todo.length - 1) await sleep(PAUSE_MS);
-  }
+    console.log(`  q${k} [${again ? 'asked again' : `${done}/${todo.length}`}] ${f.status} · ${f.sources.length} sources${['any', 'none'].includes(f.tab) ? '' : ` (${onTab} from ${f.tab})`} · ${Math.round(f.ms / 1000)} s · ${item.q}`);
+  };
+  let next = 0;
+  const worker = async (w) => {
+    await sleep(w * 2000);   // the workers start a little apart
+    while (next < todo.length) {
+      const t = todo[next]; next += 1;
+      await askOne(t);
+      if (next < todo.length) await sleep(PAUSE_MS);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(parallel, todo.length) }, (_, w) => worker(w)));
+  // a question that failed (error / timeout / not an answer) is asked once more, alone
+  const failed = todo.filter(({ k }) => failedStatus(saved.answers[`q${k}`].status));
+  if (failed.length) console.log(`Asking again, one at a time: ${failed.map(({ k }) => `q${k}`).join(' ')}`);
+  for (const t of failed) { await sleep(PAUSE_MS); await askOne(t, true); }
   await deleteChats(chats);
+  console.log(`Done in ${Math.round((Date.now() - t0) / 60000)} min.`);
   console.log(`Saved: ${file}`);
 }
 
@@ -205,13 +235,13 @@ function show(name) {
   }
 }
 
-module.exports = { wanted, factsOf };
+module.exports = { wanted, factsOf, parallelOf, failedStatus };
 
 if (require.main === module) {
   const [cmd, ...rest] = process.argv.slice(2);
   const go = cmd === 'run' ? run(rest[0], rest.slice(1)) : cmd === 'compare' ? Promise.resolve(compare(rest[0], rest[1])) : cmd === 'show' ? Promise.resolve(show(rest[0])) : null;
   if (!go) {
-    console.log('Use: node scripts/checkBaseline.js run <name> [q1-50]   |   compare <before> <after>   |   show <name>');
+    console.log('Use: node scripts/checkBaseline.js run <name> [q1-50] [p1-p4]   |   compare <before> <after>   |   show <name>');
     process.exit(1);
   }
   go.catch((e) => { console.error(`STOPPED: ${e.message}`); process.exit(1); });

@@ -38,7 +38,7 @@ const { LIMITS } = require('./constants');
 const { runForClient, isRunning, lastRun, clientSchedule, registerOppHighlights, refreshOppHighlights } = require('./runOpp');
 const { readClientProfile, buildSearches, loadIndustries, clearIndustriesCache } = require('./collectNews');
 const { regionCheck } = require('./fitCheck');
-const { coreName } = require('./readNews');
+const { coreName, countryName } = require('./readNews');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -169,6 +169,7 @@ async function getItem(who, id) {
 
   return {
     item: {
+      kind: 'opportunity',
       id: row.id,
       status: statusOf(row, opened.get(row.id)),
       company: {
@@ -185,16 +186,7 @@ async function getItem(who, id) {
         signalCount: row.signal_count || own.length,
       },
       // company facts: null = not found, the screen hides it (never guessed). Filled in a later phase.
-      about: {
-        hq: clean(c.hq_city) || clean(c.country),
-        revenue: clean(c.revenue_estimate),
-        employees: clean(c.employees),
-        ceo: clean(c.ceo),
-        website: clean(c.domain),
-        founded: clean(c.founded_year),
-        industry: clean(c.industry),
-        companyType: clean(c.company_type),
-      },
+      about: aboutOf(c),
       signals: (sigs || []).map((s) => ({
         id: s.id,
         date: isoDay(s.event_date),
@@ -211,8 +203,56 @@ async function getItem(who, id) {
 }
 
 /**
+ * 22 Dec: open a SIMILAR company like a row of the list.
+ *  - this client has an opportunity of that company (older than the list window) -> exactly that opportunity (getItem)
+ *  - none -> the same item shape, kind 'company': name, overview, facts, its own similar companies; no headline, no
+ *    signals, no status (the screen hides those parts, and the bookmark).
+ * Only this client's rows are read; company facts are public facts about the company (the company table is shared).
+ */
+async function getCompany(who, companyId) {
+  if (!UUID.test(String(companyId))) throw new OppError(400, 'BAD_ID', 'Not a valid id.');
+  const companies = await companiesById([companyId]);
+  const c = companies.get(companyId);
+  if (!c) throw new OppError(404, 'NOT_FOUND', 'This company was not found.');
+  const { data: own, error } = await supabase.from('opp_opportunities').select('id, latest_event_date')
+    .eq('client_id', who.clientId).eq('company_id', companyId)
+    .order('latest_event_date', { ascending: false }).limit(1);
+  if (error) throw new Error(`opp_opportunities read failed: ${error.message}`);
+  if (own && own.length) return getItem(who, own[0].id);
+  return {
+    item: {
+      kind: 'company',
+      id: c.id,
+      status: 'opened',
+      company: { name: c.name, overview: clean(c.description) },
+      opportunity: { tag: null, detectedDate: null, headline: null, summary: null, fitReason: null, advice: null, signalCount: 0 },
+      about: aboutOf(c),
+      signals: [],
+      similarCompanies: await similarCompanies(who.clientId, null, c),
+    },
+  };
+}
+
+// the "About the company" facts (same for the opened company and for each similar company)
+function aboutOf(c) {
+  return {
+    hq: clean(c.hq_city) || clean(countryName(c.country)),
+    revenue: clean(c.revenue_estimate),
+    employees: clean(c.employees),
+    ceo: clean(c.ceo),
+    website: clean(c.domain),
+    founded: clean(c.founded_year),
+    industry: clean(c.industry),
+    companyType: clean(c.company_type),
+  };
+}
+
+/**
  * Similar companies (no AI): same industry, inside the client's regions, no row for this client in the last 30 days,
  * not the client or a competitor. The reason is built by the code. Up to 12 (the screen shows 4 first).
+ * 22 Dec: each one also carries its company facts (about + overview), so the screen can open it like the main company,
+ * and the id of this client's latest older opportunity of that company (if there is one). The country is the country
+ * NAME ("Japanese" -> "Japan"), so the region check is right and the reason reads well.
  */
 async function similarCompanies(clientId, row, company) {
   if (!company || !company.industry) return [];
@@ -220,7 +260,7 @@ async function similarCompanies(clientId, row, company) {
   try { profile = await readClientProfile(clientId); } catch (e) { return []; }
   const blocked = [profile.companyName, ...profile.competitors].map(coreName).filter(Boolean);
   const { data: pool, error } = await supabase.from('opp_companies')
-    .select('id, name, industry, country, hq_city, description, domain')
+    .select('id, name, industry, country, hq_city, description, domain, revenue_estimate, employees, ceo, founded_year, company_type')
     .eq('industry', company.industry).neq('id', company.id).limit(200);
   if (error || !pool || !pool.length) return [];
   const since = new Date(Date.now() - 30 * DAY).toISOString().slice(0, 10);
@@ -234,17 +274,33 @@ async function similarCompanies(clientId, row, company) {
     const key = coreName(p.name);
     if (!key || seen.has(key)) continue;
     if (blocked.some((b) => key === b || key.startsWith(`${b} `))) continue;
-    if (!p.country) continue;                                                     // place must be known
-    if (!regionCheck({ companyCountry: p.country }, profile).ok) continue;
+    const country = countryName(p.country);
+    if (!country) continue;                                                       // place must be known
+    if (!regionCheck({ companyCountry: country }, profile).ok) continue;
     out.push({
       id: p.id,
       name: p.name,
       industry: p.industry,
-      country: p.country,
-      reason: `Also in ${p.industry}${p.country ? `, based in ${p.country}` : ''}, inside your target regions`,
+      country,
+      reason: `Also in ${p.industry}, based in ${country}, inside your target regions`,
+      overview: clean(p.description),
+      about: aboutOf(p),
+      opportunityId: null,
     });
     seen.add(key);
     if (out.length >= 12) break;
+  }
+  // this client's latest OLDER opportunity of each similar company (none in the last 30 days, see above): the screen
+  // can open it like any row of the list. Only this client's rows are read.
+  if (out.length) {
+    const older = await inBatches(out.map((o) => o.id), (part) => supabase.from('opp_opportunities').select('id, company_id, latest_event_date')
+      .eq('client_id', clientId).in('company_id', part)).catch(() => []);
+    const latest = new Map();
+    for (const r of older) {
+      const had = latest.get(r.company_id);
+      if (!had || String(r.latest_event_date) > String(had.latest_event_date)) latest.set(r.company_id, r);
+    }
+    for (const o of out) if (latest.has(o.id)) o.opportunityId = latest.get(o.id).id;
   }
   return out;
 }
@@ -433,6 +489,7 @@ function registerFindOpportunitiesRoute(app) {
     return { types: p.types.map((t) => t.name) };
   }));
   app.get('/find-opportunities/item/:id', handle(async (who, req) => getItem(who, req.params.id)));
+  app.get('/find-opportunities/company/:id', handle(async (who, req) => getCompany(who, req.params.id)));   // 22 Dec: a similar company
   app.post('/find-opportunities/item/:id/opened', handle(async (who, req) => markOpened(who, req.params.id)));
   app.delete('/find-opportunities/item/:id/opened', handle(async (who, req) => restoreStatus(who, req.params.id)));
 

@@ -27,7 +27,7 @@
 
 const { callLLM } = require('../llmClient');
 const { getPrompt, fillPrompt } = require('../promptStore');
-const { standardPlaces, isCountry, placeFromAdjective, REGIONS } = require('../placeNames');
+const { standardPlaces, isCountry, placeFromAdjective, REGIONS, PLACES } = require('../placeNames');
 
 /** 19 Dec: the AI's country -> the country NAME. "Indian" -> "India", "Egyptian" -> "Egypt", "UAE" -> "United Arab Emirates".
  *  Not known at all = kept as written (as before). */
@@ -36,7 +36,13 @@ function countryName(value) {
   if (!raw || /^(null|none|unknown|n\/a)$/i.test(raw)) return null;
   const p = standardPlaces([raw])[0] || null;
   if (p && (isCountry(p) || REGIONS.has(p))) return p;
-  return placeFromAdjective(raw) || p;
+  const fromWord = placeFromAdjective(raw);
+  if (fromWord) return fromWord;
+  // two-word country words: "Sri Lankan" -> "Sri Lanka", "South Korean" -> "South Korea" (country name + a short ending)
+  const lower = raw.toLowerCase();
+  const stem = Object.keys(PLACES).filter((k) => k.length >= 4 && isCountry(k) && lower.startsWith(k.toLowerCase()) && /^(n|an|ian|ese|i|ish|ean)$/.test(lower.slice(k.length)))
+    .sort((x, y) => y.length - x.length)[0];
+  return stem || p;
 }
 const { LIMITS } = require('./constants');
 
@@ -278,4 +284,4 @@ async function readNews(items, profile, { windowDays = LIMITS.DAILY_RUN_DAYS, ru
   };
 }
 
-module.exports = { readNews, checkAnswer, numbersMissing, nameInText, coreName, parseJson, PROMPT_ID, SKIP_REASONS };
+module.exports = { readNews, checkAnswer, numbersMissing, nameInText, coreName, parseJson, countryName, PROMPT_ID, SKIP_REASONS };
