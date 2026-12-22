@@ -80,6 +80,9 @@ function nameKeys(name) {
 const safeKey = (k) => String(k).replace(/[^a-z0-9.% &-]/g, '').trim();
 const keyList = (keys) => keys.map(safeKey).filter(Boolean).map((k) => `"${k}"`).join(',');
 
+/** the name a new company gets: the shortest name used is usually the clean one ("Honda" over "Honda Motor Co., Ltd.") */
+const cleanName = (group) => [...group.names].sort((a, b) => a.length - b.length)[0];
+
 /** keeps the most used value (ties: the first one) */
 function mostUsed(values) {
   const n = new Map();
@@ -120,7 +123,13 @@ function groupByCompany(signals) {
  * @param group from groupByCompany
  * @returns the opp_companies row
  */
-async function findOrAddCompany(group) {
+/**
+ * opts.addIfMissing = false (22 Dec): only LOOK the company up, never add it (returns null when it is not stored yet).
+ * runOpp adds a company only when one of its rows passes the checks and is saved, so companies that fail the
+ * industry check or the AI fit check are no longer left in opp_companies without any opportunity.
+ */
+async function findOrAddCompany(group, opts = {}) {
+  const addIfMissing = opts.addIfMissing !== false;
   const keys = (group.keys && group.keys.length ? group.keys : [group.key]).filter(Boolean);
   // learn the other keys of a company found (so the next spelling is found too); quiet if the column is not there yet
   const learnKeys = async (found) => {
@@ -161,8 +170,9 @@ async function findOrAddCompany(group) {
     return found;
   }
 
+  if (!addIfMissing) return null;
   // new company: the shortest name used is usually the clean one ("Honda" over "Honda Motor Co., Ltd.")
-  const name = [...group.names].sort((a, b) => a.length - b.length)[0];
+  const name = cleanName(group);
   const row = {
     name,
     name_key: group.key,
@@ -183,4 +193,4 @@ async function findOrAddCompany(group) {
   throw new Error(`opp_companies insert failed: ${aErr.message}`);
 }
 
-module.exports = { nameKey, nameKeys, groupByCompany, findOrAddCompany, mostUsed };
+module.exports = { nameKey, nameKeys, groupByCompany, findOrAddCompany, mostUsed, cleanName };

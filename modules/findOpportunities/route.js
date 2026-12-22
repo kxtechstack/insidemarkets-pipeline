@@ -248,59 +248,51 @@ function aboutOf(c) {
 }
 
 /**
- * Similar companies (no AI): same industry, inside the client's regions, no row for this client in the last 30 days,
- * not the client or a competitor. The reason is built by the code. Up to 12 (the screen shows 4 first).
- * 22 Dec: each one also carries its company facts (about + overview), so the screen can open it like the main company,
- * and the id of this client's latest older opportunity of that company (if there is one). The country is the country
- * NAME ("Japanese" -> "Japan"), so the region check is right and the reason reads well.
+ * Similar companies (no AI) - 22 Dec, changed: ONLY THIS CLIENT'S OWN LEADS.
+ * Other companies of the same industry that have an opportunity (a signal) for THIS client in the last HISTORY_DAYS,
+ * newest first, one line per company, not the client or a competitor, up to 12.
+ * Why: opp_companies is shared by all clients, so the old way (any stored company of the same industry) showed
+ * companies found for OTHER clients, with no signal for this one. Now every line has a signal for this client and
+ * opens its normal opportunity page (opportunityId).
  */
+const dayText = (d) => {
+  const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  return `${Number(m[3])} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(m[2]) - 1]} ${m[1]}`;
+};
 async function similarCompanies(clientId, row, company) {
   if (!company || !company.industry) return [];
   let profile;
   try { profile = await readClientProfile(clientId); } catch (e) { return []; }
   const blocked = [profile.companyName, ...profile.competitors].map(coreName).filter(Boolean);
-  const { data: pool, error } = await supabase.from('opp_companies')
-    .select('id, name, industry, country, hq_city, description, domain, revenue_estimate, employees, ceo, founded_year, company_type')
-    .eq('industry', company.industry).neq('id', company.id).limit(200);
-  if (error || !pool || !pool.length) return [];
-  const since = new Date(Date.now() - 30 * DAY).toISOString().slice(0, 10);
-  const recent = await inBatches(pool.map((p) => p.id), (part) => supabase.from('opp_opportunities').select('company_id')
-    .eq('client_id', clientId).gte('latest_event_date', since).in('company_id', part)).catch(() => []);
-  const busy = new Set(recent.map((r) => r.company_id));
+  const since = new Date(Date.now() - LIMITS.HISTORY_DAYS * DAY).toISOString().slice(0, 10);
+  const { data: leads, error } = await supabase.from('opp_opportunities')
+    .select('id, company_id, company_name, opportunity_type, latest_event_date')
+    .eq('client_id', clientId).neq('company_id', company.id).gte('latest_event_date', since)
+    .order('latest_event_date', { ascending: false }).limit(500);
+  if (error || !leads || !leads.length) return [];
+  const companies = await companiesById([...new Set(leads.map((l) => l.company_id))]);
   const out = [];
-  const seen = new Set([coreName(company.name)]);                                 // one line per company name (the shared
-  for (const p of pool) {                                                         // company table can hold two rows of one name)
-    if (busy.has(p.id)) continue;
-    const key = coreName(p.name);
+  const seen = new Set([coreName(company.name)]);                                 // one line per company (newest lead)
+  for (const l of leads) {
+    const p = companies.get(l.company_id);
+    if (!p || p.industry !== company.industry) continue;                          // same industry only
+    const key = coreName(p.name || l.company_name);
     if (!key || seen.has(key)) continue;
     if (blocked.some((b) => key === b || key.startsWith(`${b} `))) continue;
     const country = countryName(p.country);
-    if (!country) continue;                                                       // place must be known
-    if (!regionCheck({ companyCountry: country }, profile).ok) continue;
     out.push({
       id: p.id,
-      name: p.name,
+      name: l.company_name || p.name,
       industry: p.industry,
       country,
-      reason: `Also in ${p.industry}, based in ${country}, inside your target regions`,
+      reason: `Also in ${p.industry}${country ? `, based in ${country}` : ''}. Latest signal: ${l.opportunity_type}${l.latest_event_date ? `, ${dayText(l.latest_event_date)}` : ''}`,
       overview: clean(p.description),
       about: aboutOf(p),
-      opportunityId: null,
+      opportunityId: l.id,
     });
     seen.add(key);
     if (out.length >= 12) break;
-  }
-  // this client's latest OLDER opportunity of each similar company (none in the last 30 days, see above): the screen
-  // can open it like any row of the list. Only this client's rows are read.
-  if (out.length) {
-    const older = await inBatches(out.map((o) => o.id), (part) => supabase.from('opp_opportunities').select('id, company_id, latest_event_date')
-      .eq('client_id', clientId).in('company_id', part)).catch(() => []);
-    const latest = new Map();
-    for (const r of older) {
-      const had = latest.get(r.company_id);
-      if (!had || String(r.latest_event_date) > String(had.latest_event_date)) latest.set(r.company_id, r);
-    }
-    for (const o of out) if (latest.has(o.id)) o.opportunityId = latest.get(o.id).id;
   }
   return out;
 }
