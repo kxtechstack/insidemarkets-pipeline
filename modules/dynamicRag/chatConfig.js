@@ -277,7 +277,8 @@ module.exports = {
   DETAILED_TIMEOUT_MS: 60000,
   // the fixed words of the answer (written by code, not by the AI)
   ANSWER_TEXT: {
-    nothing_found: 'I could not find news in your data that answers this question. The searches below found nothing, so I am not giving an answer that the news does not support.',
+    // 22 Dec (Govind review #11: the user need not see our steps or searches): no "searches below"
+    nothing_found: 'I could not find news in your data that answers this question, so I am not giving an answer that the news does not support.',
     // the searches found news, but none of it answers the question
     nothing_answers: 'The news in your data does not answer this question, so I am not giving an answer that the news does not support.',
     // nothing found, and the dates asked are after the newest news in the data
@@ -288,11 +289,12 @@ module.exports = {
     list_intro: 'Here are the {n} news items from your data that match the question, with their sources.',
     list_intro_one: 'Here is the 1 news item from your data that matches the question, with its source.',
     // the AI points did not pass the checks, but news naming the company was found
-    named_list_intro: 'I could not write a checked summary, so here are the {n} news items from your data that name it, with their sources.',
-    named_list_intro_one: 'I could not write a checked summary, so here is the 1 news item from your data that names it, with its source.',
+    // 22 Dec (Govind review #9 / #12): no "I could not write a checked summary" (it read like an error)
+    named_list_intro: 'Your data has no direct answer to this question. Here are the {n} news items that name it, with their sources.',
+    named_list_intro_one: 'Your data has no direct answer to this question. Here is the 1 news item that names it, with its source.',
     // 3 Dec: the AI step wrote nothing, but news very close to the question was found
-    close_list_intro: 'I could not write a checked summary, so here are the {n} news items from your data that are closest to the question, with their sources.',
-    close_list_intro_one: 'I could not write a checked summary, so here is the 1 news item from your data that is closest to the question, with its source.',
+    close_list_intro: 'Your data has no direct answer to this question. Here are the {n} news items closest to it, with their sources.',
+    close_list_intro_one: 'Your data has no direct answer to this question. Here is the 1 news item closest to it, with its source.',
     // 3 Dec: what the SEC 10-K data could not give (seccheck #40-45)
     sec_no_year: 'Our SEC data has no 10-K of {name} for the period asked (the latest we hold is the {latest})',
     sec_ambiguous: '"{name}" fits more than one US-listed company ({candidates}), so no SEC 10-K was used for it',

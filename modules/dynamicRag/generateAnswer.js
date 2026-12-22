@@ -167,7 +167,26 @@ function resultRefs(run, workflow) {
 }
 
 const LIST_TEXT_CHARS = 300;
-const listText = (it) => (it.text ? workflowTools.cutAtWord(String(it.text), LIST_TEXT_CHARS) : null);
+// our own steps and search words, never shown to the user (22 Dec, review #11)
+const INTERNAL_LIMIT = /^(The [\w -]+ step (found nothing to report|did not finish|is left out)|No news found for ")/;
+// 22 Dec (Govind review #9: "some .... at the end of the content"): a news
+// text shown in a list ends at its last whole sentence within
+// LIST_TEXT_CHARS; only a text with no sentence end there is cut at a word
+// ("…"). A dot after a short or dotted word ("U.K.", "Ltd.", "Inc.") is not
+// a sentence end.
+function cutAtSentence(text, max) {
+  const t = String(text).replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const head = t.slice(0, max);
+  let end = -1;
+  for (const m of head.matchAll(/[.!?]["')\]]?(?=\s+["'(]?[A-Z0-9])/g)) {
+    const word = (head.slice(0, m.index).match(/(\S+)$/) || ['', ''])[1];
+    if (/\./.test(word) || (/^[A-Z]/.test(word) && word.replace(/[^A-Za-z]/g, '').length <= 3)) continue;
+    end = m.index + m[0].length;
+  }
+  return end >= max * 0.4 ? head.slice(0, end) : workflowTools.cutAtWord(t, max);
+}
+const listText = (it) => (it.text ? cutAtSentence(String(it.text), LIST_TEXT_CHARS) : null);
 
 // 3 Dec: an SEC company ranking ("top 10 airline companies by revenue"),
 // made by code in Step 9 (run.sec_ranking): one table, first, the numbers
@@ -1125,7 +1144,13 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // plain list ("Latest updates on Birla Opus") gets the AI answer on top
   // too (the news list stays as the Key Signals); off = as before
   const detailedOn = options.detailed != null ? Boolean(options.detailed) : DETAILED_ANSWER_ON;
-  const onlyLists = named.length > 0 || (!detailedOn && sections.length > 0 && sections.every((s) => s.kind === 'list' && s.from !== 'retrieve_data'));
+  // 22 Dec (Govind review #9 / #12, "Where is Ingevity U.K. Ltd based?",
+  // "Essar Ports Ltd"): news naming the company (or very close news) was
+  // found, but no checked point, and the user read "I could not write a
+  // checked summary" over a bare list. With the detailed answer on, the AI
+  // writes the answer from that news too (the same checks, covers_question,
+  // asked again once); off = as before (code's list only)
+  const onlyLists = (named.length > 0 && !detailedOn) || (!detailedOn && sections.length > 0 && sections.every((s) => s.kind === 'list' && s.from !== 'retrieve_data'));
   const question = (understood && (understood.question_typed || understood.question_text)) || (request && request.original_query) || '';
   const check = { passed: null, problems: [] };
   if (allLimits.length !== limits.length) check.hidden_limits = allLimits.filter(ownSearch);
@@ -1350,12 +1375,19 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     }
   }
   const status = nothing ? 'nothing_found' : 'answered';
+  // 22 Dec (Govind review #11, "The user need not know which step etc."):
+  // the answer the user reads does not list our own steps ("The facts step
+  // found nothing to report") or our own search words ("No news found for
+  // "Tesla quarterly results release date figures""). They stay in
+  // answer_details.hidden_limits and check.hidden_limits for the logs.
+  const shownLimits = limits.filter((l) => !INTERNAL_LIMIT.test(String(l)));
+  if (shownLimits.length !== limits.length) check.hidden_limits = [...(check.hidden_limits || []), ...limits.filter((l) => INTERNAL_LIMIT.test(String(l)))];
   const answerText = nothing
-    ? renderAnswer(summary, [], confidence, limits, [])
-    : renderAnswer(summary, sections, confidence, limits, sources);
+    ? renderAnswer(summary, [], confidence, shownLimits, [])
+    : renderAnswer(summary, sections, confidence, shownLimits, sources);
   // the answer for the screen: no Sources block, and every source number a
   // link the screen opens as that signal ("[2]" -> "[[2]](#source-2)")
-  const body = (nothing ? answerText : renderAnswer(screenSummary, screenSections, confidence, limits, keySources, false))
+  const body = (nothing ? answerText : renderAnswer(screenSummary, screenSections, confidence, shownLimits, keySources, false))
     .replace(/\[(\d+)\](?!\()/g, (m, n) => (keySources.some((x) => x.n === Number(n)) ? `[[${n}]](#source-${n})` : m));
   // 3 Dec: each chart drawn as a PNG picture (base64) for the reply; the
   // drawing tools are loaded only when there is a chart (never otherwise)
@@ -1371,9 +1403,11 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   }
   const out = {
     status, answer_text: answerText, body, summary, summary_by: summaryBy,
-    sections: nothing ? [] : sections, confidence, limits, sources: nothing ? [] : keySources,
+    sections: nothing ? [] : sections, confidence, limits: shownLimits, sources: nothing ? [] : keySources,
     other_sources: nothing ? [] : otherSources,
     ai_calls: aiCalls, check,
+    // 22 Dec (review #11): our own steps / search words, kept out of the shown limits
+    ...(shownLimits.length !== limits.length ? { hidden_limits: limits.filter((l) => !shownLimits.includes(l)) } : {}),
     // 3 Dec: only when a chart was made (else the answer is exactly as before)
     ...(!nothing && charts.length ? { charts } : {}),
   };
@@ -1406,4 +1440,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn };
+  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence };

@@ -94,6 +94,22 @@ async function askChat(question) {
   }
 }
 
+function whyOf(debug) {
+  if (!debug) return null;
+  const a = debug.generateAnswer && debug.generateAnswer.check;
+  const v = debug.validateQuery;
+  const out = {};
+  if (a) {
+    if ((a.problems || []).length) out.answer_check = a.problems.slice(0, 12).map((x) => String(x).slice(0, 220));
+    if (a.asked_again) out.asked_again = a.asked_again;
+    if (a.asked_again_result) out.asked_again_result = a.asked_again_result;
+    if (a.not_covered) out.not_covered = String(a.not_covered).slice(0, 220);
+    if ((a.hidden_limits || []).length) out.hidden_limits = a.hidden_limits.slice(0, 6);
+  }
+  if (v && v.status && v.status !== 'accept') out.asked_back = `${v.ai_label || v.status}: ${String(v.reason || '').slice(0, 200)}`;
+  return Object.keys(out).length ? out : null;
+}
+
 // only the facts of the answer that are compared (kept small)
 function factsOf(item, r) {
   const j = r.json || {};
@@ -106,9 +122,13 @@ function factsOf(item, r) {
     ms: r.ms,
     sources: src(det.sources),
     other_sources: src(det.other_sources),
-    limits: (det.limits || []).slice(0, 6),
+    limits: [...(det.limits || []), ...(det.hidden_limits || [])].slice(0, 6),
     answer: String((typeof j.answer === 'string' ? j.answer : (det.summary || '')) || '').slice(0, 6000),
     conversation_id: j.conversation_id || null,
+    // 22 Dec (Sneha: no extra playground questions just to see why): the
+    // check of the AI answer and the ask-back reason, from the test reply's
+    // debug part (sent only with the playground key), kept small
+    why: whyOf(j.debug),
   };
 }
 
@@ -241,7 +261,7 @@ function show(name) {
   }
 }
 
-module.exports = { wanted, factsOf, parallelOf, failedStatus, failedRun };
+module.exports = { wanted, factsOf, parallelOf, failedStatus, failedRun, whyOf };
 
 if (require.main === module) {
   const [cmd, ...rest] = process.argv.slice(2);

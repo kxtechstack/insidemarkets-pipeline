@@ -146,6 +146,8 @@ async function handleChat(req, res) {
         answer_details: details ? {
           status: details.status, summary: details.summary, sections: details.sections, confidence: details.confidence,
           limits: details.limits, sources: details.sources,
+          // 22 Dec: our own steps / search words, not shown to the user (logs and test scripts)
+          ...(details.hidden_limits && details.hidden_limits.length ? { hidden_limits: details.hidden_limits } : {}),
           // 27 Nov: the news found but not used in the answer (the screen: one closed line)
           other_sources: details.other_sources || [],
           // the answer without the Sources block, source numbers as #source-N links (26 Nov)

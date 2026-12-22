@@ -76,6 +76,8 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const startedAt = new Date(Date.now() - 5000).toISOString();
 const createdChats = new Set();     // chats this test created -> deleted at the end
+// 22 Dec (Govind review #11): our own steps and search words are kept out of the shown limits (in hidden_limits)
+const allLimits = (a) => [...((a && a.limits) || []), ...((a && a.hidden_limits) || [])];
 let passed = 0;
 let failed = 0;
 
@@ -7403,7 +7405,7 @@ async function testStep10() {
   await check('Nothing found -> NO AI call; the answer says plainly nothing was found and what was searched; no sources; saved as the reply', async () => {
     replies = {};
     const { a, answerCalls } = await answerFor([search('T1', { companies: ['Dior'] }), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
-    return (a.status === 'nothing_found' && answerCalls === 0 && /could not find news/.test(a.answer_text) && /No news found for "cosmetics rules"/.test(a.answer_text) &&
+    return (a.status === 'nothing_found' && answerCalls === 0 && /could not find news/.test(a.answer_text) && allLimits(a).some((l) => /No news found for "cosmetics rules"/.test(l)) && !/No news found for/.test(a.answer_text) &&
       a.sources.length === 0 && a.confidence.level === 'not_enough' && saved.length === 1 && saved[0].role === 'assistant' && saved[0].payload.status === 'nothing_found') || a;
   });
   await check('Nothing found because the dates asked are after the newest news -> "Your data has no news from 23 Nov 2026 to 26 Nov 2026. The newest news in your data is from 1 May 2025 …" (no AI call); nothing found without dates keeps the old text (must not change)', async () => {
@@ -7421,8 +7423,8 @@ async function testStep10() {
   await check('The AI points all fail the checks but the search found news NAMING the company asked -> that news is shown as a list (code only, "some evidence"), never "nothing found"', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })] };
     const { a, answerCalls } = await answerFor([search('T1', { query: 'store', companies: ['Lancôme'] }), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
-    return (a.status === 'answered' && answerCalls === 0 && /^I could not write a checked summary, so here is the 1 news item from your data that names it/.test(a.summary) &&
-      a.sources.length === 1 && a.confidence.level === 'some' && /Lancôme opens a flagship store/.test(a.answer_text) && /left out: what the AI wrote did not pass the checks/.test(a.answer_text)) || { s: a.summary, t: a.answer_text };
+    return (a.status === 'answered' && answerCalls === 0 && /^Your data has no direct answer to this question\. Here is the 1 news item that names it/.test(a.summary) &&
+      a.sources.length === 1 && a.confidence.level === 'some' && /Lancôme opens a flagship store/.test(a.answer_text) && allLimits(a).some((l) => /left out: what the AI wrote did not pass the checks/.test(l)) && !/left out: what the AI wrote/.test(a.answer_text)) || { s: a.summary, t: a.answer_text };
   });
   await check('The AI points all fail but the search found news whose TITLE holds a rare word of the question ("lancome store", no company filter) -> that news is shown as a list (code only, "some evidence"); other news of the same search is left out', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })] };
@@ -7490,7 +7492,7 @@ async function testStep10() {
     const best = Math.max(...items.map((it) => it.score));
     const want = items.filter((it) => it.score >= best - 0.08).sort((x, y) => y.score - x.score).map((it) => it.title);
     return (a.status === 'answered' && answerCalls === 0 && a.confidence.level === 'some' && a.summary_by === 'code' && best >= 0.7 &&
-      /^I could not write a checked summary, so here (are the \d+ news items|is the 1 news item) from your data (that are|that is) closest to the question/.test(a.summary) &&
+      /^Your data has no direct answer to this question\. Here (are the \d+ news items|is the 1 news item) closest to it/.test(a.summary) &&
       a.sources.length === want.length && a.sources.map((x) => x.title).join('|') === want.join('|') && items.length > want.length) || { s: a.status, sum: a.summary, src: a.sources.map((x) => x.title), want };
   });
   await check('Must not change: the AI step writes NOTHING and the best news is NOT close (all below 0.70) -> still "The news in your data does not answer this question"', async () => {
@@ -7647,7 +7649,7 @@ async function testStep10() {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })], dynamic_rag_answer_v1: 'x' };
     const { a } = await answerFor([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']),
       job('T3', 'validate_evidence', { findings: ['T1.output', 'T2.output'] }, ['T1', 'T2'])], { aiOpts: { aiCalls: 1 } });
-    return a.limits.some((l) => /^The .* step is left out: what the AI wrote did not pass the checks$/.test(l)) || a.limits;
+    return allLimits(a).some((l) => /^The .* step is left out: what the AI wrote did not pass the checks$/.test(l)) || allLimits(a);
   });
   await check('AI reply not readable: asked again only when the question still has an AI call left; else code\'s answer', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [FACTS, FACTS], dynamic_rag_answer_v1: ['Sorry no JSON', (t) => J({ answer: `The UAE bans parabens in cosmetics ${nums(t, 'UAE bans parabens')}.` }), 'still no JSON'] };
@@ -7711,7 +7713,7 @@ async function testStep10() {
     const { a } = await answerFor([search('T1'), search('T2', { companies: ['Dior'] }), job('T3', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['rules'] }, ['T1']),
       job('T4', 'analyse_risks', { evidence: ['T1.output'] }, ['T1']), job('T5', 'validate_evidence', { findings: ['T3.output', 'T4.output'] }, ['T3', 'T4'])], { aiOpts: { aiCalls: 1 } });
     missing.clear();
-    return (a.limits.includes('The risks step did not finish (failed)') && a.limits.some((l) => /^No news found for "cosmetics rules"/.test(l)) && /\*\*Not found or not done:\*\*/.test(a.answer_text)) || a.limits;
+    return (allLimits(a).includes('The risks step did not finish (failed)') && allLimits(a).some((l) => /^No news found for "cosmetics rules"/.test(l)) && !/did not finish|No news found for/.test(a.answer_text)) || allLimits(a);
   });
   // 25 Nov, first real Step 10 report
   await check('A list found by meaning for a topic ("what did our competitors launch") gets the short AI answer on top of the list', async () => {
@@ -7964,7 +7966,7 @@ async function testStep10() {
       job('T3', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['rules'] }, ['T1']), job('T4', 'validate_evidence', { findings: ['T3.output', 'T2.output'] }, ['T3', 'T2'])];
     const { a } = await answerFor(tasks);
     return (a.summary_by === 'ai' && !/No news found/.test(a.summary) && /UAE bans parabens/.test(a.summary) && a.check.problems.some((p) => /copies a line of what was not found/.test(p)) &&
-      a.limits.some((l) => /zz nothing here at all/.test(l))) || { s: a.summary, limits: a.limits, p: a.check.problems };
+      allLimits(a).some((l) => /zz nothing here at all/.test(l))) || { s: a.summary, limits: allLimits(a), p: a.check.problems };
   });
   await check('v78 fix 3: a comparison side that IS our company keeps only news naming us: filled with other news (searched by topic) -> not compared, said in plain words; the competitor side is compared as before', async () => {
     replies = { dynamic_rag_answer_v1: J({ answer: 'x' }) };
@@ -7981,7 +7983,7 @@ async function testStep10() {
     const tasks = [search('T1'), search('T2', { query: 'Lumière business risks Atlantis', modules: ['policy'], countries: ['Atlantis'] }), search('T5', { query: 'zz other nothing', modules: ['policy'], countries: ['Atlantis'] }),
       job('T3', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['rules'] }, ['T1']), job('T4', 'validate_evidence', { findings: ['T3.output', 'T2.output', 'T5.output'] }, ['T3', 'T2', 'T5'])];
     const { a } = await answerFor(tasks);
-    return (!a.limits.some((l) => /Lumière business risks/.test(l)) && (a.check.hidden_limits || []).some((l) => /Lumière business risks/.test(l)) && a.limits.some((l) => /zz other nothing/.test(l))) || { limits: a.limits, hidden: a.check.hidden_limits };
+    return (!a.limits.some((l) => /Lumière business risks/.test(l)) && (a.check.hidden_limits || []).some((l) => /Lumière business risks/.test(l)) && allLimits(a).some((l) => /zz other nothing/.test(l)) && !/zz other nothing/.test(a.answer_text)) || { limits: a.limits, hidden: a.check.hidden_limits };
   });
   await check('v78 fix 5: two jobs of one kind (two summaries) are ONE part; a point repeated in both is listed once', async () => {
     const pts = (t) => J({ points: [{ text: 'The UAE bans parabens in cosmetics', sources: [code(t, 'UAE bans parabens')] }, { text: 'Saudi Arabia sets halal rules for cosmetics', sources: [code(t, 'Saudi Arabia sets halal')] }] });
@@ -7996,7 +7998,7 @@ async function testStep10() {
       dynamic_rag_job_gaps_v1: J({ gaps: [] }), dynamic_rag_answer_v1: (t) => J({ answer: `Lumiere could sell paraben-free cosmetics in the UAE ${nums(t, 'paraben-free')}.` }) };
     const { a } = await answerFor([search('T1'), job('T2', 'discover_opportunities', { inputs: ['T1.output'] }, ['T1']), job('T3', 'discover_opportunities', { inputs: ['T1.output'], focus: 'other' }, ['T1']),
       job('T5', 'identify_gaps', { inputs: ['T1.output'] }, ['T1']), job('T4', 'validate_evidence', { findings: ['T2.output', 'T3.output', 'T5.output'] }, ['T2', 'T3', 'T5'])]);
-    return (a.sections.some((x) => /Opportunities/.test(x.title)) && !a.limits.some((l) => /opportunities step found nothing/.test(l)) && a.limits.some((l) => /gaps step found nothing/.test(l))) || { limits: a.limits, t: a.sections.map((x) => x.title) };
+    return (a.sections.some((x) => /Opportunities/.test(x.title)) && !allLimits(a).some((l) => /opportunities step found nothing/.test(l)) && allLimits(a).some((l) => /gaps step found nothing/.test(l))) || { limits: allLimits(a), t: a.sections.map((x) => x.title) };
   });
   runner.useAi(null);
   runner.usePrompts(null);
