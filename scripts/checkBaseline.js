@@ -56,6 +56,10 @@ const parallelOf = (args) => {
   return Math.min(PARALLEL_MAX, Math.max(1, p ? Number(p.slice(1)) : PARALLEL_DEFAULT));
 };
 const failedStatus = (st) => /^(error|http)/.test(String(st || ''));
+// 22 Dec (fix10 / fix10b: the same document questions failed with 3 at a
+// time and were fine alone in the playground): an answer whose search step
+// did not finish ("failed" / "blocked") is not a real answer either
+const failedRun = (f) => failedStatus(f && f.status) || ((f && f.limits) || []).some((l) => /did not finish \((failed|blocked)\)/.test(String(l)));
 const TIMEOUT_MS = 180000;
 
 const fileOf = (name) => path.join(LOGS, `baseline_${String(name).replace(/[^\w-]/g, '_')}.json`);
@@ -156,9 +160,11 @@ async function run(name, args) {
   };
   await Promise.all(Array.from({ length: Math.min(parallel, todo.length) }, (_, w) => worker(w)));
   // a question that failed (error / timeout / not an answer) is asked once more, alone
-  const failed = todo.filter(({ k }) => failedStatus(saved.answers[`q${k}`].status));
+  const failed = todo.filter(({ k }) => failedRun(saved.answers[`q${k}`]));
   if (failed.length) console.log(`Asking again, one at a time: ${failed.map(({ k }) => `q${k}`).join(' ')}`);
   for (const t of failed) { await sleep(PAUSE_MS); await askOne(t, true); }
+  const still = failed.filter(({ k }) => failedRun(saved.answers[`q${k}`]));
+  if (still.length) console.log(`STILL NOT FINISHED when asked alone (a real problem, look at the server terminal): ${still.map(({ k }) => `q${k}`).join(' ')}`);
   await deleteChats(chats);
   console.log(`Done in ${Math.round((Date.now() - t0) / 60000)} min.`);
   console.log(`Saved: ${file}`);
@@ -235,7 +241,7 @@ function show(name) {
   }
 }
 
-module.exports = { wanted, factsOf, parallelOf, failedStatus };
+module.exports = { wanted, factsOf, parallelOf, failedStatus, failedRun };
 
 if (require.main === module) {
   const [cmd, ...rest] = process.argv.slice(2);

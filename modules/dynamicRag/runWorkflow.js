@@ -1175,11 +1175,22 @@ async function readOnInTables(kept, s, ctx, notes) {
 
 // Does the text name a year of the period (from .. until) as a whole number?
 // (at most 10 years, a longer period checks none)
-function namesYearOf(text, from, until) {
+// 22 Dec (baseline q1 / q95 "today's opportunities", answered only from
+// Nerolac's yearly report): an undated piece naming "2026" was taken as news
+// of TODAY. A year named places a piece only somewhere in that year, so it
+// counts only when the period asked takes in that whole year, or all of it
+// so far ("2026", "this year", "last 2 years", "since 2024", "FY26"), never
+// for a part of a year ("today", "this week", "this month", "Q3 2026",
+// "November 2026", "last 30 days").
+function namesYearOf(text, from, until, today) {
   const a = Number(String(from || until || '').slice(0, 4));
   const b = Number(String(until || from || '').slice(0, 4));
   if (!a || !b || b < a || b - a > 10) return false;
-  for (let y = a; y <= b; y += 1) if (new RegExp(`(?<!\\d)${y}(?!\\d)`).test(String(text))) return true;
+  const f = from ? String(from).slice(0, 10) : '0000-01-01';
+  const u = until ? String(until).slice(0, 10) : '9999-12-31';
+  const now = String(today || new Date().toISOString()).slice(0, 10);
+  const whole = (y) => f <= `${y}-01-01` && (u >= `${y}-12-31` || u >= now);
+  for (let y = a; y <= b; y += 1) if (whole(y) && new RegExp(`(?<!\\d)${y}(?!\\d)`).test(String(text))) return true;
   return false;
 }
 
@@ -1261,8 +1272,9 @@ async function withCustomSources(out, inputs, ctx) {
       // the client's own document names the year ASKED ("2027"). The years
       // of the period the user asked (Step 5) count too.
       const askedTime = (ctx.understood && ctx.understood.time) || null;
-      const namesAskedYear = Boolean(askedTime && (askedTime.from || askedTime.to) && namesYearOf(text, askedTime.from, askedTime.to));
-      if (!it.date && !namesYearOf(text, inputs.date_from, until) && !namesAskedYear) { count(reasons, 'documents: no date, and no year of the period asked in the document'); continue; }
+      const today = ctx.understood && ctx.understood.today;
+      const namesAskedYear = Boolean(askedTime && (askedTime.from || askedTime.to) && namesYearOf(text, askedTime.from, askedTime.to, today));
+      if (!it.date && !namesYearOf(text, inputs.date_from, until, today) && !namesAskedYear) { count(reasons, 'documents: no date, and no year of the period asked in the document'); continue; }
       if (it.date && ((inputs.date_from && it.date < String(inputs.date_from).slice(0, 10)) || (until && it.date > String(until).slice(0, 10)))) { count(reasons, 'documents: outside the dates asked'); continue; }
     }
     const cover = covers.get(hit.documentId) || '';
@@ -3466,7 +3478,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  companyInData,
+  companyInData, namesYearOf,
   runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
