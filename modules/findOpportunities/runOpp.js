@@ -18,7 +18,7 @@ const { collectNews, readClientProfile, getOppModuleId } = require('./collectNew
 const { cleanNews } = require('./cleanNews');
 const { readNews } = require('./readNews');
 const { regionCheck, industryCheck, askFit, loadFitPrompt } = require('./fitCheck');
-const { groupByCompany, findOrAddCompany, mostUsed, cleanName } = require('./companyMatch');
+const { groupByCompany, findOrAddCompany } = require('./companyMatch');
 const { rowsOfCompany, saveRow } = require('./saveOpportunities');
 const { fillCompanyFacts, needsFacts } = require('./companyFacts');
 const { indexForChatSoon } = require('./oppChatIndex');
@@ -134,11 +134,8 @@ async function runForClient(clientId, opts = {}) {
     const savedCompanies = new Map();
     log(`${groups.size} companies to check`);
     for (const g of groups.values()) {
-      // 22 Dec: look the company up WITHOUT adding it; it is added only when one of its rows is saved (below),
-      // so companies that fail the industry or fit check are not left in opp_companies.
-      let company = await findOrAddCompany(g, { addIfMissing: false });
-      const known = company || { name: cleanName(g), industry: mostUsed(g.signals.map((s) => s.industry)) };
-      const ind = industryCheck(known.industry, profile);
+      const company = await findOrAddCompany(g);
+      const ind = industryCheck(company.industry, profile);
       if (!ind.ok) { g.signals.forEach((s) => drop('industry', s, ind.why)); continue; }
 
       for (const row of rowsOfCompany(g.signals)) {
@@ -146,14 +143,13 @@ async function runForClient(clientId, opts = {}) {
         rowsChecked++;
         // ---- 8 AI fit ----
         const fit = await askFit({
-          companyName: known.name, industry: known.industry, type: row.type,
+          companyName: company.name, industry: company.industry, type: row.type,
           headline: main.headline, summary: main.summary, title: main.title,
         }, profile, fitPrompt);
         if (fit.failed) fitFailed++;
         if (!fit.fits) { row.events.forEach((e) => drop('fit', e.main, fit.why)); continue; }
         rowsFit++;
-        // ---- 9 save ---- (the company is added now, the first time one of its rows is saved)
-        if (!company) company = await findOrAddCompany(g);
+        // ---- 9 save ----
         const res = await saveRow(clientId, company, row, fit);
         if (res.added) rowsAdded++; else if (res.signalsAdded || res.linksAdded) rowsJoined++;
         signalsAdded += res.signalsAdded;
