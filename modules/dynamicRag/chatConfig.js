@@ -258,6 +258,12 @@ module.exports = {
   MIN_SUPPORTED: 3,
   // Step 10 — the answer. Its prompt (public.prompts, DI – 13. Write the Answer):
   ANSWER_PROMPT_ID: 'dynamic_rag_answer_v1',
+  // 22 Dec (baseline q22 / q8 / q35: one made-up number in the first sentence
+  // threw away the whole AI answer and the user got a plain list): an answer
+  // that fails the check is asked for ONCE more (when an AI call is left),
+  // with the problems found. The words of that second ask are in this prompt
+  // (DI – 13c. Fix the Answer); missing or off -> the same prompt is asked again.
+  ANSWER_FIX_PROMPT_ID: 'dynamic_rag_answer_fix_v1',
   // ── Detailed answer (detailedAnswer.js, 15 Dec) ─────────────────────────
   // Govind: "the answers are correct, but we need more detailed
   // explanations". The same answer with detail paragraphs, same 1 AI call,

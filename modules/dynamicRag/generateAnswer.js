@@ -42,7 +42,7 @@
  */
 
 const { DETAILED_ANSWER_ON, DETAILED_ANSWER_PROMPT_ID, DETAILED_MAX_TOKENS, DETAILED_TIMEOUT_MS } = require('./chatConfig');
-const { ANSWER_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, OPP_MODULE_NAME, SEC_TEXT, STRONG_NEWS_MIN_SCORE, STRONG_NEWS_BELOW_BEST, STRONG_NEWS_MAX, COMPARE_MIN_TWO_SIDED_SHARE } = require('./chatConfig');
+const { ANSWER_PROMPT_ID, ANSWER_FIX_PROMPT_ID, ANSWER_TEXT, CUSTOM_MODULE_NAME, SEC_MODULE_NAME, OPP_MODULE_NAME, SEC_TEXT, STRONG_NEWS_MIN_SCORE, STRONG_NEWS_BELOW_BEST, STRONG_NEWS_MAX, COMPARE_MIN_TWO_SIDED_SHARE } = require('./chatConfig');
 const workflowTools = require('./runWorkflow');
 
 const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME, opportunities: OPP_MODULE_NAME };
@@ -1009,7 +1009,7 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
   // updated ...") still gives the AI answer without it.
   const leansBack = firstOut && kept.length > 0 && (BACK_WORDS.test(kept[0]) || ADDED_WORDS.test(kept[0]));
   if (leansBack) problems.push('the first sentence (the direct answer) was taken out and the next one leans on it, so the AI answer is not used');
-  return { ok: kept.length > 0 && !leansBack, problems, text: finalText };
+  return { ok: kept.length > 0 && !leansBack, problems, text: finalText, first_out: firstOut };
 }
 
 // ── 6. The whole answer as text (markdown) ───────────────────────────────
@@ -1116,7 +1116,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   const ownSearch = (l) => { const m = String(l).match(/^No news found for "(.*)"/); return Boolean(m && ownNameA && ownNameIn(m[1], ownNameA)); };
   const limits = allLimits.filter((l) => !ownSearch(l));
   const points = pointsForAi(sections);
-  const nothing = confidence.level === 'not_enough' || !points.length;
+  let nothing = confidence.level === 'not_enough' || !points.length;
   // a list of the newest / highest-impact news (exact read) is answered by
   // code alone; a list found by meaning for a topic ("what did our
   // competitors launch") gets the short AI answer on top (25 Nov: the plain
@@ -1145,6 +1145,8 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     summary = (own && noIndustry.industry ? ANSWER_TEXT.nothing_on_industry.replace('{own}', own) : ANSWER_TEXT.nothing_on_industry_plain).replace('{industry}', noIndustry.names.join(', '));
   }
   let summaryBy = 'code';
+  let notCovered = false;
+  let fallback = null;   // a first answer that lost only its first sentence, kept in case the second one fails
 
   // the AI writes only the short answer, when there is something to say
   // and the points are not a plain list
@@ -1190,12 +1192,47 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         const parsed = workflowTools.readReplyText(reply);
         const text = parsed && typeof parsed.answer === 'string' ? parsed.answer : null;
         if (!text) { check.problems.push(`reply not readable: ${cut(reply, 200)}`); continue; }   // asked again only if a call is left
+        // 22 Dec (baseline q88 "cement industry news" answered from the
+        // chairman's letter of an annual report, saying itself "this is not a
+        // cement-industry update"): the answer prompt says whether the points
+        // cover the question (covers_question yes / partly / no). "no" = the
+        // honest "the news does not answer this" message, never an answer
+        // built from news about something else. No field (an older prompt)
+        // or yes / partly = exactly as before.
+        if (String(parsed.covers_question || '').trim().toLowerCase() === 'no') {
+          notCovered = true;
+          check.not_covered = cut(text, 300);
+          break;
+        }
         const res = checkSummary(text, book, points, question, understood && understood.client && understood.client.company_name, limits);
         check.problems.push(...res.problems);
         if (res.problems.length) check.ai_text = cut(text, 600);
         // 15 Dec (detailed only): a "nothing important was missing" sentence is taken out
         if (res.ok && detailed) { const da = require('./detailedAnswer'); const t2 = da.withoutNoGapLines(res.text); if (t2 !== res.text) { check.problems.push('taken out: a "nothing important was missing" sentence'); if (t2) res.text = t2; } }
         if (res.ok) { summary = res.text; summaryBy = 'ai'; check.passed = true; } else { check.passed = false; }
+        // 22 Dec: the answer failed the check and an AI call is left -> asked
+        // once more with the problems found (the fix prompt); the second
+        // answer goes through the same check, and fails -> code's answer
+        // 22 Dec (Govind review #10, q22 / q12): the FIRST sentence (the
+        // direct answer) was taken out and the rest was shown, opening with
+        // "Private equity buyers were also active ...". That is asked again
+        // too; if the second answer fails, the first one (without its first
+        // sentence) is shown, exactly as before.
+        const lostDirect = res.ok && res.first_out;
+        if ((!res.ok || lostDirect) && k + 1 < Math.min(callsLeft, 2)) {
+          if (lostDirect) {
+            fallback = { text: res.text, details: parsed.details };
+            check.passed = false;   // not final yet: the fallback below sets it back if the second answer is not better
+            res.problems.push('the first sentence (the direct answer) was taken out, so the answer has no first sentence that answers the question');
+          }
+          const fixTemplate = await workflowTools.readPromptText(ANSWER_FIX_PROMPT_ID);
+          if (fixTemplate) {
+            messages.push({ role: 'assistant', content: String(reply) });
+            messages.push({ role: 'user', content: workflowTools.fillVars(fixTemplate, { problems: res.problems.map((x) => `- ${cut(x, 220)}`).join('\n') }) });
+          }
+          check.asked_again = fixTemplate ? 'with the problems found' : `the prompt ${ANSWER_FIX_PROMPT_ID} is missing or off: the same prompt again`;
+          continue;
+        }
         // 15 Dec: the detail paragraphs, each with the same check; a failed
         // one is left out, the direct answer stays
         if (res.ok && detailed && Array.isArray(parsed.details)) {
@@ -1205,9 +1242,29 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
           check.problems.push(...more.problems);
           if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
         }
-        break;   // a readable answer that fails the check is not asked again: code's answer is used
+        break;   // a readable answer: done (one that failed the check was asked again above while a call was left)
+      }
+      // the second answer failed (or could not be had): the first one,
+      // without its first sentence, exactly as it was shown before 22 Dec
+      if (fallback && !notCovered && !(summaryBy === 'ai' && check.passed)) {
+        summary = fallback.text; summaryBy = 'ai'; check.passed = true;
+        check.asked_again_result = 'the second answer failed: the first one is shown without its first sentence';
+        if (detailed && Array.isArray(fallback.details)) {
+          const ownName = understood && understood.client && understood.client.company_name;
+          const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
+          const more = require('./detailedAnswer').checkDetails(fallback.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question);
+          check.problems.push(...more.problems);
+          if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
+        }
       }
     }
+  }
+  if (notCovered) {
+    nothing = true;
+    summary = ANSWER_TEXT.nothing_answers;
+    summaryBy = 'code';
+    confidence = { level: 'not_enough', label: ANSWER_TEXT.confidence.not_enough };
+    check.problems.push('the AI said the news found does not cover the question: the honest message is shown');
   }
   if (summaryBy === 'ai') sections = splitUsedList(sections, summary);
   // 15 Dec (Sneha): a chart from the numbers in the client's OWN documents
