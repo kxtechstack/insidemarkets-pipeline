@@ -51,5 +51,13 @@ check('the words "paints and coatings market" alone do not count as naming Asian
 check('must not change: no part holds the whole client name (the sentence was taken out by the older wider rule) -> taken out whole, as before',
   ga.withoutOwnParts('Indian paints demand rose in the season; NxLite and Genesis Park led the funding rounds [1][2].', 'Asian Paints', [1, 2]) === null);
 
+// 24 Dec (Sneha, dashboard): an idea's reason starting with "Plus" / "And" loses that word
+{
+  const a = ga.whyText('Plus Birla Opus expanding digital platforms');
+  const b = ga.whyText('And NOROO Paint’s Smart Color Interior AI Service');
+  check('24 Dec: reason "Plus Birla Opus ..." / "And NOROO ..." -> starts with the name', (a === 'Birla Opus expanding digital platforms' && b === 'NOROO Paint’s Smart Color Interior AI Service') || { a, b });
+  const c = ['Low per capita paint consumption', 'Andhra Pradesh demand', 'Plus', 'Alsoan Paints growth'].map(ga.whyText);
+  check('must not change (24 Dec): other reasons, "Andhra Pradesh", a lone "Plus" stay; empty -> null', (c.join('|') === 'Low per capita paint consumption|Andhra Pradesh demand|Plus|Alsoan Paints growth' && ga.whyText('') === null && ga.whyText(null) === null) || c);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

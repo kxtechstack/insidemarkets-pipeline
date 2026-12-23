@@ -392,6 +392,17 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return (a.text === t1 && !a.out.length && b.text === t2 && !b.out.length) || { a, b };
   });
 
+  await check('24 Dec: "The provided point does not name the incoming CFO" (ONE point) is the chat\'s inside wording and is taken out', async () => {
+    const t = 'A Minnetonka coatings maker named four senior leaders, including a finance chief [5]. The provided point does not name the incoming chief financial officer [5].';
+    const r = da.withoutNoGapLines(t);
+    return (/Minnetonka/.test(r) && !/provided point/.test(r)) || r;
+  });
+  await check('must not change (24 Dec): "provided a point", "the supplied paint", "the provided guidance" stay', async () => {
+    const t = 'The CFO provided a point of view on margins [1]. The supplied paint met the lead limit [2]. Berger kept the provided guidance for FY27 [3].';
+    const r = da.withoutNoGapLines(t);
+    return r === t || r;
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

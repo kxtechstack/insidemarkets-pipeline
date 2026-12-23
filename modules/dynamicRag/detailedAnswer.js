@@ -111,7 +111,9 @@ const NO_GAP_2 = /^no\s+(?:other\s+|further\s+|additional\s+)?(?:important\s+|si
 // never news for the user (small grammar set)
 // (21 Dec, playground: "... was found for Indigo Paints in the points provided"):
 // the same words in the other order too
-const ABOUT_THE_INPUT = /\b(?:in|from|among|within)\s+the\s+(?:available|supplied|provided|given)\s+(?:points|information|items|facts|data|news|evidence)\b|\bthe\s+(?:supplied|provided)\s+(?:points|information|facts|items|evidence)\b|\b(?:in|from|among|within)\s+the\s+(?:points|information|items|facts|data|news|evidence)\s+(?:provided|supplied|given|available)\b/i;
+const ABOUT_THE_INPUT = /\b(?:in|from|among|within)\s+the\s+(?:available|supplied|provided|given)\s+(?:points|information|items|facts|data|news|evidence)\b|\bthe\s+(?:supplied|provided)\s+(?:points?|information|facts?|items?|evidence)\b|\b(?:in|from|among|within)\s+the\s+(?:points|information|items|facts|data|news|evidence)\s+(?:provided|supplied|given|available)\b/i;
+// 24 Dec (Sneha, dashboard, CFO answer: "The provided point does not name the
+// incoming chief financial officer"): one point / fact / item too, not only many
 const isNoGap = (s) => NO_GAP.test(s) || NO_GAP_2.test(String(s).trim()) || ABOUT_THE_INPUT.test(String(s));
 const withoutNoGapLines = (text) => sentencesOf(text).filter((s) => !isNoGap(s)).join(' ');
 // a paragraph whose first sentence points back ("This suggests ...", "These

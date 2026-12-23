@@ -58,6 +58,16 @@ const JOB_WORDS = {
   identify_gaps: 'gaps', discover_opportunities: 'opportunities', analyse_risks: 'risks', retrieve_data: 'search',
   structured_search: 'search', validate_evidence: 'evidence check', forecast: 'forecast', filter_data: 'filter',
 };
+// 24 Dec (Sneha, dashboard, "latest trend and opportunities": the reason after
+// an idea read "— Plus Birla Opus expanding ..." / "— And NOROO Paint's ..."):
+// a reason that starts with a joining word has nothing before it to join, so
+// the word is taken out (small grammar set). Nothing else in the reason changes.
+const whyText = (t) => {
+  const s = String(t == null ? '' : t).trim();
+  if (!s) return null;
+  const m = s.match(/^(?:and|plus|also|as well as|along with)\s+(.{3,})$/i);
+  return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : s;
+};
 const KIND_WORDS = { interpretation: 'interpretation', hypothesis: 'idea to test' };
 const SEARCHES = ['retrieve_data', 'structured_search'];
 
@@ -390,7 +400,7 @@ function buildSections(run, workflow, book) {
     if (Array.isArray(o.findings)) {
       const points = o.findings.map((f) => ({
         text: f.text, kind: f.kind, heading: f.heading || null, level: f.level || null,
-        why: f.why || f.why_it_matters || null, sources: book.nums(f.sources),
+        why: whyText(f.why || f.why_it_matters), sources: book.nums(f.sources),
       })).filter((p) => p.sources.length);
       if (points.length || (o.empty_headings || []).length || (o.cut_headings || []).length) {
         sections.push({ title, kind: 'points', points, empty_headings: o.empty_headings || [], ...((o.cut_headings || []).length ? { cut_headings: o.cut_headings } : {}) });
@@ -1513,4 +1523,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts };
+  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText };
