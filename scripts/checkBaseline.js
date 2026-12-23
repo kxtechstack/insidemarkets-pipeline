@@ -107,6 +107,33 @@ function whyOf(debug) {
     if ((a.hidden_limits || []).length) out.hidden_limits = a.hidden_limits.slice(0, 6);
   }
   if (v && v.status && v.status !== 'accept') out.asked_back = `${v.ai_label || v.status}: ${String(v.reason || '').slice(0, 200)}`;
+  // 24 Dec (Sneha's 18 check questions: "What did RBI do with the repo rate?"
+  // was answered from an annual report, the 20 Dec RBI news was not used):
+  // how the chat understood the question and what each search found, so a
+  // wrong pick can be traced without asking again
+  const u = debug.understandQuery;
+  if (u) {
+    const names = (l) => (l || []).map((c) => (c && ((c.matched && c.matched.name) || c.name)) || c).filter((x) => typeof x === 'string');
+    out.understood = { companies: names(u.companies), industries: u.industries || [], products: u.products || [], places: u.places || [], time: u.time || u.time_range || null, modules: u.modules || u.module_hints || null };
+  }
+  const rw = debug.runWorkflow && debug.runWorkflow.results;
+  const tasks = (debug.buildWorkflow && debug.buildWorkflow.tasks) || [];
+  if (rw) {
+    out.searches = tasks.map((t) => {
+      const tid = t.task_id || t.id;
+      const r = rw[tid] || {};
+      const o = r.output || {};
+      const i = t.inputs || {};
+      return {
+        id: tid, capability: t.capability, status: r.status,
+        inputs: JSON.stringify({ query: i.query, modules: i.modules, companies: i.companies, countries: i.countries, from: i.from || i.date_from, to: i.to || i.date_to }).slice(0, 400),
+        found: Array.isArray(o.items) ? o.items.length : Array.isArray(o.findings) ? o.findings.length : null,
+        first: Array.isArray(o.items) ? o.items.slice(0, 30).map((it) => `${it.module}: ${String(it.title || '').slice(0, 70)} (${it.date || 'no date'})`) : undefined,
+        note: o.note ? String(o.note).slice(0, 300) : undefined,
+        error: r.error ? String(r.error).slice(0, 200) : undefined,
+      };
+    });
+  }
   return Object.keys(out).length ? out : null;
 }
 

@@ -1590,6 +1590,68 @@ async function withPinned(out, ctx) {
   return { ...out, items: [...pins, ...out.items.filter((it) => !pinnedIds.has(it.source_id))], note: [note, out.note].filter(Boolean).join('; ') };
 }
 
+// 24 Dec (Sneha's data check, "What has JSW Dulux launched recently?"): JSW
+// Dulux has about 100 news, so only the 25 closest by meaning were kept, and
+// the newest launch ("JSW Dulux launches Eonix Procut and Duco Proffix", in
+// the search index, same company) lost to a postal ballot and a GST refund:
+// when every news names the company, closeness by meaning is noisy. When a
+// company asked has more news than fit, its newest news whose TITLE holds an
+// action word the user typed ("launched" -> "launches", "prices" -> "price",
+// "appointed" -> "appoints") are brought in too, up to ACTION_TITLE_MAX, and
+// put first (they name the company and what was asked). Words of the
+// question, the company, the place or the client's industry only; small
+// grammar set; no word list about any industry.
+const ACTION_TITLE_MAX = 5;
+const ACTION_SKIP = new Set(['what', 'which', 'when', 'where', 'whom', 'whose', 'does', 'have', 'with', 'from', 'that', 'this', 'there', 'their',
+  'about', 'into', 'over', 'under', 'latest', 'recent', 'recently', 'newly', 'today', 'week', 'weeks', 'month', 'months', 'year', 'years', 'news',
+  'update', 'updates', 'give', 'tell', 'show', 'list', 'please', 'your', 'more', 'most', 'some', 'many', 'much', 'doing', 'done', 'were', 'been',
+  'being', 'they', 'them', 'will', 'would', 'could', 'should', 'happening', 'happened', 'lately', 'also', 'anything', 'everything', 'know',
+  'information', 'details', 'detail', 'going', 'last', 'past', 'this', 'next', 'company', 'companies', 'competitor', 'competitors', 'currently']);
+function actionWordsOf(inputs, understood) {
+  const typed = (understood && (understood.question_typed || understood.question_text)) || '';
+  const named = [...(inputs.companies || []), ...(inputs.countries || []), understood && understood.client && understood.client.company_name,
+    understood && understood.client && understood.client.industry].filter(Boolean).flatMap((n) => plain(n).split(' '));
+  const skip = new Set(named);
+  return [...new Set(plain(typed).split(' ').filter((w) => w.length >= 4 && /^[a-z]+$/.test(w) && !ACTION_SKIP.has(w) && !skip.has(w))
+    .map(noEnding).filter((w) => w.length >= 4))];
+}
+async function companyTitleBackfill(only, inputs, ctx, modules, kept, reasons, notes, inData) {
+  const none = { add: [], mark: [] };
+  const words = actionWordsOf(inputs, ctx.understood);
+  if (!words.length) return none;
+  const s = getStore();
+  if (typeof s.readTagged !== 'function') return none;
+  const keyOf = (it) => `${it.module}:${it.module === 'competitor' ? it.signal_id : it.article_id}`;
+  const inKept = new Map(kept.map((it) => [keyOf(it), it]));
+  const regex = `(^|[^a-z0-9])(${words.join('|')})`;
+  const matching = [];
+  const toRead = new Map();
+  for (const m of modules) {
+    const t = TABLES[m];
+    const tagged = new Set((only.byModule && only.byModule[m]) || []);
+    if (!tagged.size || !t.titleCol) continue;
+    let keys = [];
+    try {
+      keys = await s.readTagged(t.table, { clientId: ctx.clientId, keyCol: t.key, column: t.titleCol, regex, dateCol: t.dateCol,
+        from: inputs.date_from, to: readUntil(inputs, ctx.understood), limit: TAGGED_MAX_SIGNALS });
+    } catch (e) { continue; }   // a failed read: nothing changes
+    for (const k of keys.filter((x) => tagged.has(x))) {
+      // already found by the search (maybe past the places that fit): kept as it is, only put first
+      if (inKept.has(`${m}:${k}`)) matching.push(inKept.get(`${m}:${k}`));
+      else { if (!toRead.has(m)) toRead.set(m, new Map()); toRead.get(m).set(k, { score: null, url: null }); }
+    }
+  }
+  if (toRead.size) {
+    try {
+      const items = await rowsToItems(toRead, ctx.clientId, reasons);
+      matching.push(...applyFilters(items, inputs, ctx.understood, notes, inData).items.filter((it) => !inKept.has(keyOf(it))));
+    } catch (e) { /* a failed read: only those already found */ }
+  }
+  const picked = matching.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, ACTION_TITLE_MAX);
+  if (!picked.length) return none;
+  notes.push(`${picked.length} newest news of ${(inputs.companies || []).join(', ')} with ${words.map((w) => `"${w}"`).join(', ')} in the title put first (closeness by meaning alone could leave them out)`);
+  return { add: picked.filter((it) => !inKept.has(keyOf(it))), mark: picked };
+}
 async function retrieveNews(inputs, ctx) {
   const out = await retrieveDataOnce(inputs, ctx);
   const u = ctx.understood || {};
@@ -1716,6 +1778,7 @@ async function retrieveDataOnce(inputs, ctx) {
   let kept = [];
   let inData = false;              // the database names a company asked (set below)
   const wordTitled = new Set();    // news found by a rare word of its title (first)
+  const actionTitled = new Set();  // 24 Dec: a company's newest news with the asked action word in the title
   timing.search_ms = 0;
   timing.rows_ms = 0;
   let pages = 0;
@@ -1847,6 +1910,12 @@ async function retrieveDataOnce(inputs, ctx) {
       timing.tagged_read_all = true;
     } else {
       await readPages(only);
+      if (only.kind === 'company') {
+        const extra = await companyTitleBackfill(only, inputs, ctx, modules, kept, reasons, notes, inData);
+        extra.mark.forEach((it) => actionTitled.add(it.source_id));
+        extra.add.forEach((it) => seen.add(`${it.module}:${it.module === 'competitor' ? it.signal_id : it.article_id}`));
+        kept = kept.concat(extra.add);
+      }
     }
     timing.tagged_pages = pages;
     // 26 Nov (dbcheck #63 "updates about kbeauty"): the news whose TITLE holds
@@ -1861,7 +1930,7 @@ async function retrieveDataOnce(inputs, ctx) {
   timing.pages = pages;
   // closest first; news with nothing in the search index (no score) just
   // after the close ones; news found by a rare word of its title first
-  const rank = (x) => (wordTitled.has(x.source_id) ? 10 : 0) + (x.score == null ? MIN_SEARCH_SCORE : x.score);
+  const rank = (x) => (wordTitled.has(x.source_id) ? 10 : 0) + (actionTitled.has(x.source_id) ? 5 : 0) + (x.score == null ? MIN_SEARCH_SCORE : x.score);
   kept.sort((a, b) => rank(b) - rank(a));
   kept = onlyTogether(allNamesFirst(kept, inputs.companies), inputs, ctx, reasons, notes);
   kept = newestShare(kept, max, notes, rank, [inputs.query, ctx.understood && (ctx.understood.question_text || ctx.understood.question_typed),
@@ -3518,7 +3587,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 
 module.exports = {
   companyInData, namesYearOf, newestDayInstead,
-  runWorkflow, typoOfEnglishWord, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, typoOfEnglishWord, actionWordsOf, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

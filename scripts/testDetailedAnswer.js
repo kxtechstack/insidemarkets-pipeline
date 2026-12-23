@@ -403,6 +403,22 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return r === t || r;
   });
 
+  await check('24 Dec: with the QUESTION\'s words ("networks"): "rather than a newly launched research network" / "does not name a newly launched ... network" paragraphs are left out', async () => {
+    const Q = 'Which sustainable coatings research networks launched recently?';
+    const res = da.checkDetails([
+      { heading: 'Research focus', text: 'The network acts as a national hub for coatings research [2].' },
+      { heading: 'Related UK programme', text: 'The BCF marked 30 years of Coatings Care [7]. This is an established sustainability programme rather than a newly launched research network [7].' },
+      { heading: 'Asian Paints context', text: 'Asian Paints runs a Journal Club [6]. The report does not name a recently launched sustainable coatings research network [6].' },
+    ], pass2, 'The UK launched S4SF Network+ [2].', [], Q);
+    const sum = da.withoutOffQuestion('The UK launched S4SF Network+ [2]. Coatings Care is a programme rather than a newly launched research network [7]. These developments show sector work, but they are not described as newly launched research networks [8].', Q);
+    return (res.paragraphs.length === 1 && /national hub/.test(res.paragraphs[0]) && sum.out.length === 2) || { p: res.paragraphs, sum };
+  });
+  await check('must not change (24 Dec): no "new / direct / specific" word -> stays ("a platform rather than a paint company"); a word not in the question stays', async () => {
+    const a = da.checkDetails([{ heading: 'New identity', text: 'Shalimar is becoming a building platform rather than a traditional paint company [3].' }], pass2, 'Answer [1].', [], 'What is happening with Shalimar Paints?');
+    const b = da.withoutOffQuestion('Answer [1]. Berger chose price rises rather than a new colour range [2].', 'Is Berger Paints raising its prices?');
+    return (a.paragraphs.length === 1 && !b.out.length) || { a: a.paragraphs, b };
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

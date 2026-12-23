@@ -192,19 +192,47 @@ const OFF_QUESTION = new RegExp([
   // as CFO signing the certificate, not a new appointment"
   `, not (?:a|an|any) (?:[\\w'’-]+ ){0,3}${OFF_WHAT}\\b`,
 ].join('|'), 'i');
+// 24 Dec (Sneha's check questions, "Which sustainable coatings research
+// networks launched recently?": paragraphs said "... rather than a newly
+// launched research network" and "it does not name a newly launched
+// sustainable coatings research network"): the same self-told "this is not
+// what was asked", with a word of the QUESTION in place of the fixed words
+// above. Only with a "new / direct / specific ..." word before it (small
+// grammar set), so "a platform rather than a paint company" stays.
+const OFF_QUAL = '(?:new|newly|direct|directly|specific|recent|recently|current|currently|actual|dedicated|distinct)';
+const QUESTION_SKIP = new Set(['what', 'which', 'when', 'where', 'whom', 'whose', 'does', 'have', 'with', 'from', 'that', 'this', 'there', 'their', 'about', 'into', 'over', 'under', 'latest', 'recent', 'recently', 'newly', 'today', 'week', 'month', 'year', 'give', 'tell', 'show', 'list', 'please', 'your', 'more', 'most', 'some', 'many', 'much', 'doing', 'done', 'were', 'been', 'being', 'they', 'them', 'will', 'would', 'could', 'should', 'happening', 'lately', 'any', 'are', 'the', 'and', 'for', 'our', 'did', 'has', 'was', 'who', 'how', 'why', 'new']);
+function offQuestionFor(question) {
+  const words = [...new Set(String(question || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ')
+    .filter((w) => w.length >= 3 && /[a-z]/.test(w) && !QUESTION_SKIP.has(w))
+    .map((w) => w.replace(/(ies)$/, 'y').replace(/(es|s|ed|ing)$/, '')).filter((w) => w.length >= 3))];
+  if (!words.length) return OFF_QUESTION;
+  const q = `(?:${words.join('|')})[a-z]*`;
+  const gap = "(?:[\\w'’-]+ )";
+  return new RegExp([
+    OFF_QUESTION.source,
+    `\\brather than (?:a|an|any) ${gap}{0,2}${OFF_QUAL} ${gap}{0,4}${q}\\b`,
+    `\\b(?:does|do|did) not (?:provide|give|offer|report|show|include|add|name|mention|describe|identify|cover|list) (?:a|an|any) ${gap}{0,2}${OFF_QUAL} ${gap}{0,4}${q}\\b`,
+    `\\b(?:is|are|was|were) not (?:a|an) ${gap}{0,2}${OFF_QUAL} ${gap}{0,4}${q}\\b`,
+    // "... but they are not described as newly launched research networks"
+    `\\b(?:is|are|was|were) not (?:described|reported|presented|listed|named|shown) as (?:a |an )?${gap}{0,2}${OFF_QUAL} ${gap}{0,4}${q}\\b`,
+    `, not (?:a|an|any) ${OFF_QUAL} ${gap}{0,3}${q}\\b`,
+  ].join('|'), 'i');
+}
 // 24 Dec (Sneha, dashboard: the CFO paragraph was left out, and the AI put the
 // same "Berger's report shows its CFO, not a new appointment" line in the
 // SUMMARY): a summary sentence that says itself it is not what was asked is
 // taken out too. Never the first sentence (the direct answer stays as before).
-const withoutOffQuestion = (text) => {
+const withoutOffQuestion = (text, question = '') => {
+  const off = offQuestionFor(question);
   const all = sentencesOf(text);
-  const kept = all.filter((s, k) => k === 0 || !OFF_QUESTION.test(clean(s)));
+  const kept = all.filter((s, k) => k === 0 || !off.test(clean(s)));
   return { text: kept.join(' '), out: all.filter((s) => !kept.includes(s)) };
 };
 function checkDetails(details, check, above, shown, question = '') {
   const paragraphs = [];
   const problems = [];
   const written = sentencesOf(above);
+  const offQuestion = offQuestionFor(question);
   for (const [k, item] of (Array.isArray(details) ? details : []).slice(0, DETAILED_MAX_PARAGRAPHS).entries()) {
     // a paragraph is {heading, text} (report style) or plain text
     const raw = item && typeof item === 'object' ? item.text : item;
@@ -216,7 +244,7 @@ function checkDetails(details, check, above, shown, question = '') {
     // announcement"; "updates on automobile industry" had a paragraph on
     // GDP): a paragraph that says ITSELF that what it tells is not what was
     // asked (small grammar patterns, OFF_QUESTION) is left out whole
-    if (OFF_QUESTION.test(clean(raw))) { problems.push(`detail ${k + 1}: left out (it says itself it is not what was asked): ${cutAt(clean(raw), 100)}`); continue; }
+    if (offQuestion.test(clean(raw))) { problems.push(`detail ${k + 1}: left out (it says itself it is not what was asked): ${cutAt(clean(raw), 100)}`); continue; }
     const res = check(raw);
     problems.push(...res.problems.map((x) => `detail ${k + 1}: ${x}`));
     if (!res.ok) { problems.push(`detail ${k + 1}: left out (did not pass the check)`); continue; }
@@ -259,4 +287,4 @@ function checkDetails(details, check, above, shown, question = '') {
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, restates, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion };
+module.exports = { pointText, checkDetails, copies, restates, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };

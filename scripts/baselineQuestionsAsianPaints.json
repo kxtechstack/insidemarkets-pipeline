@@ -441,7 +441,7 @@
       "kind": "not in the data",
       "tab": "none",
       "q": "Latest news on the cement industry in India",
-      "status": "answered"
+      "status": "nothing_found"
     },
     {
       "kind": "not in the data",
@@ -509,6 +509,21 @@
       "kind": "Govind review 19 Dec",
       "tab": "any",
       "q": "Which companies announced funding rounds this month?"
+    },
+    {
+      "kind": "24 Dec data check",
+      "tab": "market",
+      "q": "What did RBI do with the repo rate?"
+    },
+    {
+      "kind": "24 Dec data check",
+      "tab": "competitor",
+      "q": "What has JSW Dulux launched recently?"
+    },
+    {
+      "kind": "24 Dec data check",
+      "tab": "sustainability",
+      "q": "Which sustainable coatings research networks launched recently?"
     }
   ]
 }

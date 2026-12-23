@@ -1129,6 +1129,17 @@ function checkForm(form, question, names, typed = {}) {
   for (const asked of askedCompanies) {
     if (matchCompany(asked, companyList)) { companies.push(asked); continue; }
     const hidden = placeInCompany(asked, question, !skipChecks);
+    // 24 Dec (Sneha's check questions, "What did RBI do with the repo rate?"):
+    // the AI wrote "Reserve Bank of India" (the user typed only "RBI"), and
+    // "India" was moved to places although the user never typed it; then
+    // the RBI news (it never writes "India") was left out as "not about the
+    // place asked". A place word the user did NOT type is not a place asked:
+    // the whole name goes to topics (searched by meaning), no place is added.
+    if (hidden && !skipChecks && !isInQuestion(hidden.place, question)) {
+      movedToTopics.push(String(asked));
+      removed.push({ field: 'companies', value: asked, why: `not a listed company and its place word "${hidden.place}" was not typed: moved to topics, no place added` });
+      continue;
+    }
     if (hidden) {
       placesFromCompanies.push(hidden.place);
       if (hidden.topic) movedToTopics.push(hidden.topic);
