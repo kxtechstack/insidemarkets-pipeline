@@ -654,6 +654,20 @@ function nearEnglishWord(x) {
   }
   return false;
 }
+// 24 Dec (Sneha, dashboard: "latest trend and opportuinities in painting
+// industry" got "I could not find news about opportuinities"): a typo with
+// one letter TOO MANY ("opportuinities") or two letters swapped was not seen
+// as near an English word, so it was checked as a special name. For that
+// check only (never the company search): also one letter taken out, and two
+// letters next to each other swapped.
+function typoOfEnglishWord(x) {
+  if (nearEnglishWord(x)) return true;
+  for (let i = 0; i < x.length; i += 1) {
+    if (isEnglishWord(x.slice(0, i) + x.slice(i + 1))) return true;
+    if (i + 1 < x.length && x[i] !== x[i + 1] && isEnglishWord(x.slice(0, i) + x[i + 1] + x[i] + x.slice(i + 2))) return true;
+  }
+  return false;
+}
 function fuzzyRegex(names) {
   const alts = new Set();
   for (const n of names) {
@@ -1446,7 +1460,7 @@ async function industryAbsent(ctx) {
       // only a word that can be checked surely: 5-20 letters and not one
       // letter away from an English word (else it may be a typo of a name,
       // "Shalimer"; then nothing changes, the search goes on as before)
-      .filter((w) => /^[a-z]+$/.test(w) && typedWords.has(w) && !covered.has(w) && fuzzyRegex([w]))
+      .filter((w) => /^[a-z]+$/.test(w) && typedWords.has(w) && !covered.has(w) && fuzzyRegex([w]) && !typoOfEnglishWord(w))
       .map((w) => ({ name: typedForm(w, question), words: [w], special: true }));
     if (!industries.length && !products.length && !special.length) return null;
     // how many news name the word: in a title, and in summaries (up to need)
@@ -3504,7 +3518,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 
 module.exports = {
   companyInData, namesYearOf, newestDayInstead,
-  runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, typoOfEnglishWord, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

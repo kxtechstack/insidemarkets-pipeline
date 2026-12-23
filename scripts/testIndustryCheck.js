@@ -157,6 +157,16 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     const r = await rw.industryAbsent(ctxFor(understood([], 'news on Shalimer'), fakeStore(PAINT_DATA)));
     return r === null || r;
   });
+  await check('24 Dec (Sneha, dashboard): a typo of an English word with a letter too many or two letters swapped ("opportuinities", "oppotrunities") is never checked as a special word', async () => {
+    const a = await rw.industryAbsent(ctxFor(understood([], 'latest trend and opportuinities in painting industry'), fakeStore(PAINT_DATA)));
+    const b = await rw.industryAbsent(ctxFor(understood([], 'what are the latest oppotrunities'), fakeStore(PAINT_DATA)));
+    return (a === null && b === null) || { a, b };
+  });
+  await check('must not change (24 Dec): real special words ("Zorvalex", "FMCG") are still checked; "Ingevty" still counts as found', async () => {
+    const a = await rw.industryAbsent(ctxFor(understood([], 'news on Zorvalex'), fakeStore(PAINT_DATA)));
+    const t = ['zorvalex', 'ingevty', 'fmcg', 'rhamsydl', 'faivleytech', 'kanufresh'].filter((w) => rw.typoOfEnglishWord(w));
+    return (a && a.names.join() === 'Zorvalex' && t.length === 0) || { a, t };
+  });
   await check('must not change: a company the question names is not checked as a special word (the company rule already handles it)', async () => {
     const r = await rw.industryAbsent(ctxFor(understood([], 'latest on Zorvalex Paints', { companies: [{ name: 'Zorvalex Paints' }] }), fakeStore(PAINT_DATA)));
     return r === null || r;
