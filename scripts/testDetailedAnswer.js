@@ -378,6 +378,20 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return (res.paragraphs.length === 2 && !res.problems.some((x) => /says itself/.test(x))) || res;
   });
 
+  // 24 Dec (Sneha, dashboard): the same off-question line in the SUMMARY is taken out (never the first sentence)
+  await check('24 Dec: summary "... the CFO certificate, not a new appointment" is taken out, the first sentence stays', async () => {
+    const t = 'The newly appointed CFOs are Ritesh Bhansali and Souvik Sengupta [3][5]. JSW Dulux named Bhansali from 15 December [3]. Berger Paints annual report instead shows Kaushik Ghosh as CFO signing the CEO/CFO certificate, not a new appointment [1].';
+    const r = da.withoutOffQuestion(t);
+    const p = da.checkDetails([{ heading: 'Berger CFO', text: 'Berger records Kaushik Ghosh as CFO signing the certificate, not a new appointment [1].' }], pass2, 'Answer [1].', [], 'Who are newly appointed CFOs');
+    return (r.out.length === 1 && /Kaushik/.test(r.out[0]) && /^The newly appointed/.test(r.text) && /Bhansali from 15/.test(r.text) && !/Kaushik/.test(r.text) && p.paragraphs.length === 0) || { r, p };
+  });
+  await check('must not change (24 Dec): first sentence never taken out; ", not a new product", ", not a decline", "a new appointment" stay', async () => {
+    const t1 = 'This is not an update on the auto industry [1]. Tata Motors plans a plant [2].';
+    const t2 = 'Berger launched a range, not a new product line [1]. Sales rose, not a decline [2]. Shalimar named Souvik Sengupta CFO, a new appointment from 18 December [4].';
+    const a = da.withoutOffQuestion(t1); const b = da.withoutOffQuestion(t2);
+    return (a.text === t1 && !a.out.length && b.text === t2 && !b.out.length) || { a, b };
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

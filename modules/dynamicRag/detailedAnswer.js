@@ -186,7 +186,19 @@ const OFF_QUESTION = new RegExp([
   `\\brather than (?:a|an|any) (?:[\\w'’-]+ ){0,5}${OFF_WHAT}\\b`,
   `\\b(?:does|do|did) not (?:provide|give|offer|report|show|include|add) (?:a|an|any) (?:[\\w'’-]+ ){0,5}${OFF_WHAT}\\b`,
   `\\b(?:is|are|was|were) not (?:a|an) (?:[\\w'’-]+ ){0,4}${OFF_WHAT}\\b`,
+  // 24 Dec (Sneha, dashboard, CFO question again): "... shows Kaushik Ghosh
+  // as CFO signing the certificate, not a new appointment"
+  `, not (?:a|an|any) (?:[\\w'’-]+ ){0,3}${OFF_WHAT}\\b`,
 ].join('|'), 'i');
+// 24 Dec (Sneha, dashboard: the CFO paragraph was left out, and the AI put the
+// same "Berger's report shows its CFO, not a new appointment" line in the
+// SUMMARY): a summary sentence that says itself it is not what was asked is
+// taken out too. Never the first sentence (the direct answer stays as before).
+const withoutOffQuestion = (text) => {
+  const all = sentencesOf(text);
+  const kept = all.filter((s, k) => k === 0 || !OFF_QUESTION.test(clean(s)));
+  return { text: kept.join(' '), out: all.filter((s) => !kept.includes(s)) };
+};
 function checkDetails(details, check, above, shown, question = '') {
   const paragraphs = [];
   const problems = [];
@@ -245,4 +257,4 @@ function checkDetails(details, check, above, shown, question = '') {
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, restates, sentencesOf, headingOf, withoutNoGapLines };
+module.exports = { pointText, checkDetails, copies, restates, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion };

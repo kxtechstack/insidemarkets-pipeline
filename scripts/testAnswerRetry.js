@@ -68,6 +68,16 @@ const ask = (r = run(), detailed = true) => answerer.generateAnswer(r, wf, und, 
     setPrompts(true);
     return (asked.length === 2 && asked[1].messages.length === 1 && a.summary_by === 'ai' && /missing or off/.test(a.check.asked_again)) || { n: asked.length, m: asked[1] && asked[1].messages.length, c: a.check.asked_again };
   });
+  await check('24 Dec: a summary sentence that says itself "not a new announcement" is taken out, no extra AI call, the rest stays', async () => {
+    useReplies({ answer: `${GOOD} Genesis Park also appears in an older report, not a new funding announcement [2].` });
+    const a = await ask();
+    return (asked.length === 1 && a.summary_by === 'ai' && /NxLite raised/.test(a.summary) && /Star Step/.test(a.summary) && !/older report/.test(a.summary) && a.check.problems.some((x) => /says itself it is not what was asked/.test(x))) || { n: asked.length, s: a.summary, c: a.check };
+  });
+  await check('must not change (24 Dec, short answer too): the same good answer without such a line is shown whole', async () => {
+    useReplies({ answer: GOOD });
+    const a = await ask(run(), false);
+    return (asked.length === 1 && a.summary_by === 'ai' && /Star Step/.test(a.summary) && !a.check.problems.some((x) => /says itself/.test(x))) || { s: a.summary, c: a.check };
+  });
   await check('must not change: a good first answer -> ONE AI call, nothing asked again', async () => {
     useReplies({ answer: GOOD }, { answer: BAD });
     const a = await ask();

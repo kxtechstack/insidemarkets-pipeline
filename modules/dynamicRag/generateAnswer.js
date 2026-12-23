@@ -1305,6 +1305,8 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         if (res.problems.length) check.ai_text = cut(text, 600);
         // 15 Dec (detailed only): a "nothing important was missing" sentence is taken out
         if (res.ok && detailed) { const da = require('./detailedAnswer'); const t2 = da.withoutNoGapLines(res.text); if (t2 !== res.text) { check.problems.push('taken out: a "nothing important was missing" sentence'); if (t2) res.text = t2; } }
+        // 24 Dec: a summary sentence (not the first) that says itself it is not what was asked is taken out
+        if (res.ok) { const off = require('./detailedAnswer').withoutOffQuestion(res.text); if (off.out.length && off.text) { check.problems.push(...off.out.map((x) => `taken out (it says itself it is not what was asked): ${cut(x, 120)}`)); res.text = off.text; } }
         if (res.ok) { summary = res.text; summaryBy = 'ai'; check.passed = true; } else { check.passed = false; }
         // 22 Dec: the answer failed the check and an AI call is left -> asked
         // once more with the problems found (the fix prompt); the second
