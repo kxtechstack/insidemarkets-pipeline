@@ -360,6 +360,24 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return (a.join() === '3' && b.join() === '4' && c.join() === '13' && d.join() === '2025' && e.join() === '3' && f.join() === '30' && g.join() === '30') || { a, b, c, d, e, f, g };
   });
 
+  // 23 Dec (Sneha, dashboard): a paragraph that says itself it is not what was asked is left out whole
+  const pass2 = (t) => ({ ok: true, problems: [], text: t });
+  await check('23 Dec: "... rather than a newly appointed CFO announcement" / "does not provide a direct FMCG industry update" -> the WHOLE paragraph is left out', async () => {
+    const res = da.checkDetails([
+      { heading: 'Shalimar finance chief', text: 'Shalimar Paints appointed Souvik Sengupta as CFO from 18 December 2026 [4].' },
+      { heading: 'Berger CFO reference', text: 'Berger Paints records Mr Kaushik Ghosh as CFO signing the certificate [1]. This is a statutory certification reference rather than a newly appointed CFO announcement [1].' },
+      { heading: 'Paints and FMCG experience', text: 'Abhijit Roy has worked in marketing across the Paints and FMCG sectors [4]. This points to crossover, but it does not provide a direct FMCG industry update [4].' },
+    ], pass2, 'Newly appointed CFOs include Souvik Sengupta [4].', [], 'Who are newly appointed CFOs');
+    return (res.paragraphs.length === 1 && /Souvik/.test(res.paragraphs[0]) && res.problems.filter((x) => /says itself it is not what was asked/.test(x)).length === 2) || res;
+  });
+  await check('must not change (23 Dec): "rather than discounts", "rather than a new product launch", "a new appointment", "does not provide a figure" stay', async () => {
+    const res = da.checkDetails([
+      { heading: 'Pricing choice', text: 'Berger focused on price increases rather than discounts [1]. Berger chose price increases rather than a new product launch this quarter [1].' },
+      { heading: 'New finance chief', text: 'Shalimar named Souvik Sengupta CFO, a new appointment effective 18 December [4]. The report does not provide a figure for 2027 [4].' },
+    ], pass2, 'Answer [1].', [], 'What are competitors doing on pricing?');
+    return (res.paragraphs.length === 2 && !res.problems.some((x) => /says itself/.test(x))) || res;
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

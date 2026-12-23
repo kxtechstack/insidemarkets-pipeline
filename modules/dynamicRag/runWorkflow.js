@@ -1367,7 +1367,7 @@ function startSecRanking(understood, ctx) {
 }
 
 async function retrieveData(inputs, ctx) {
-  return withPinned(await withIndustryCheck(await withSecSources(await withCustomSources(await retrieveNews(inputs, ctx), inputs, ctx), inputs, ctx), ctx), ctx);
+  return withPinned(await withIndustryCheck(await withSecSources(await withCustomSources(await newestDayInstead(retrieveNews, inputs, ctx), inputs, ctx), inputs, ctx), ctx), ctx);
 }
 
 // 21 Dec (Govind's review #2: "What is the latest news on FMCG industry in
@@ -1513,8 +1513,14 @@ function foreignIndustries(u) {
 function itemsNamingIndustry(out, u) {
   const foreign = foreignIndustries(u);
   if (!foreign.length) return out;
+  // 23 Dec (Sneha, dashboard: "updates about Aerospace and FMCG industry in
+  // India" was answered from annual report pieces that name FMCG only in
+  // passing: a director's past job at P&G, a CFO award "in the FMCG sector"):
+  // a client document piece counts only when its title or section heading
+  // names the industry (as already when the industry is in no news at all);
+  // a news item, as before, when its title or text names it
   const kept = out.items.filter((it) => {
-    const text = plain(`${it.title || ''} ${it.text || ''}`);
+    const text = plain(it.module === 'custom' ? `${it.title || ''}` : `${it.title || ''} ${it.text || ''}`);
     return foreign.some((ind) => ind.words.every((w) => namesWord(text, w)));
   });
   if (kept.length === out.items.length) return out;
@@ -2012,6 +2018,24 @@ async function newestInData(modules, ctx) {
   } catch (e) {
     return null;
   }
+}
+// 23 Dec (Sneha, dashboard 23:40: "Who should I focus on today?" -> "Your
+// data has no news from 23 Dec 2026 to 23 Dec 2026"): the news of a day
+// comes in during that day, so "today" (one single day) asked before any
+// news of that day is in, read nothing. A one-day search that finds nothing
+// because the newest news in the data is from an earlier day is run again on
+// that newest day, and says so (moved_to_newest; the answer tells the user).
+// A longer period, or a day with news, is exactly as before.
+async function newestDayInstead(fn, inputs, ctx) {
+  const out = await fn(inputs, ctx);
+  const day = inputs && inputs.date_from;
+  if (!out || (out.items || []).length || !out.newest_in_data || !day) return out;
+  if (inputs.date_to && inputs.date_to !== day) return out;
+  const again = await fn({ ...inputs, date_from: out.newest_in_data, date_to: out.newest_in_data }, ctx);
+  if (!again || !(again.items || []).length) return out;
+  again.moved_to_newest = { asked: day, newest: out.newest_in_data };
+  again.note = [again.note, `no news yet for ${day}: the newest day with news (${out.newest_in_data}) is read instead`].filter(Boolean).join('; ');
+  return again;
 }
 async function noteNewest(out, inputs, ctx, modules) {
   if (out.items.length || !inputs.date_from) return out;
@@ -3326,7 +3350,7 @@ async function validateEvidence(inputs, ctx) {
 // The jobs written so far (filter_data: never planned, the searches filter
 // themselves; forecast: not in Layer 1).
 const JOBS = {
-  retrieve_data: retrieveData, structured_search: async (inputs, ctx) => withIndustryCheck(await structuredSearch(inputs, ctx), ctx),
+  retrieve_data: retrieveData, structured_search: async (inputs, ctx) => withIndustryCheck(await newestDayInstead(structuredSearch, inputs, ctx), ctx),
   extract_facts: extractFacts, summarise, compare, cluster, identify_patterns: identifyPatterns,
   identify_gaps: identifyGaps, discover_opportunities: discoverOpportunities, analyse_risks: analyseRisks,
   validate_evidence: validateEvidence,
@@ -3417,7 +3441,8 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
       // 12 months; "today" meaning "now" reads all dates): the evidence
       // check uses these, never other dates (25 Nov, playground)
       const inp = t.inputs || {};
-      const win = { from: inp.date_from || null, until: inp.date_to ? readUntil(inp, ctx.understood) : null };
+      const moved = r.output.moved_to_newest;   // 23 Dec: "today" read the newest day instead
+      const win = moved ? { from: moved.newest, until: moved.newest } : { from: inp.date_from || null, until: inp.date_to ? readUntil(inp, ctx.understood) : null };
       await openSignalsOf(r.output.items, ctx, inp, r.output);
       for (const it of r.output.items) {
         // 29 Nov: a client document piece found by two searches (one for a
@@ -3478,7 +3503,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
-  companyInData, namesYearOf,
+  companyInData, namesYearOf, newestDayInstead,
   runWorkflow, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)

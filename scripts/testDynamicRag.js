@@ -951,6 +951,28 @@ async function testStep4() {
   const berger = () => turnRows('What is Berger doing?', 'Berger Paints India is expanding capacity and launching new products.');
   const fup = (q) => ({ follow_up: true, question: q, kept: ['the topic'], changed: ['the company'], unclear: false, ask: '' });
 
+  // ---- 23 Dec (Sneha, dashboard): a whole question is never joined to the one before ----
+  await check('Step 4 (23 Dec): "What are my latest opportunities?" after "Who should I focus on today?" -> used AS TYPED (not "Who should I focus on today for the latest opportunities ...")', async () => {
+    const { r } = await ask('What are my latest opportunities?', newestFirst(turnRows('Who should I focus on today?', 'Focus on the Dadri hub.')), fup('Who should I focus on today for the latest opportunities for my own business?'));
+    return (r.status === 'stand_alone' && r.question === 'What are my latest opportunities?') || r;
+  });
+  await check('Step 4 (23 Dec): "Who should I focus on today?" after "Latest policy updates?" -> as typed', async () => {
+    const { r } = await ask('Who should I focus on today?', newestFirst(turnRows('Latest policy updates?', 'Lead limits were tightened.')), fup('Who should I focus on today for the latest policy updates?'));
+    return (r.status === 'stand_alone' && r.question === 'Who should I focus on today?') || r;
+  });
+  await check('Step 4 must not change (23 Dec): short or pointing messages are still joined ("What are the risks?", "What is their revenue in 2026?", "What about Kansai Nerolac?")', async () => {
+    const a = await ask('What are the risks?', newestFirst(berger()), fup('What are the risks for Berger Paints?'));
+    const b = await ask('What is their revenue in 2026?', newestFirst(berger()), fup('What is Berger Paints revenue in 2026?'));
+    const c = await ask('What about Kansai Nerolac?', newestFirst(berger()), fup('What is Kansai Nerolac doing?'), { names: [{ name: 'Kansai Nerolac' }] });
+    return (a.r.status === 'follow_up' && b.r.status === 'follow_up' && c.r.status === 'follow_up') || [a.r, b.r, c.r].map((x) => [x.status, x.why]);
+  });
+  await check('Step 4 standsAlone (23 Dec): whole questions yes; "and ...", "only ...", "explain point 2", "give in a table all 3", "Which one ..." no', async () => {
+    const yes = ['What are my latest opportunities?', 'How is Berger Paints doing lately?', 'What are the latest policy updates in India?'];
+    const no = ['and Kansai?', 'only last 3 months', 'explain point 2 in more detail', 'give in a table all 3', 'Which one is bigger in India?', 'Compare with last year', 'Tell me more about that deal please'];
+    const bad = [...yes.filter((q) => !fu.standsAlone(q)), ...no.filter((q) => fu.standsAlone(q))];
+    return bad.length === 0 || bad;
+  });
+
   // ---- must NOT change: off, new chat, no earlier turns ----
   await check('Step 4 off (DR_FOLLOW_UPS not on): followUpStep gives back the SAME request and cleaned, nothing read, no AI call', async () => {
     const store = fake(newestFirst(berger())); const ai = aiSays(fup('x'));

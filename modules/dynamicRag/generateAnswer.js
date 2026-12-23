@@ -616,6 +616,9 @@ function limitsOf(run, evidence) {
     if (m) { out.push(m[2] ? `No news found for ${m[1].replace(/^\w+: /, '')} (one side of the comparison)` : `Nothing found in your data for ${m[1].replace(/^[\w ]{1,20}: /, '')}`); continue; }
     out.push(l);
   }
+  // 23 Dec: a one-day search moved to the newest day with news (said first, once)
+  const moved = Object.values(run.results || {}).map((r) => r && r.output && r.output.moved_to_newest).find(Boolean);
+  if (moved) out.unshift(ANSWER_TEXT.moved_to_newest.replace('{asked}', dayText(moved.asked)).replace('{newest}', dayText(moved.newest)));
   for (const r of Object.values(run.results || {})) {
     if (r.status === 'skipped') out.push(`The ${plainJob(r.capability)} step was not run (the AI calls for this question were used up)`);
     if (r.status === 'not_built') out.push(`The ${plainJob(r.capability)} step is not available yet`);
@@ -841,11 +844,39 @@ function numbersIn(sentence, ns, book, points, question) {
   // 25 Nov (third Step 10 report): "Lancôme launched 8 new products" — the
   // AI added 4 + 4 itself. In the answer EVERY number (also a small count)
   // must be in the sentence's sources or points.
-  return nums.filter((x) => {
+  // 22 Dec night (q12 "latest funding rounds", asked twice, both answers
+  // thrown away): the AI wrote "about 13 million dollars" and "a 3.5 million
+  // dollar credit line", the news says "13,000,000 dollars" and "3,500,000
+  // dollar". The same amount written with a scale word ("13 million",
+  // "3.5 bn", "2 lakh") counts as the number it stands for, both ways. A
+  // different amount ("13.4 million" for 13,000,000) is still taken out.
+  const hayValues = valuesIn(hay);
+  const sentValues = new Map(valuesIn(bare, true).map((x) => [x.at, x.values]));
+  return [...bare.matchAll(/\d+(?:[.,]\d+)*%?/g)].map((m) => ({ x: m[0], at: m.index })).filter(({ x, at }) => {
     const v = x.replace(/%$/, '').replace(/,/g, '');
-    return !new RegExp(`(?<![\\d.])${v.replace(/\./g, '\\.')}(?![\\d])`).test(hay);
-  });
+    if (new RegExp(`(?<![\\d.])${v.replace(/\./g, '\\.')}(?![\\d])`).test(hay)) return false;
+    return !(sentValues.get(at) || []).some((a) => hayValues.some((b) => sameAmount(a, b)));
+  }).map(({ x }) => x);
 }
+// a scale word right after a number ("13 million", "3.5bn", "2 lakh", "13M")
+const SCALE_WORDS = { thousand: 1e3, million: 1e6, millions: 1e6, mn: 1e6, billion: 1e9, billions: 1e9, bn: 1e9, trillion: 1e12, tn: 1e12, lakh: 1e5, lakhs: 1e5, lac: 1e5, crore: 1e7, crores: 1e7, cr: 1e7 };
+const SCALE_AFTER = /^\s?(thousand|millions?|mn|billions?|bn|trillion|tn|lakhs?|lac|crores?|cr)\b|^(M|B)\b/;
+function valuesIn(text, withAt = false) {
+  const out = [];
+  for (const m of String(text).matchAll(/\d+(?:[.,]\d+)*/g)) {
+    const n = Number(m[0].replace(/,/g, ''));
+    if (!Number.isFinite(n)) continue;
+    const after = String(text).slice(m.index + m[0].length, m.index + m[0].length + 12);
+    const s = after.match(SCALE_AFTER);
+    const scale = s ? (s[1] ? SCALE_WORDS[s[1].toLowerCase()] : (s[2] === 'M' ? 1e6 : 1e9)) : 1;
+    const values = scale === 1 ? [n] : [n, n * scale];
+    if (withAt) out.push({ at: m.index, values }); else out.push(...values);
+  }
+  return out;
+}
+// only large amounts are compared this way: a small number (a day, a count,
+// "03" of a date) must still be found as written, exactly as before
+const sameAmount = (a, b) => a >= 1000 && Math.abs(a - b) <= Math.abs(b) * 1e-9;
 // 26 Nov (question bank, "sugar cosmtics india funding amount"): the AI
 // wrote "Lumière Beauty Group plans to raise Rs 100-105 crore" — the news
 // says "the company" (Sugar Cosmetics). A sentence naming the client's own
@@ -864,6 +895,26 @@ function ownNameIn(text, ownName) {
   // ("-ere"), so "Lumière business risks" did not name us. A word of the name
   // past the most used English words (4+ letters) names it too.
   return name.split(' ').filter((w) => w.length >= 4 && !workflowTools.isCommonWord(w)).some((w) => t.includes(` ${w} `));
+}
+// the parts of a sentence that do not name the client, as one sentence with
+// the sentence's sources (null: no such part of 5+ words)
+function withoutOwnParts(sentence, ownName, ns) {
+  const body = String(sentence).replace(/(?:\s*\[\d+\])+\s*[.!?]?\s*$/, '').replace(/[.!?]+$/, '').trim();
+  const parts = body.split(/;\s+|,\s+(?=(?:while|whereas|but)\s)/i).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  // a part names the client when it holds its whole name or a word of it
+  // that is not English ("Lumière"); one ordinary word of the name alone
+  // ("paints" of "Asian Paints") does not make a part about the client
+  const flat = (x) => ` ${String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  const whole = flat(ownName).trim();
+  const rare = workflowTools.rareWordsOf(ownName, {}, null).filter((w) => !w.includes(' '));
+  const namesUs = (x) => { const f = flat(x); return (whole && f.includes(` ${whole} `)) || rare.some((w) => f.includes(` ${w} `)); };
+  const left = parts.filter((x) => !namesUs(x))
+    .map((x) => x.replace(/^(?:while|whereas|but|and|however,?)\s+/i, '').replace(/(?:\s*\[\d+\])+$/, '').trim())
+    .filter((x) => x.replace(/\[\d+\]/g, ' ').trim().split(/\s+/).length >= 5);
+  if (!left.length || left.length === parts.length) return null;
+  const text = left.join('; ').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+  return `${text} ${cites(ns)}.`;
 }
 const questionAboutUs = (question, ownName) => ABOUT_US.test(String(question || '')) || /(^|[^A-Za-z])us([^A-Za-z]|$)/.test(String(question || '')) || ownNameIn(question, ownName);
 
@@ -1010,6 +1061,18 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
     const bad = numbersIn(sentence, ns, book, points, question);
     if (bad.length) { problems.push(`taken out (the number ${bad.join(', ')} is not in its sources): ${cut(sentence, 120)}`); continue; }
     if (ownName && !usAsked && ownNameIn(sentence, ownName) && !ns.some((k) => { const it = book.item(k); return it && ownNameIn(`${it.title} ${it.text || ''}`, ownName); })) {
+      // 23 Dec (q12 / q22 / q100 "latest funding rounds": the AI opened with
+      // "No funding round was found for Asian Paints itself; the latest
+      // rounds in the market include NxLite ..." and the WHOLE sentence went,
+      // then the whole answer): when the sentence has parts (split at ";" or
+      // at ", while / whereas / but"), only the parts naming the client go;
+      // a part left (5+ words) is kept with the sentence's sources
+      const trimmed = withoutOwnParts(sentence, ownName, ns);
+      if (trimmed && !numbersIn(trimmed, ns, book, points, question).length) {
+        problems.push(`the part naming ${ownName} was taken out (the question is not about us): ${cut(sentence, 120)}`);
+        kept.push(trimmed);
+        continue;
+      }
       problems.push(`taken out (names ${ownName}, but the question is not about us and its news does not name it): ${cut(sentence, 120)}`);
       continue;
     }
@@ -1169,6 +1232,14 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     const own = understood && understood.client && understood.client.industry;
     summary = (own && noIndustry.industry ? ANSWER_TEXT.nothing_on_industry.replace('{own}', own) : ANSWER_TEXT.nothing_on_industry_plain).replace('{industry}', noIndustry.names.join(', '));
   }
+  // 23 Dec (Sneha, playground 23:50: "what are our competitors doing?" ->
+  // all 3 searches "took longer than 20 s", and the user read "I could not
+  // find news in your data"): when EVERY search failed (none came back, not
+  // "came back empty"), the answer says the search did not finish and asks
+  // to try again, never that the data has no news
+  const searches = ((workflow && workflow.tasks) || []).filter((t) => ['retrieve_data', 'structured_search'].includes(t.capability));
+  const searchFailed = nothing && searches.length > 0 && searches.every((t) => { const r = run.results && run.results[t.task_id || t.id]; return r && r.status === 'failed'; });
+  if (searchFailed) summary = ANSWER_TEXT.search_failed;
   let summaryBy = 'code';
   let notCovered = false;
   let fallback = null;   // a first answer that lost only its first sentence, kept in case the second one fails
@@ -1440,4 +1511,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence };
+  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts };

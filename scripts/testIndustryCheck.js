@@ -194,6 +194,19 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     const r = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['cement industry'], 'Latest news on the cement industry in India'));
     return (r.items.length === 1 && /White Cement/.test(r.items[0].title) && !r.industry_absent && /left out/.test(r.note)) || r;
   });
+  await check('23 Dec: a client DOCUMENT piece naming FMCG only in its text (a director\'s past job, an award) is left out; one whose heading names it stays', async () => {
+    const bio = { module: 'custom', title: 'JSW Dulux Annual Report FY26 · & Change in Promoters · page 15', text: 'He led P&G India, one of the fastest growing FMCG businesses and one of India\'s fastest growing FMCG businesses.' };
+    const award = { module: 'custom', title: 'Asian Paints Annual Report FY25-26 · Brief resume along with experience · page 106', text: 'Best Performing CFO Award in the FMCG and Retail sector.' };
+    const headed = { module: 'custom', title: 'Indigo paints Annual Report FY25-26 · FMCG demand outlook · page 12', text: 'Demand in fast moving goods.' };
+    const news = { module: 'market', title: 'Retail chain expands', text: 'An FMCG distributor opened 40 stores.' };
+    const r = rw.itemsNamingIndustry({ items: [bio, award, headed, news] }, UQ(['aerospace', 'FMCG'], 'What are updates about Aerospace and FMCG industry in India'));
+    return (r.items.length === 2 && r.items.includes(headed) && r.items.includes(news)) || r.items.map((x) => x.title);
+  });
+  await check('23 Dec: only such document pieces found -> nothing kept, the industry message', async () => {
+    const bio = { module: 'custom', title: 'Berger Paints Annual Report FY 25-26 · About the Board · page 25', text: 'He worked in marketing across the Paints and FMCG sectors.' };
+    const r = rw.itemsNamingIndustry({ items: [bio] }, UQ(['aerospace', 'FMCG'], 'What are updates about Aerospace and FMCG industry in India'));
+    return (r.items.length === 0 && r.industry_absent && r.industry_absent.length === 2) || r;
+  });
   await check('must not change: the client\'s own industry or a part of it ("paint industry", "decorative paints", "industrial coatings") -> nothing filtered', async () => {
     const a = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['paint industry'], 'future of Paint industry'));
     const b = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['decorative paints'], 'How is Berger doing in decorative paints?'));

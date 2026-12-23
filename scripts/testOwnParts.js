@@ -1,0 +1,55 @@
+/**
+ * scripts/testOwnParts.js
+ *
+ * 23 Dec (q12 / q22 / q100 "latest funding rounds", "Which startups raised
+ * money recently?"): the AI opened with "No funding round was found for
+ * Asian Paints itself; the latest rounds in the market include NxLite ...".
+ * The whole sentence was taken out (the question is not about the client),
+ * then the whole AI answer, and the user got a plain list. Now only the part
+ * of the sentence naming the client goes. No database, no AI.
+ *
+ *   node scripts/testOwnParts.js
+ */
+'use strict';
+require('dotenv').config();
+const ga = require('../modules/dynamicRag/generateAnswer');
+
+let pass = 0; let fail = 0;
+function check(name, got) {
+  if (got === true) { pass += 1; console.log(`  ok   ${name}`); } else { fail += 1; console.log(`  FAIL ${name}\n       ${JSON.stringify(got).slice(0, 600)}`); }
+}
+const ITEMS = {
+  1: { title: 'NxLite closes expanded Series A funding', text: 'NxLite closed its expanded Series A funding.', date: '2026-07-16' },
+  2: { title: 'Genesis Park injects capital into Star Step', text: 'Genesis Park made a capital injection into Star Step Performance Coatings Group.', date: '2026-11-12' },
+  3: { title: 'Hextar secures financing for Nobel acquisition', text: 'Hextar secured financing for the Nobel acquisition.', date: '2026-12-11' },
+};
+const book = { item: (n) => ITEMS[n] };
+const points = [
+  { text: 'NxLite closed its expanded Series A funding.', sources: [1] },
+  { text: 'Genesis Park made a capital injection into Star Step.', sources: [2] },
+  { text: 'Hextar secured financing for the Nobel acquisition.', sources: [3] },
+];
+const Q = 'What are the latest funding rounds?';
+const run = (text, q = Q, own = 'Asian Paints') => ga.checkSummary(text, book, points, q, own, []);
+
+const r1 = run('No funding round was found for Asian Paints itself; the latest funding rounds in the market include NxLite, Genesis Park and Hextar [1][2][3]. NxLite led with its expanded Series A [1].');
+check('the part naming Asian Paints goes, the rest of the FIRST sentence stays: the AI answer is used (no list)',
+  (r1.ok === true && /^The latest funding rounds in the market include NxLite, Genesis Park and Hextar \[1\]\[2\]\[3\]\./.test(r1.text) && !/Asian Paints/.test(r1.text) && !r1.first_out) || r1);
+const r2 = run('Recent funding includes NxLite and Genesis Park [1][2], while Asian Paints did not raise money itself [1][2].');
+check('", while Asian Paints ..." part goes, the first part stays', (r2.ok && /^Recent funding includes NxLite and Genesis Park \[1\]\[2\]\.$/.test(r2.text)) || r2);
+const r3 = run('Asian Paints has no funding round in the news [1]. Genesis Park put capital into Star Step [2].');
+check('must not change: a sentence that is ALL about Asian Paints is still taken out whole', (/^Genesis Park/.test(r3.text) && !/Asian Paints/.test(r3.text)) || r3);
+const r4 = run('No funding round was found for Asian Paints itself; NxLite raised money [1].');
+check('must not change: a part left with fewer than 5 words is not kept alone (the sentence goes, as before)', (!/NxLite raised money/.test(r4.text)) || r4);
+const r5 = run('Asian Paints raised no money; the latest rounds include NxLite and Genesis Park [1][2].', 'Did Asian Paints raise money?');
+check('must not change: a question ABOUT Asian Paints keeps the sentence whole', (/^Asian Paints raised no money; the latest rounds include NxLite and Genesis Park/.test(r5.text)) || r5);
+const r6 = run('No funding round was found for Asian Paints itself; the latest round was a 13.4 million raise by NxLite in the market [1].');
+check('must not change: the part kept still goes through the number check (13.4 not in the news -> taken out)', (!/13\.4/.test(r6.text || '')) || r6);
+check('the words "paints and coatings market" alone do not count as naming Asian Paints (only its whole name or a non-English word of it)',
+  ga.withoutOwnParts('Nothing was found for Asian Paints; the wider paints and coatings market saw NxLite and Hextar raise money [1].', 'Asian Paints', [1]) === 'The wider paints and coatings market saw NxLite and Hextar raise money [1].');
+
+check('must not change: no part holds the whole client name (the sentence was taken out by the older wider rule) -> taken out whole, as before',
+  ga.withoutOwnParts('Indian paints demand rose in the season; NxLite and Genesis Park led the funding rounds [1][2].', 'Asian Paints', [1, 2]) === null);
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

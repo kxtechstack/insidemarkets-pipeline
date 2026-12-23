@@ -283,6 +283,10 @@ module.exports = {
     nothing_answers: 'The news in your data does not answer this question, so I am not giving an answer that the news does not support.',
     // nothing found, and the dates asked are after the newest news in the data
     nothing_in_dates: 'Your data has no news from {from} to {to}. The newest news in your data is from {newest}, so I can not answer for those dates.',
+    // 23 Dec: every search of the question failed (took too long or broke): not "no news"
+    search_failed: 'The search could not finish this time (it took too long), so I have no answer yet. Please ask again in a moment.',
+    // 23 Dec: "today" asked before any news of the day is in (runWorkflow newestDayInstead)
+    moved_to_newest: 'Your data has no news yet for {asked}, so this answer uses the newest news, from {newest}.',
     // 21 Dec: the industry asked is the subject of no news in the data
     nothing_on_industry: 'I could not find news about {industry} in your data. Your news covers the {own} industry, so I am not giving an answer that the news does not support.',
     nothing_on_industry_plain: 'I could not find news about {industry} in your data, so I am not giving an answer that the news does not support.',

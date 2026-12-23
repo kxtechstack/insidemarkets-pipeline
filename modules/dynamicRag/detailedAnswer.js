@@ -179,6 +179,14 @@ function headingOf(raw, text, question) {
   return h;
 }
 
+// "... rather than a newly appointed CFO announcement", "... does not provide
+// a direct FMCG industry update", "this is not a new appointment"
+const OFF_WHAT = '(?:update|updates|announcement|announcements|outlook|news|appointment|appointments)';
+const OFF_QUESTION = new RegExp([
+  `\\brather than (?:a|an|any) (?:[\\w'’-]+ ){0,5}${OFF_WHAT}\\b`,
+  `\\b(?:does|do|did) not (?:provide|give|offer|report|show|include|add) (?:a|an|any) (?:[\\w'’-]+ ){0,5}${OFF_WHAT}\\b`,
+  `\\b(?:is|are|was|were) not (?:a|an) (?:[\\w'’-]+ ){0,4}${OFF_WHAT}\\b`,
+].join('|'), 'i');
 function checkDetails(details, check, above, shown, question = '') {
   const paragraphs = [];
   const problems = [];
@@ -188,6 +196,13 @@ function checkDetails(details, check, above, shown, question = '') {
     const raw = item && typeof item === 'object' ? item.text : item;
     const wanted = item && typeof item === 'object' ? item.heading : null;
     if (typeof raw !== 'string' || !clean(raw)) continue;
+    // 23 Dec (Sneha, dashboard: "Who are newly appointed CFOs" ended with a
+    // paragraph on Berger's CFO certificate saying itself "a statutory
+    // certification reference rather than a newly appointed CFO
+    // announcement"; "updates on automobile industry" had a paragraph on
+    // GDP): a paragraph that says ITSELF that what it tells is not what was
+    // asked (small grammar patterns, OFF_QUESTION) is left out whole
+    if (OFF_QUESTION.test(clean(raw))) { problems.push(`detail ${k + 1}: left out (it says itself it is not what was asked): ${cutAt(clean(raw), 100)}`); continue; }
     const res = check(raw);
     problems.push(...res.problems.map((x) => `detail ${k + 1}: ${x}`));
     if (!res.ok) { problems.push(`detail ${k + 1}: left out (did not pass the check)`); continue; }

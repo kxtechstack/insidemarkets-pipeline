@@ -95,6 +95,20 @@ const POINTING_WORDS = new Set([
   // "give in a table all 3", "compare both" (11 Dec VPS)
   'all', 'both', 'each', 'every',
 ]);
+// 23 Dec: a message that is a whole question on its own (small grammar sets)
+const QUESTION_WORDS = new Set(['what', 'who', 'whom', 'whose', 'which', 'where', 'when', 'why', 'how', 'is', 'are', 'was', 'were', 'do', 'does', 'did', 'can', 'could', 'should', 'will', 'would', 'has', 'have']);
+const BACK_WORDS = new Set([
+  'it', 'its', 'they', 'them', 'their', 'theirs', 'this', 'that', 'these', 'those', 'he', 'she', 'his', 'her', 'him',
+  'same', 'also', 'too', 'else', 'instead', 'rather', 'other', 'others', 'both', 'either', 'neither', 'one', 'ones', 'there', 'here',
+  'again', 'more', 'explain', 'elaborate', 'expand', 'point', 'points', 'detail', 'details', 'above', 'previous', 'earlier', 'answer', 'part', 'row', 'item', 'line',
+]);
+const LEADS_BACK = /^(and|but|or|so|also|then|plus|what about|how about|and what|only|just|same)\b/;
+function standsAlone(typed) {
+  const w = wordsOf(typed);
+  if (w.length < 5 || !QUESTION_WORDS.has(w[0])) return false;
+  if (LEADS_BACK.test(plain(typed))) return false;
+  return !w.some((x) => BACK_WORDS.has(x));
+}
 // Joining words the full question may add freely (small grammar set):
 // "Compare Asian Paints and JSW, WITHOUT Berger", "What ARE the risks FOR Berger?"
 const isNumber = (w) => /^\d/.test(w);
@@ -394,6 +408,14 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   if (!ai.follow_up || plain(ai.question) === plain(typed)) {
     return { status: 'stand_alone', question: typed, why: 'the message stands alone', kept: [], changed: [], ...used };
   }
+  // 23 Dec (Sneha, dashboard: "What are my latest opportunities?" right after
+  // "Who should I focus on today?" was rewritten "Who should I focus on today
+  // for the latest opportunities for my own business?"): a whole question
+  // (a question word first, 5+ words, no word pointing back) is never joined
+  // to the one before; it is used as typed
+  if (ai.kind !== 'more' && standsAlone(typed)) {
+    return { status: 'stand_alone', question: typed, why: `a whole question on its own: not joined to the one before ("${cut(ai.question, 160)}" not used)`, kept: [], changed: [], ...used };
+  }
   // The latest answer's points are part of the latest turn: their words may
   // always be used (11 Dec VPS: "explain point 2" was refused when the AI
   // did not label it "more"). A typed number may go only when the full
@@ -481,6 +503,7 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
 }
 
 module.exports = {
+  standsAlone,
   followUpStep, resolveFollowUp, turnState, useFollowUpStore,
   // parts, exported for the test file
   checkRewrite, readAiReply, turnsFrom, userMessage, companiesByWord, pointNumbersCovered, pinnedSourcesOf, POINTING_WORDS,
