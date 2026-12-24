@@ -48,6 +48,8 @@ const {
   AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING, SUMMARISE_POINTS_PER_HEADING, SUMMARISE_MAX_POINTS,
   RISK_HEADINGS, RISKS_PER_HEADING, RISKS_MAX, AI_RISKS_TOKENS, COMPARE_SAME_NEWS_SHARE,
   OPP_IN_CHAT_ON, OPP_MODULE_NAME,
+  SIGNAL_PRIORITY_ON, SIGNAL_MIN_SIM, SIGNAL_MARGIN, SIGNAL_GAP, SIGNAL_MAX_PICKED, SIGNAL_BACKFILL_MAX, SIGNAL_KIND_SIM, SIGNAL_CACHE_MS, SIGNAL_WAIT_MS,
+  SIGNAL_TOO_MANY, SIGNAL_TAB_NAMED_MIN,
 } = require('./chatConfig');
 const COMPARE_BY_CODE_POINT = ANSWER_TEXT.compare_by_code_point;
 
@@ -169,6 +171,40 @@ function realStore() {
         const res = await qdrant.search(SEARCH_COLLECTION, { vector, limit, offset, filter: { must: base }, with_payload: true });
         return { pieces: res, dates_in_search: false, note: `dates checked after the search (${String(err.message).slice(0, 80)})` };
       }
+    },
+    // 25 Dec: the client's switched-on signals with their sub-tab
+    async readClientSignals(clientId) {
+      const admin = supabase.schema('admin');
+      const { data, error } = await admin.from('client_signals')
+        .select('signal_id, signals!inner(id, signal_name, signal_definition, submodule_id, module_id)')
+        .eq('client_id', clientId).eq('is_enabled', true);
+      if (error) throw new Error(`client_signals: ${error.message}`);
+      const subIds = [...new Set((data || []).map((r) => r.signals && r.signals.submodule_id).filter(Boolean))];
+      const subs = subIds.length ? must(await admin.from('submodules').select('id, submodule_name').in('id', subIds), 'submodules') : [];
+      const subName = new Map(subs.map((x) => [x.id, x.submodule_name]));
+      return (data || []).filter((r) => r.signals).map((r) => ({
+        id: r.signals.id, name: r.signals.signal_name, definition: r.signals.signal_definition || '',
+        submodule_id: r.signals.submodule_id, submodule: subName.get(r.signals.submodule_id) || '', module_id: r.signals.module_id,
+      }));
+    },
+    // 25 Dec: the clients with at least one signal switched on
+    async readSignalClients() {
+      const rows = must(await supabase.schema('admin').from('client_signals').select('client_id').eq('is_enabled', true).limit(20000), 'client_signals');
+      return [...new Set(rows.map((r) => r.client_id).filter(Boolean))];
+    },
+    // 25 Dec: the category names a tab shows (Policy "Court Rulings & Litigation",
+    // Forward Outlook "Technology"), as saved in this client's news
+    async readCategories(table, column, clientId) {
+      const rows = must(await supabase.from(table).select(column).eq('client_id', clientId).not(column, 'is', null).limit(5000), table);
+      return [...new Set(rows.map((r) => String(r[column] || '').trim()).filter(Boolean))];
+    },
+    // 25 Dec: the newest keys whose column is one of the values
+    async readKeysIn(table, { clientId, keyCol, column, values, dateCol, from, to, limit }) {
+      let q = supabase.from(table).select(keyCol).eq('client_id', clientId).in(column, values);
+      if (from && dateCol) q = q.gte(dateCol, from);
+      if (to && dateCol) q = q.lte(dateCol, `${to}T23:59:59`);
+      if (dateCol) q = q.order(dateCol, { ascending: false, nullsFirst: false });
+      return must(await q.limit(limit), table).map((r) => r[keyCol]);
     },
     async readRows(table, keyCol, ids, clientId) {
       return inChunks(ids, async (part) => must(await supabase.from(table).select('*').eq('client_id', clientId).in(keyCol, part), table));
@@ -366,6 +402,10 @@ function toItem(module, row, extra = {}) {
     source_id: `${module}:${row.id}`,
     module,
     signal_id: row.id,
+    // 25 Dec: the signal kind and sub-tab the pipeline saved the news under
+    kind_id: row.signal_id || null,
+    submodule_id: row.submodule_id || null,
+    category: row.category || row.signal_type || null,
     // (a Find Opportunities row has no article: its search point is keyed by the row id)
     article_id: row.article_id || (opp ? row.id : null),
     title: cut(row.signal_title || row.title || (opp ? row.headline : null), 200),
@@ -1519,12 +1559,17 @@ async function industryAbsent(ctx) {
 // "waterproofing"; small grammar set).
 const noEnding = (w) => String(w).replace(/(ings|ing|es|s|ed)$/, '');
 const namesWord = (text, w) => new RegExp(`(^|[^a-z0-9])${noEnding(w).replace(/[^a-z0-9]/g, '')}`, 'i').test(text);
+const namesWordsTogether = (text, words) => new RegExp(`(^|[^a-z0-9])${words.map((w) => `${noEnding(w).replace(/[^a-z0-9]/g, '')}[a-z]*`).join('\\s+(?:and\\s+)?')}($|[^a-z0-9])`, 'i').test(text);
 function foreignIndustries(u) {
   if (!u) return [];
   const ownText = `${(u.client && u.client.industry) || ''} ${(u.client && u.client.company_name) || ''}`;
   const ownStems = new Set(plain(ownText).split(' ').filter((w) => w.length >= 3 && w !== 'and').map(noEnding));
   
+  // 25 Dec: an "industry" that is one of the client's signals ("private
+  // equity") is a kind of news, not an industry (signalsAsked marks it)
+  const kinds = new Set((u.signal_kinds || []).map((x) => plain(x)));
   return (u.industries || []).map((x) => String(x || '').trim()).filter(Boolean)
+    .filter((name) => !kinds.has(plain(name)))
     .map((name) => ({ name, words: industryWordsOf(name, u) }))
     .filter((x) => x.words.length && !plain(x.name).split(' ').some((w) => ownStems.has(noEnding(w))));
 }
@@ -1537,9 +1582,14 @@ function itemsNamingIndustry(out, u) {
   // a client document piece counts only when its title or section heading
   // names the industry (as already when the industry is in no news at all);
   // a news item, as before, when its title or text names it
+  // 25 Dec (Sneha's tab check, "any private equity deals recently?": kept
+  // Berger buying "Rocland PRIVATE Limited" and Lankem paying with "debt and
+  // EQUITY", left out the real private equity news): an industry of 2+
+  // words must be named as written, the words next to each other ("private
+  // equity", "oil and gas", "real estate"); a one-word industry as before
   const kept = out.items.filter((it) => {
     const text = plain(it.module === 'custom' ? `${it.title || ''}` : `${it.title || ''} ${it.text || ''}`);
-    return foreign.some((ind) => ind.words.every((w) => namesWord(text, w)));
+    return foreign.some((ind) => (ind.words.length >= 2 ? namesWordsTogether(text, ind.words) : ind.words.every((w) => namesWord(text, w))));
   });
   if (kept.length === out.items.length) return out;
   const names = foreign.map((x) => x.name);
@@ -1655,6 +1705,202 @@ async function companyTitleBackfill(only, inputs, ctx, modules, kept, reasons, n
   if (!picked.length) return none;
   notes.push(`${picked.length} newest news of ${(inputs.companies || []).join(', ')} with ${words.map((w) => `"${w}"`).join(', ')} in the title put first (closeness by meaning alone could leave them out)`);
   return { add: picked.filter((it) => !inKept.has(keyOf(it))), mark: picked };
+}
+// ── 25 Dec: the signal (sub-tab) the question is about comes first ──────────
+// Sneha: "if it is mostly about funding, our tab has to be given priority
+// first, but check the others too, we cannot ignore them". Each client's own
+// switched-on signals (name + definition + sub-tab, from the database) are
+// turned into meaning numbers by the local search model, once per client. The
+// question's meaning numbers pick the signals clearly closest to it; their
+// news go first and a few of their newest news are added. Nothing is left
+// out. No word list: the signals are the client's own setup.
+// the column holding the category a tab shows, per tab
+const CATEGORY_COLS = { policy: 'category', market: 'category', competitor: 'category', sustainability: 'category', outlook: 'signal_type' };
+const TAB_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', competitor: 'Competitive Intelligence', sustainability: 'Sustainability', outlook: 'Forward Outlook', opportunities: 'Find Opportunities' };
+const signalCache = new Map();   // client id -> { at, promise }
+const signalPicks = new WeakMap(); // understood -> promise (one pick per question)
+function closeness(a, b) {
+  let dot = 0; let na = 0; let nb = 0;
+  for (let i = 0; i < a.length && i < b.length; i += 1) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+const signalText = (g) => `${g.submodule ? `${g.submodule}: ` : ''}${g.name}. ${String(g.definition || '').replace(/^choose this when\s*/i, '').slice(0, 200)}`;
+// 25 Dec (sig1 run): the first questions after the server starts came before
+// the signals were ready (reading 5 tabs + ~200 meaning numbers takes longer
+// than the wait), so nothing was put first. Now: (a) each signal text's
+// meaning numbers are kept, so a reload only works out new texts; (b) when the
+// list is old, the old list is used at once and a new one is read behind it;
+// (c) warmAllSignals() loads every client's list when the server starts.
+const signalVecs = new Map();   // signal text -> meaning numbers
+async function embedSignal(s, text) {
+  if (signalVecs.has(text)) return signalVecs.get(text);
+  const v = await s.embed(text);
+  if (v) { if (signalVecs.size > 20000) signalVecs.clear(); signalVecs.set(text, v); }
+  return v;
+}
+function clientSignals(clientId) {
+  const s = getStore();
+  if (typeof s.readClientSignals !== 'function' || typeof s.embed !== 'function') return null;
+  const had = signalCache.get(clientId);
+  if (had && Date.now() - had.at < SIGNAL_CACHE_MS) return had.promise;
+  if (had && had.list) {
+    // old list: used now, a new one is read behind it (once)
+    if (!had.refreshing) {
+      had.refreshing = true;
+      buildSignals(s, clientId).then((list) => { if (list.length) signalCache.set(clientId, { at: Date.now(), promise: Promise.resolve(list), list }); else had.refreshing = false; })
+        .catch(() => { had.refreshing = false; });
+    }
+    return Promise.resolve(had.list);
+  }
+  const promise = buildSignals(s, clientId);
+  const entry = { at: Date.now(), promise };
+  promise.then((list) => { entry.list = list; }).catch(() => signalCache.delete(clientId));
+  signalCache.set(clientId, entry);
+  return promise;
+}
+function buildSignals(s, clientId) {
+  return (async () => {
+    let list = [];
+    try { list = await s.readClientSignals(clientId); } catch (e) { list = []; }
+    // 25 Dec (Sneha: "latest court rulings" should come mainly from the Policy
+    // category Court Rulings & Litigation): the category names each tab shows,
+    // as saved in this client's news, are matched too
+    if (typeof s.readCategories === 'function') {
+      for (const [m, col] of Object.entries(CATEGORY_COLS)) {
+        if (!TABLES[m]) continue;
+        let cats = [];
+        try { cats = await s.readCategories(TABLES[m].table, col, clientId); } catch (e) { cats = []; }
+        for (const c of cats.slice(0, 60)) list.push({ id: `cat:${m}:${plain(c)}`, name: c, definition: '', submodule: TAB_NAMES[m] || m, module: m, category: c });
+      }
+    }
+    const out = [];
+    for (let i = 0; i < list.length; i += 8) {
+      const part = list.slice(i, i + 8);
+      const vecs = await Promise.all(part.map((g) => embedSignal(s, signalText(g)).catch(() => null)));
+      part.forEach((g, k) => { if (vecs[k]) out.push({ ...g, vec: vecs[k] }); });
+    }
+    return out;
+  })();
+}
+const orNullAfter = (p, ms) => Promise.race([p, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+// the signals clearly closest to a text; [] when none stands out (broad)
+// the tab a signal or category belongs to
+const tabOfSignal = (g) => g.module || moduleOfId(g.module_id) || null;
+function pickSignals(vec, list, namedTabs = []) {
+  if (!vec || !list || !list.length) return { picked: [], top: [] };
+  const scored = list.map((g) => ({ g, sim: closeness(vec, g.vec) })).sort((a, b) => b.sim - a.sim);
+  const sims = scored.map((x) => x.sim).slice().sort((a, b) => a - b);
+  const middle = sims[Math.floor(sims.length / 2)];
+  const best = scored[0].sim;
+  const top = scored.slice(0, 5).map((x) => `${x.g.name} ${x.sim.toFixed(2)}`);
+  if (best < SIGNAL_MIN_SIM || best - middle < SIGNAL_GAP) return { picked: [], top, best, middle };
+  const close = scored.filter((x) => x.sim >= SIGNAL_MIN_SIM && x.sim >= best - SIGNAL_MARGIN);
+  // several about equally close: nothing stands out (a broad question)
+  if (close.length >= SIGNAL_TOO_MANY) return { picked: [], top, best, middle, why: 'several equally close' };
+  // the question names the tab itself: the whole tab, unless a category in it is very close
+  if (namedTabs.length && best < SIGNAL_TAB_NAMED_MIN && namedTabs.includes(tabOfSignal(scored[0].g))) return { picked: [], top, best, middle, why: 'the tab is named' };
+  const picked = close.slice(0, SIGNAL_MAX_PICKED).map((x) => x.g);
+  return { picked, top, best, middle };
+}
+// called when a question starts, so the signals are ready when the search runs
+function warmSignals(clientId) {
+  if (!SIGNAL_PRIORITY_ON || !clientId) return;
+  try { const p = clientSignals(clientId); if (p) p.catch(() => {}); } catch (e) { /* nothing changes */ }
+}
+// called once when the server starts: every client with signals switched on
+// gets its list loaded, one client at a time (local model, no AI credit)
+async function warmAllSignals() {
+  if (!SIGNAL_PRIORITY_ON) return 0;
+  const s = getStore();
+  if (typeof s.readSignalClients !== 'function') return 0;
+  const started = Date.now();
+  let ids = [];
+  try { ids = await s.readSignalClients(); } catch (e) { return 0; }
+  let n = 0;
+  for (const id of ids.slice(0, 200)) {
+    try { const p = clientSignals(id); if (p && (await p).length) n += 1; } catch (e) { /* the next client */ }
+  }
+  console.log(`[dynamicRag] signals ready for ${n} client(s) in ${Math.round((Date.now() - started) / 1000)} s`);
+  return n;
+}
+let signalFailWarned = false;
+async function signalsAsked(ctx) {
+  const u = ctx.understood;
+  if (!SIGNAL_PRIORITY_ON || !u || !ctx.clientId) return null;
+  if (signalPicks.has(u)) return signalPicks.get(u);
+  const run = (async () => {
+    const pending = clientSignals(ctx.clientId);
+    if (!pending) return { picked: [], state: 'the data store cannot read signals' };
+    const list = await orNullAfter(pending, SIGNAL_WAIT_MS);
+    if (list === null) return { picked: [], notReady: true, state: 'not ready' };
+    if (!list.length) return { picked: [], state: `no signals or categories for client ${ctx.clientId}` };
+    const s = getStore();
+    const question = u.question_text || u.question_typed || '';
+    const qv = await s.embed(question);
+    let namedTabs = [];
+    try { namedTabs = require('./buildWorkflow').modulesNamed(question, null, true); } catch (e) { namedTabs = []; }
+    const pick = pickSignals(qv, list, namedTabs);
+    // an "industry" the AI wrote that is one of the client's signals is a
+    // kind of news ("private equity" -> Private equity investments), not an
+    // industry: it is not checked as an industry (the news need not name it)
+    const kinds = [];
+    for (const name of (u.industries || []).map((x) => String(x || '').trim()).filter(Boolean)) {
+      const v = await s.embed(name);
+      const best = list.reduce((m, g) => Math.max(m, closeness(v, g.vec)), 0);
+      if (best >= SIGNAL_KIND_SIM) kinds.push(name);
+    }
+    if (kinds.length) u.signal_kinds = kinds;
+    return {
+      ...pick, kinds, state: `checked ${list.length} signals and categories`,
+      ids: new Set(pick.picked.filter((g) => !g.category).map((g) => g.id)),
+      subs: new Set(pick.picked.filter((g) => !g.category).map((g) => g.submodule_id).filter(Boolean)),
+      cats: new Set(pick.picked.filter((g) => g.category).map((g) => `${g.module}:${plain(g.category)}`)),
+    };
+  })().catch((e) => {
+    if (!signalFailWarned) { signalFailWarned = true; console.warn(`[dynamicRag] signal check failed: ${e && e.message}`); }
+    return { picked: [], state: `failed: ${String(e && e.message).slice(0, 150)}` };
+  });
+  signalPicks.set(u, run);
+  return run;
+}
+// a news of a picked signal: its own signal kind, or (tabs that keep only the
+// sub-tab) its sub-tab when the search also found it close to the question
+const ofAskedSignal = (it, asked) => Boolean(
+  (it.category && asked.cats && asked.cats.has(`${it.module}:${plain(it.category)}`))
+  || (it.kind_id ? asked.ids.has(it.kind_id)
+    : (it.submodule_id && asked.subs.has(it.submodule_id) && it.score != null && it.score >= MIN_SEARCH_SCORE)));
+// the newest news of the picked signals not found yet (tabs that keep the signal)
+async function signalBackfill(asked, inputs, ctx, modules, seen, reasons, notes, inData) {
+  const s = getStore();
+  if (typeof s.readKeysIn !== 'function' || (!asked.ids.size && !(asked.cats && asked.cats.size))) return [];
+  const catsOf = (m) => asked.picked.filter((g) => g.category && g.module === m).map((g) => g.category);
+  const byModule = new Map();
+  for (const m of modules) {
+    if (!TABLES[m]) continue;
+    const t = TABLES[m];
+    // signals kept by signal (Competitive Intelligence, Market Dynamics, Find
+    // Opportunities) and categories as a tab shows them (every tab with one)
+    const reads = [];
+    if (['competitor', 'market', 'opportunities'].includes(m) && asked.ids.size) reads.push(['signal_id', [...asked.ids]]);
+    if (CATEGORY_COLS[m] && catsOf(m).length) reads.push([CATEGORY_COLS[m], catsOf(m)]);
+    for (const [column, values] of reads) {
+      let keys = [];
+      try {
+        keys = await s.readKeysIn(t.table, { clientId: ctx.clientId, keyCol: t.key, column, values, dateCol: t.dateCol,
+          from: inputs.date_from, to: readUntil(inputs, ctx.understood), limit: SIGNAL_BACKFILL_MAX });
+      } catch (e) { continue; }   // a failed read: nothing changes
+      const fresh = keys.filter((k) => !seen.has(`${m}:${k}`));
+      if (!fresh.length) continue;
+      if (!byModule.has(m)) byModule.set(m, new Map());
+      fresh.forEach((k) => byModule.get(m).set(k, { score: null, url: null }));
+    }
+  }
+  if (!byModule.size) return [];
+  let items = [];
+  try { items = await rowsToItems(byModule, ctx.clientId, reasons); } catch (e) { return []; }
+  const f = applyFilters(items, inputs, ctx.understood, notes, inData);
+  return f.items.filter((it) => ofAskedSignal(it, asked))
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, SIGNAL_BACKFILL_MAX);
 }
 async function retrieveNews(inputs, ctx) {
   const out = await retrieveDataOnce(inputs, ctx);
@@ -1932,9 +2178,25 @@ async function retrieveDataOnce(inputs, ctx) {
   // there are fewer than 20 signals
   await readPages(null);
   timing.pages = pages;
+  // 25 Dec: the signal (sub-tab) the question is about: its news first, a few
+  // of its newest news added; every other news stays (after them)
+  const signalFirst = new Set();
+  const asked = await signalsAsked(ctx);
+  if (asked && asked.picked.length) {
+    const extra = await signalBackfill(asked, inputs, ctx, modules, seen, reasons, notes, inData);
+    extra.forEach((it) => seen.add(`${it.module}:${it.module === 'competitor' ? it.signal_id : it.article_id}`));
+    kept = kept.concat(extra);
+    kept.forEach((it) => { if (ofAskedSignal(it, asked)) signalFirst.add(it.source_id); });
+    if (signalFirst.size) notes.push(`${signalFirst.size} news of the signal asked put first (${asked.picked.map((g) => g.name).join(', ')}), the other news after them`);
+  } else if (asked && asked.notReady) {
+    notes.push('the signal list was not ready yet, so no signal was put first');
+  }
+  // 25 Dec (sig4): what the signal check did, for the test logs only (never shown in the answer)
+  timing.signal = asked ? [asked.state, asked.picked && asked.picked.length ? `picked: ${asked.picked.map((g) => g.name).join(', ')}` : `picked none${asked.why ? ` (${asked.why})` : ''}`,
+    asked.best != null ? `best ${asked.best.toFixed(2)}, middle ${asked.middle.toFixed(2)}` : null, asked.kinds && asked.kinds.length ? `kinds: ${asked.kinds.join(', ')}` : null, `put first: ${signalFirst.size}`].filter(Boolean).join('; ') : 'not run (off, or no client)';
   // closest first; news with nothing in the search index (no score) just
   // after the close ones; news found by a rare word of its title first
-  const rank = (x) => (wordTitled.has(x.source_id) ? 10 : 0) + (actionTitled.has(x.source_id) ? 5 : 0) + (x.score == null ? MIN_SEARCH_SCORE : x.score);
+  const rank = (x) => (wordTitled.has(x.source_id) ? 10 : 0) + (actionTitled.has(x.source_id) ? 5 : 0) + (signalFirst.has(x.source_id) ? 2 : 0) + (x.score == null ? MIN_SEARCH_SCORE : x.score);
   kept.sort((a, b) => rank(b) - rank(a));
   kept = onlyTogether(allNamesFirst(kept, inputs.companies), inputs, ctx, reasons, notes);
   kept = newestShare(kept, max, notes, rank, [inputs.query, ctx.understood && (ctx.understood.question_text || ctx.understood.question_typed),
@@ -3591,7 +3853,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 
 module.exports = {
   companyInData, namesYearOf, newestDayInstead,
-  runWorkflow, typoOfEnglishWord, actionWordsOf, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

@@ -130,6 +130,7 @@ function whyOf(debug) {
         found: Array.isArray(o.items) ? o.items.length : Array.isArray(o.findings) ? o.findings.length : null,
         first: Array.isArray(o.items) ? o.items.slice(0, 30).map((it) => `${it.module}: ${String(it.title || '').slice(0, 70)} (${it.date || 'no date'})`) : undefined,
         note: o.note ? String(o.note).slice(0, 300) : undefined,
+        signal: o.timing && o.timing.signal ? String(o.timing.signal).slice(0, 300) : undefined,
         error: r.error ? String(r.error).slice(0, 200) : undefined,
       };
     });

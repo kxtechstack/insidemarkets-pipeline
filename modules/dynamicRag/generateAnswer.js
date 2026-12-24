@@ -914,7 +914,8 @@ function ownNameIn(text, ownName) {
 function withoutOwnParts(sentence, ownName, ns) {
   const body = String(sentence).replace(/(?:\s*\[\d+\])+\s*[.!?]?\s*$/, '').replace(/[.!?]+$/, '').trim();
   const parts = body.split(/;\s+|,\s+(?=(?:while|whereas|but)\s)/i).map((x) => x.trim()).filter(Boolean);
-  if (parts.length < 2) return null;
+  const hasTail = /,\s+(?:with|and|although|though|except)\s/i.test(body);
+  if (parts.length < 2 && !hasTail) return null;
   // a part names the client when it holds its whole name or a word of it
   // that is not English ("Lumière"); one ordinary word of the name alone
   // ("paints" of "Asian Paints") does not make a part about the client
@@ -922,10 +923,24 @@ function withoutOwnParts(sentence, ownName, ns) {
   const whole = flat(ownName).trim();
   const rare = workflowTools.rareWordsOf(ownName, {}, null).filter((w) => !w.includes(' '));
   const namesUs = (x) => { const f = flat(x); return (whole && f.includes(` ${whole} `)) || rare.some((w) => f.includes(` ${w} `)); };
-  const left = parts.filter((x) => !namesUs(x))
+  // 25 Dec (sig5 "latest funding news": "The latest funding news is led by
+  // acquisition financing and private equity activity, with no new round for
+  // Asian Paints itself" went whole, then the whole AI answer): a part's
+  // trailing piece after ", with / and / although / though / except" that
+  // names the client goes; the part before it stays. Such a piece never stays
+  // alone (it is not a sentence): it stays only joined to its part.
+  let tailCut = false;
+  const mainOf = (x) => {
+    const bits = x.split(/,\s+(?=(?:with|and|although|though|except)\s)/i);
+    if (bits.length < 2 || namesUs(bits[0])) return x;
+    const kept = [bits[0], ...bits.slice(1).filter((b) => { const us = namesUs(b); if (us) tailCut = true; return !us; })];
+    return kept.join(', ');
+  };
+  const shaped = parts.map(mainOf);
+  const left = shaped.filter((x) => !namesUs(x))
     .map((x) => x.replace(/^(?:while|whereas|but|and|however,?)\s+/i, '').replace(/(?:\s*\[\d+\])+$/, '').trim())
     .filter((x) => x.replace(/\[\d+\]/g, ' ').trim().split(/\s+/).length >= 5);
-  if (!left.length || left.length === parts.length) return null;
+  if (!left.length || (left.length === parts.length && !tailCut)) return null;
   const text = left.join('; ').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
   return `${text} ${cites(ns)}.`;
 }

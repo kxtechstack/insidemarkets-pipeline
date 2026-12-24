@@ -63,6 +63,12 @@ const { planTasks } = require('./planTasks');               // Step 6
 const { buildWorkflow, buildWorkflowByCode } = require('./buildWorkflow');       // Step 7
 const { validateOrRebuild } = require('./validateWorkflow'); // Step 8
 const { runWorkflow } = require('./runWorkflow');           // Step 9 (the searches and the AI jobs)
+// 25 Dec: when the server starts, every client's signals are loaded (local
+// model, no AI credit), so the first questions already get "signal asked first"
+if (process.env.SUPABASE_URL && !/^(off|false|0|no)$/i.test(String(process.env.DR_SIGNAL_WARM_ALL || 'on').trim())) {
+  const warmTimer = setTimeout(() => { require('./runWorkflow').warmAllSignals().catch(() => {}); }, 3000);
+  if (warmTimer.unref) warmTimer.unref();
+}
 const { generateAnswer, saveAnswer } = require('./generateAnswer'); // Step 10 (the answer)
 const { traceChat, traceStep, traceChatResult } = require('./chatTracing'); // Phoenix records (off unless PHOENIX_COLLECTOR_ENDPOINT is set)
 const { whoIsAsking } = require('./chatAccess');                // who is asking: the login token (test tools: playground key)
@@ -111,6 +117,9 @@ async function handleChat(req, res) {
     isTest = who.test;
     if (isTest) stopAfterStep = Number(req.body && req.body.stopAfterStep) || null;
     const body = { ...(req.body || {}), clientId: who.clientId, userId: who.userId };
+    // 25 Dec: start loading the client's signals now (local model, no AI), so
+    // the "signal asked comes first" rule is ready when the search runs
+    require('./runWorkflow').warmSignals(who.clientId);
     currentStep = 'receiveQuestion';
     stepStartedAt = Date.now();
 

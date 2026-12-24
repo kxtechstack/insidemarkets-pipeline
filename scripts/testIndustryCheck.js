@@ -213,6 +213,21 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     const r = rw.itemsNamingIndustry({ items: ports }, UQ(['port projects'], 'Which port projects could be opportunities for us?'));
     return (rw.industryWordsOf('port projects', UQ(['port projects'], 'Which port projects could be opportunities for us?')).join() === 'port' && r.items.length === 2 && !r.items.some((x) => /CPWD/.test(x.title))) || { words: rw.industryWordsOf('port projects', UQ(['port projects'], 'Which port projects could be opportunities for us?')), items: r.items.map((x) => x.title) };
   });
+  await check('25 Dec: "private equity" (2 words) must be named together -> "Rocland Private Limited" + "equity shares" and "debt and equity" are left out, "IMM Private Equity" stays', async () => {
+    const deals = [
+      { module: 'competitor', title: 'Berger Paints India acquires Rocland and Roeland for industrial flooring', text: 'Berger signed a share purchase agreement to acquire all equity shares of Rocland Private Limited.' },
+      { module: 'market', title: 'Lankem completes Lanka Paints acquisition', text: 'Lankem bought Lanka Paints (Private) Limited, funded with debt and equity in an 80:20 ratio.' },
+      { module: 'market', title: 'IMM PE agrees to buy Kolon units', text: 'IMM Private Equity agreed to buy two units of Kolon Industries.' },
+    ];
+    const r = rw.itemsNamingIndustry({ items: deals }, UQ(['private equity'], 'any private equity deals recently?'));
+    return (r.items.length === 1 && /IMM PE/.test(r.items[0].title)) || r.items.map((x) => x.title);
+  });
+  await check('must not change (25 Dec): one-word industries as before ("cement industry" -> cement, "port projects" -> port); "oil and gas" named as written stays', async () => {
+    const a = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['cement industry'], 'Latest news on the cement industry in India'));
+    const og = [{ module: 'market', title: 'Oil and gas majors expand LNG', text: 'x' }, { module: 'market', title: 'Gas prices fall', text: 'Oil demand rose.' }];
+    const b = rw.itemsNamingIndustry({ items: og }, UQ(['oil and gas'], 'latest oil and gas news'));
+    return (a.items.length === 1 && /White Cement/.test(a.items[0].title) && b.items.length === 1 && /majors/.test(b.items[0].title)) || { a: a.items.map((x) => x.title), b: b.items.map((x) => x.title) };
+  });
   await check('23 Dec: a client DOCUMENT piece naming FMCG only in its text (a director\'s past job, an award) is left out; one whose heading names it stays', async () => {
     const bio = { module: 'custom', title: 'JSW Dulux Annual Report FY26 · & Change in Promoters · page 15', text: 'He led P&G India, one of the fastest growing FMCG businesses and one of India\'s fastest growing FMCG businesses.' };
     const award = { module: 'custom', title: 'Asian Paints Annual Report FY25-26 · Brief resume along with experience · page 106', text: 'Best Performing CFO Award in the FMCG and Retail sector.' };

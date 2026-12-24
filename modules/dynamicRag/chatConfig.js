@@ -551,6 +551,37 @@ module.exports = {
     ranking_summary: 'By {metric} in fiscal year {year}, the {first} in our SEC data are {list}.',
   },
 
+  // ── The signal (sub-tab) the question is about comes first (25 Dec) ──────
+  // Each client's switched-on signals (admin.client_signals -> admin.signals:
+  // name + definition, with its sub-tab) are turned into meaning numbers by
+  // the same LOCAL model the search uses (no AI call, no credit), once per
+  // client. A question clearly closest to some signals gets their news put
+  // first, and up to SIGNAL_BACKFILL_MAX newest news of those signals are
+  // added; news of every other tab stays in, after them. A broad question
+  // (no signal clearly closest) changes nothing. DR_SIGNAL_PRIORITY=off
+  // turns it off (then the chat is exactly as before).
+  SIGNAL_PRIORITY_ON: !/^(off|false|0|no)$/i.test(String(process.env.DR_SIGNAL_PRIORITY || 'on').trim()),
+  // a signal is picked when its closeness is at least SIGNAL_MIN_SIM, within
+  // SIGNAL_MARGIN of the closest one, and the closest is SIGNAL_GAP above the
+  // middle closeness of all the client's signals (a broad question is flat)
+  SIGNAL_MIN_SIM: Number(process.env.DR_SIGNAL_MIN_SIM || 0.45),
+  SIGNAL_MARGIN: Number(process.env.DR_SIGNAL_MARGIN || 0.05),
+  SIGNAL_GAP: Number(process.env.DR_SIGNAL_GAP || 0.2),
+  SIGNAL_MAX_PICKED: 3,
+  // 25 Dec (checkSignalMatch on the real signals): 3 or more about equally
+  // close ("latest policy updates": 0.54 / 0.53 / 0.52) = nothing stands out
+  // = a broad question; and when the question names the tab itself ("latest
+  // policies"), a category inside that tab goes first only when this close
+  SIGNAL_TOO_MANY: 3,
+  SIGNAL_TAB_NAMED_MIN: Number(process.env.DR_SIGNAL_TAB_NAMED_MIN || 0.65),
+  SIGNAL_BACKFILL_MAX: 6,
+  // an "industry" the AI wrote that is this close to a signal is a kind of
+  // news ("private equity"), not an industry: it is not checked as one
+  SIGNAL_KIND_SIM: Number(process.env.DR_SIGNAL_KIND_SIM || 0.58),
+  SIGNAL_CACHE_MS: 6 * 60 * 60 * 1000,
+  // the first question of a client waits at most this long for the signals
+  SIGNAL_WAIT_MS: 4000,
+
   // ── Find Opportunities (OPP) data in the chat (19 Dec) ───────────────────
   // Off unless .env says DR_OPP_IN_CHAT=on. Off = the chat works exactly as
   // before (OPP rows are never searched, never written to the search index).

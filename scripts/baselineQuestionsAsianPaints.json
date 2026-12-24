@@ -539,6 +539,26 @@
       "kind": "24 Dec data check",
       "tab": "opportunities",
       "q": "give me latest leads"
+    },
+    {
+      "kind": "25 Dec tab check",
+      "tab": "market",
+      "q": "latest funding news"
+    },
+    {
+      "kind": "25 Dec tab check",
+      "tab": "market",
+      "q": "any private equity deals recently?"
+    },
+    {
+      "kind": "25 Dec tab check",
+      "tab": "market",
+      "q": "latest inflation updates"
+    },
+    {
+      "kind": "25 Dec tab check",
+      "tab": "policy",
+      "q": "latest policy updates"
     }
   ]
 }

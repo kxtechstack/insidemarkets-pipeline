@@ -51,6 +51,21 @@ check('the words "paints and coatings market" alone do not count as naming Asian
 check('must not change: no part holds the whole client name (the sentence was taken out by the older wider rule) -> taken out whole, as before',
   ga.withoutOwnParts('Indian paints demand rose in the season; NxLite and Genesis Park led the funding rounds [1][2].', 'Asian Paints', [1, 2]) === null);
 
+// 25 Dec (sig5 "latest funding news"): a trailing ", with ... Asian Paints" piece goes, the main part stays
+{
+  const a = ga.withoutOwnParts('The latest funding news in the paints and coatings market is led by acquisition financing and private equity activity, with no new round reported for Asian Paints itself [1][2].', 'Asian Paints', [1, 2]);
+  check('25 Dec: "..., with no new round for Asian Paints itself" -> that piece goes, the main part stays',
+    a === 'The latest funding news in the paints and coatings market is led by acquisition financing and private equity activity [1][2].' || a);
+  const b = ga.withoutOwnParts('Recent funding was led by NxLite and Genesis Park, although Asian Paints itself raised nothing [1][2].', 'Asian Paints', [1, 2]);
+  check('25 Dec: ", although Asian Paints ..." piece goes', b === 'Recent funding was led by NxLite and Genesis Park [1][2].' || b);
+  const c = ga.withoutOwnParts('Asian Paints raised no new money, with NxLite and Genesis Park leading recent rounds [1][2].', 'Asian Paints', [1, 2]);
+  check('must not change (25 Dec): the MAIN part names Asian Paints -> its ", with ..." piece never stays alone (null: taken out whole)', c === null || c);
+  const d = ga.withoutOwnParts('Recent funding was led by NxLite, with Genesis Park adding capital to Star Step [1][2].', 'Asian Paints', [1, 2]);
+  check('must not change (25 Dec): nothing names Asian Paints -> null (the sentence is not touched)', d === null || d);
+  const r = run('The latest funding news is led by acquisition financing and private equity activity, with no new round reported for Asian Paints itself [1][2][3]. It includes NxLite and Hextar [1][3].');
+  check('25 Dec: in the whole check, the first sentence keeps its main part, so the AI answer is used (no plain list)',
+    (r.ok === true && /^The latest funding news is led by acquisition financing and private equity activity \[1\]\[2\]\[3\]\./.test(r.text) && !/Asian Paints/.test(r.text)) || r);
+}
 // 24 Dec (Sneha, dashboard): an idea's reason starting with "Plus" / "And" loses that word
 {
   const a = ga.whyText('Plus Birla Opus expanding digital platforms');
