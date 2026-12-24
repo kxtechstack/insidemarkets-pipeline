@@ -579,6 +579,16 @@
       "kind": "25 Dec tab by meaning",
       "tab": "competitor",
       "q": "what are my rivals doing"
+    },
+    {
+      "kind": "25 Dec tab by meaning",
+      "tab": "opportunities",
+      "q": "what are the latest opoortuinities"
+    },
+    {
+      "kind": "25 Dec tab by meaning",
+      "tab": "opportunities",
+      "q": "what are the latest opportunities"
     }
   ]
 }

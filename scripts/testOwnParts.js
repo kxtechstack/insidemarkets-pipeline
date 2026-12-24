@@ -51,6 +51,17 @@ check('the words "paints and coatings market" alone do not count as naming Asian
 check('must not change: no part holds the whole client name (the sentence was taken out by the older wider rule) -> taken out whole, as before',
   ga.withoutOwnParts('Indian paints demand rose in the season; NxLite and Genesis Park led the funding rounds [1][2].', 'Asian Paints', [1, 2]) === null);
 
+// 25 Dec (opp1): an answer reply cut off before its JSON closed is read up to its last whole sentence
+{
+  const cutReply = '{"covers_question":"yes","answer":"The strongest pipeline comes from EV bus orders and EPC awards across India and its ports [1][3].\\n\\n#### EV vehicle demand\\n\\nJBM Auto won a Delhi EV bus order with an order book of 10,000 buses [3]. Olectra won a Rs 62.8 crore order for forty buses [15].\\n\\n#### Large construction\\n\\nKalpataru Projects won a Rs 2,995 crore confirmed wo';
+  const a = ga.salvageAnswer(cutReply);
+  const b = ga.salvageAnswer('{"covers_question":"yes","answer":"A whole answer with real line breaks [1].\n\n#### Head\n\nMore text here that ends without a source"}');
+  const c = ga.salvageAnswer('{"covers_question":"no","answer":"Too short [1].');
+  const d = ga.salvageAnswer('no json at all');
+  const e = ga.salvageAnswer('{"covers_question":"no","answer":"The news found is about cement plants and power lines, not about what was asked here [1]. Other items cover');
+  check('25 Dec: a cut-off answer keeps its whole sentences (the half sentence and the empty heading go); a whole answer with real line breaks is read whole; a too short one and no JSON give null; covers_question is kept',
+    (a && /buses \[15\]\.$/.test(a.answer) && !/Large construction|confirmed wo/.test(a.answer) && a.covers_question === 'yes' && a.cut_off === true && b && b.cut_off === false && /More text here that ends without a source$/.test(b.answer) && /#### Head/.test(b.answer) && c === null && d === null && e && e.covers_question === 'no') || { a, b, c, d, e });
+}
 // 25 Dec (tab3): a reason ending with a joining word loses it
 {
   const a = ga.whyText("Youdha's new EV three-wheeler launch and");

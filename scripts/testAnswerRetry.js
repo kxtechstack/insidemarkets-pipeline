@@ -56,6 +56,15 @@ const ask = (r = run(), detailed = true) => answerer.generateAnswer(r, wf, und, 
       && second.length === 3 && second[1].role === 'assistant' && /13\.4/.test(second[1].content) && second[2].role === 'user' && /^FIX THESE/.test(second[2].content) && /13/.test(second[2].content)
       && asked[1].opts.temperature === 0.3 && a.check.asked_again === 'with the problems found' && a.status === 'answered') || { n: asked.length, s: a.summary, c: a.check };
   });
+  await check('25 Dec (opp1): a reply cut off before its JSON closed -> its whole sentences are used as the AI answer (not the plain list), with a note; a reply that is not JSON at all is still not used', async () => {
+    const cutRaw = '{"covers_question":"yes","answer":"NxLite raised roughly 13,000,000 dollars in its expanded Series A, the clearest startup round [1].\n\nGenesis Park also put capital into Star Step [2]. It also plann';
+    asked = []; wt.useAi(async (messages, opts) => { asked.push({ messages, opts }); return cutRaw; });
+    const a = await ask();
+    asked = []; wt.useAi(async (messages, opts) => { asked.push({ messages, opts }); return 'sorry, I cannot'; });
+    const b = await ask();
+    return (a.summary_by === 'ai' && /Star Step \[2\]\.$/.test(a.summary) && !/plann/.test(a.summary) && (a.check.problems || []).some((x) => /cut off/.test(x)) && !/\n/.test(a.summary.replace(/\n\n/g, ' '))
+      && b.summary_by !== 'ai') || { a: a.summary, by: a.summary_by, p: a.check.problems, b: b.summary_by };
+  });
   await check('the second answer fails too -> code\'s answer (as before), no third call', async () => {
     useReplies({ answer: BAD }, { answer: BAD });
     const a = await ask();

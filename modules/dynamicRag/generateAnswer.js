@@ -73,6 +73,39 @@ const whyText = (t) => {
   const m = s.match(/^(?:and|plus|also|as well as|along with)\s+(.{3,})$/i);
   return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : s;
 };
+// 25 Dec: an answer reply the JSON readers could not read: the "answer" text
+// itself. Real line breaks inside it (headings) broke the readers even when
+// the reply was whole. Cut off before it closed: up to its last whole
+// sentence (ending in a full stop, after its sources). null: nothing usable.
+function salvageAnswer(reply) {
+  const t = String(reply || '');
+  const at = t.search(/"answer"\s*:\s*"/);
+  if (at < 0) return null;
+  let i = t.indexOf('"', t.indexOf(':', at)) + 1;
+  let out = '';
+  let closed = false;
+  for (; i < t.length; i += 1) {
+    const ch = t[i];
+    if (ch === '\\') {
+      const nx = t[i + 1];
+      if (nx === undefined) break;
+      if (nx === 'n') out += '\n'; else if (nx === 't') out += ' '; else if (nx === 'u') { const hex = t.slice(i + 2, i + 6); if (!/^[0-9a-f]{4}$/i.test(hex)) break; out += String.fromCharCode(parseInt(hex, 16)); i += 4; } else out += nx;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') { closed = true; break; }
+    out += ch;
+  }
+  let text = out.trim();
+  if (!closed) {
+    const end = Math.max(out.lastIndexOf('].'), out.lastIndexOf('.\n'));
+    if (end < 0) return null;
+    text = out.slice(0, end + (out[end] === ']' ? 2 : 1)).trim();
+  }
+  if (text.split(/\s+/).length < 12) return null;
+  const covers = (t.match(/"covers_question"\s*:\s*"([a-z]+)"/i) || [])[1];
+  return { answer: text, covers_question: covers || undefined, cut_off: !closed };
+}
 const KIND_WORDS = { interpretation: 'interpretation', hypothesis: 'idea to test' };
 const SEARCHES = ['retrieve_data', 'structured_search'];
 
@@ -1315,8 +1348,16 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
           check.problems.push(`AI call failed: ${cut(err.message, 150)}`);
           break;
         }
-        const parsed = workflowTools.readReplyText(reply);
-        const text = parsed && typeof parsed.answer === 'string' ? parsed.answer : null;
+        let parsed = workflowTools.readReplyText(reply);
+        let text = parsed && typeof parsed.answer === 'string' ? parsed.answer : null;
+        // 25 Dec (opp1 run: a long answer about 20 leads was cut off at the
+        // length limit, the JSON never closed, both tries were thrown away
+        // and the user got the plain list): the answer is read up to its last
+        // whole sentence; every check below still runs on it
+        if (!text) {
+          const cutOff = salvageAnswer(reply);
+          if (cutOff) { parsed = cutOff; text = cutOff.answer; check.problems.push(cutOff.cut_off ? 'the reply was cut off: the answer was read up to its last whole sentence' : 'the reply was not clean JSON (line breaks inside the answer): the answer text was read from it'); }
+        }
         if (!text) { check.problems.push(`reply not readable: ${cut(reply, 200)}`); continue; }   // asked again only if a call is left
         // 22 Dec (baseline q88 "cement industry news" answered from the
         // chairman's letter of an annual report, saying itself "this is not a
@@ -1543,4 +1584,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText };
+  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer };
