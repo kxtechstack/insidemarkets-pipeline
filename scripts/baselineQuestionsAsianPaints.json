@@ -534,6 +534,11 @@
       "kind": "24 Dec data check",
       "tab": "opportunities",
       "q": "what opportuinities or leads i have for today"
+    },
+    {
+      "kind": "24 Dec data check",
+      "tab": "opportunities",
+      "q": "give me latest leads"
     }
   ]
 }

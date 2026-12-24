@@ -103,11 +103,20 @@ const BACK_WORDS = new Set([
   'again', 'more', 'explain', 'elaborate', 'expand', 'point', 'points', 'detail', 'details', 'above', 'previous', 'earlier', 'answer', 'part', 'row', 'item', 'line',
 ]);
 const LEADS_BACK = /^(and|but|or|so|also|then|plus|what about|how about|and what|only|just|same)\b/;
+// 24 Dec (Sneha, dashboard: "give me latest leads" asked after another
+// question was reworded into "Give me the latest opportunities or leads" and
+// answered from 1 lead and annual report lines; asked alone it lists the 20
+// newest leads): a request that names a tab by itself ("latest leads",
+// "latest policy alerts", "show competitor moves") is a whole request too,
+// whatever its length or first word, when nothing in it points back.
+function namesATab(typed) {
+  try { return require('./buildWorkflow').modulesNamed(typed, null, true).length > 0; } catch (e) { return false; }
+}
 function standsAlone(typed) {
   const w = wordsOf(typed);
-  if (w.length < 5 || !QUESTION_WORDS.has(w[0])) return false;
-  if (LEADS_BACK.test(plain(typed))) return false;
-  return !w.some((x) => BACK_WORDS.has(x));
+  if (LEADS_BACK.test(plain(typed)) || w.some((x) => BACK_WORDS.has(x))) return false;
+  if (w.length >= 2 && namesATab(typed)) return true;
+  return w.length >= 5 && QUESTION_WORDS.has(w[0]);
 }
 // Joining words the full question may add freely (small grammar set):
 // "Compare Asian Paints and JSW, WITHOUT Berger", "What ARE the risks FOR Berger?"

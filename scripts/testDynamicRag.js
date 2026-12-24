@@ -966,6 +966,12 @@ async function testStep4() {
     const c = await ask('What about Kansai Nerolac?', newestFirst(berger()), fup('What is Kansai Nerolac doing?'), { names: [{ name: 'Kansai Nerolac' }] });
     return (a.r.status === 'follow_up' && b.r.status === 'follow_up' && c.r.status === 'follow_up') || [a.r, b.r, c.r].map((x) => [x.status, x.why]);
   });
+  await check('Step 4 standsAlone (24 Dec): a request that names a tab by itself stands alone ("latest policy alerts", "competitor moves in India"); with a word pointing back it does not ("more policy alerts", "and ...", "same for ...")', async () => {
+    const yes = ['show me the latest policy alerts', 'competitor moves in India', 'latest ESG alerts'];
+    const no = ['show me more policy alerts', 'and latest policy alerts?', 'same for policy alerts', 'competitor moves for them', 'latest', 'Berger'];
+    const bad = [...yes.filter((q) => !fu.standsAlone(q)).map((q) => `should stand alone: ${q}`), ...no.filter((q) => fu.standsAlone(q)).map((q) => `should NOT: ${q}`)];
+    return bad.length === 0 || bad;
+  });
   await check('Step 4 standsAlone (23 Dec): whole questions yes; "and ...", "only ...", "explain point 2", "give in a table all 3", "Which one ..." no', async () => {
     const yes = ['What are my latest opportunities?', 'How is Berger Paints doing lately?', 'What are the latest policy updates in India?'];
     const no = ['and Kansai?', 'only last 3 months', 'explain point 2 in more detail', 'give in a table all 3', 'Which one is bigger in India?', 'Compare with last year', 'Tell me more about that deal please'];

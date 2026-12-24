@@ -121,6 +121,13 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
     const got = qs.map((q) => [q, modulesNamed(q, null, true)]);
     return got.every(([, g]) => JSON.stringify(g) === '["opportunities"]') || got.filter(([, g]) => JSON.stringify(g) !== '["opportunities"]');
   });
+  await check('24 Dec: "give me latest leads" asked after another question stands alone (names the Find Opportunities tab); "show me more leads", "and latest leads?" stay follow-ups', async () => {
+    const fu = require('../modules/dynamicRag/followUp');
+    const yes = ['give me latest leads', 'latest leads', 'any new leads'];
+    const no = ['show me more leads', 'and latest leads?', 'same leads for them'];
+    const bad = [...yes.filter((q) => !fu.standsAlone(q)).map((q) => `should stand alone: ${q}`), ...no.filter((q) => fu.standsAlone(q)).map((q) => `should NOT: ${q}`)];
+    return bad.length === 0 || bad;
+  });
   await check('must not change (24 Dec): a typo of "opportunities" as a TOPIC, "leads ... today" without "for", "for us" name no tab', async () => {
     const qs = ['what opportuinities do we have in coatings', 'growth oportunities for Asian Paints', 'Asian Paints leads the market today',
       'new opportunities in coatings for us', 'who leads the paint market this week'];
