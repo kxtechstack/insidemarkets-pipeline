@@ -36,6 +36,8 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY
 const MAX_TRIES = 2;   // a card changed by another search at the same moment -> one more try
 const SAME_EVENT_DAYS = Number(process.env.MD2_SAME_EVENT_DAYS) || 45;
 const SAME_EVENT_MAX_AI = 3;   // AI questions per new signal, at most
+// 25 Dec: the same event already saved on ANY card of this signal (not only the card it joins). MD2_DUP_ALL_CARDS=off switches it off.
+const dupAllOn = () => !/^(off|false|0|no)$/i.test(String(process.env.MD2_DUP_ALL_CARDS || 'on').trim());
 
 const isDuplicateKey = (error) => error && (error.code === '23505' || /duplicate key/i.test(error.message || ''));
 
@@ -66,18 +68,20 @@ async function signalsOfCard(cardId) {
  * (agreed -> approved -> completed) is NOT the same news and stays as its own signal on the card.
  * No prompt or no answer -> not the same (kept), so nothing is lost by a failure.
  */
-async function sameEventOnCard(signal, onCard) {
+async function sameEventOnCard(signal, onCard, asked = new Set()) {   // asked: signal ids already compared (not asked twice)
   const tpl = await getPrompt('md_same_event_v1');
   if (!tpl) return null;
   const keysOf = (x) => new Set([x.organization, ...(Array.isArray(x.companies) ? x.companies : [])].map(companyKey).filter((k) => k && k !== 'unknown'));
   const mine = keysOf(signal);
-  let asked = 0;
+  let count = 0;
   for (const s of onCard) {
     const gap = Math.abs(new Date(s.published_date).getTime() - new Date(signal.published_date).getTime()) / 864e5;
     if (!Number.isFinite(gap) || gap > SAME_EVENT_DAYS) continue;
     if (![...keysOf(s)].some((k) => mine.has(k))) continue;
-    if (asked >= SAME_EVENT_MAX_AI) break;
-    asked++;
+    if (asked.has(s.id)) continue;
+    if (count >= SAME_EVENT_MAX_AI) break;
+    count++;
+    asked.add(s.id);
     const a = await askJson(fillPrompt(tpl, {
       a_date: String(s.published_date).slice(0, 10), a_org: s.organization || 'Unknown',
       a_action: s.event_action || '', a_object: s.event_object || '', a_title: String(s.signal_title || '').slice(0, 200),
@@ -87,6 +91,25 @@ async function sameEventOnCard(signal, onCard) {
     if (a && (a.same === true || String(a.same).toLowerCase() === 'true')) return s;
   }
   return null;
+}
+
+/**
+ * 25 Dec: this client's saved news under the same signal within SAME_EVENT_DAYS of the new one, on ANY card,
+ * closest date first. Only these are compared (and only those naming a company of the new news, in
+ * sameEventOnCard). A read failure gives an empty list: the news is then saved as before, never lost.
+ */
+async function recentOfSignal(clientId, signalId, signal) {
+  const when = new Date(signal.published_date).getTime();
+  if (!Number.isFinite(when)) return [];
+  const { data, error } = await supabase.from(T.SIGNALS)
+    .select('id, insight_id, signal_title, summary, organization, companies, country, published_date, event_action, event_object')
+    .eq('client_id', clientId).eq('signal_id', signalId)
+    .gte('published_date', new Date(when - SAME_EVENT_DAYS * 864e5).toISOString())
+    .lte('published_date', new Date(when + SAME_EVENT_DAYS * 864e5).toISOString())
+    .limit(200);
+  if (error) { console.log(`  [MD2] repeat check skipped (${error.message})`); return []; }
+  const gap = (s) => Math.abs(new Date(s.published_date).getTime() - when);
+  return [...(data || [])].sort((a, b) => gap(a) - gap(b));
 }
 
 async function saveVersion(card, reason, addedSignalId, signalIds) {
@@ -112,6 +135,13 @@ async function saveSignalOnce({ clientId, moduleId, industry, articleId, article
     companies: pick.companies || [],
   };
 
+  // 0. the same event already saved for this client under this signal, on ANY card (same company, within SAME_EVENT_DAYS)
+  const asked = new Set();
+  if (dupAllOn()) {
+    const copy = await sameEventOnCard(signal, await recentOfSignal(clientId, pick.signal.id, signal), asked);
+    if (copy) return { status: 'duplicate', reason: `same event as "${copy.signal_title}" already saved (${String(copy.published_date).slice(0, 10)})` };
+  }
+
   // 1. which card
   const found = await findCard(signal, { clientId, signalId: pick.signal.id });
   console.log(`  [MD2] card: ${found.card ? `${found.match} -> "${found.card.title}"` : 'new card'} (${found.reason})`);
@@ -119,7 +149,7 @@ async function saveSignalOnce({ clientId, moduleId, industry, articleId, article
 
   // 2. write the card from all its signals (the same event already on the card is not added again)
   const onCard = card ? await signalsOfCard(card.id) : [];
-  const copyOf = card ? await sameEventOnCard(signal, onCard) : null;
+  const copyOf = card ? await sameEventOnCard(signal, onCard, asked) : null;
   if (copyOf) return { status: 'duplicate', reason: `same event as "${copyOf.signal_title}" already on card "${card.title}"` };
   const writeup = await writeCard({
     industry, dimensionName: pick.dimension.name, signalName: pick.signal.name, card, signals: [...onCard, signal],
@@ -236,4 +266,4 @@ async function saveSignalTries(input) {
   return { status: 'error', reason: result.reason };
 }
 
-module.exports = { saveSignal, oneAtATime };
+module.exports = { saveSignal, oneAtATime, sameEventOnCard, recentOfSignal };
