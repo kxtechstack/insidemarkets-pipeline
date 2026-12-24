@@ -144,6 +144,17 @@ const POINTS_BACK_EARLY = /^["']?(?:\S+\s+){0,3}(?:this|these|those|such|also|th
 // (dashboard, price answer: "... was raising prices again that month" after
 // the cut sentence that named the month): "that month / week / year ..."
 const POINTS_BACK_ANYWHERE = /\b(?:these|those)\b|\bsuch\b(?!\s+as\b)|\bthis\b(?!\s+(?:year|month|week|quarter|period|time|season|decade|fiscal|financial)\b)|\bthat\s+(?:day|week|month|quarter|year|period|time|season)\b/i;
+// 24 Dec (dashboard, JSW Dulux launches: a paragraph left as only "The project
+// links brand activity with heritage restoration ..." after its first sentence
+// was cut): "The" + a plain word at the start, and no name anywhere else in
+// the sentence, points back to the cut sentence ("The project", "The move",
+// "The activity"). "The RBI raised ...", "The Bombay High Court ..." name
+// something and stay. Grammar only.
+const DEFINITE_BACK = (t) => {
+  const c = String(t).replace(/\[\d+\]/g, ' ').trim();
+  if (!/^["'‘“]?[Tt]he\s+[a-z][a-z-]*\b/.test(c)) return false;
+  return !/[A-Z]/.test(c.replace(/^["'‘“]?the\s+/i, ''));
+};
 const startWords = (t) => String(t).toLowerCase().replace(/\[\d+\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').slice(0, 6).join(' ');
 
 /**
@@ -211,7 +222,8 @@ function offQuestionFor(question) {
   return new RegExp([
     OFF_QUESTION.source,
     `\\brather than (?:a|an|any) ${gap}{0,2}${OFF_QUAL} ${gap}{0,4}${q}\\b`,
-    `\\b(?:does|do|did) not (?:provide|give|offer|report|show|include|add|name|mention|describe|identify|cover|list) (?:a|an|any) ${gap}{0,2}${OFF_QUAL} ${gap}{0,4}${q}\\b`,
+    // 24 Dec (dashboard: "they do not report the launch of a new external sustainable coatings research network"): up to 4 words before the "new" word
+    `\\b(?:does|do|did) not (?:provide|give|offer|report|show|include|add|name|mention|describe|identify|cover|list) ${gap}{0,4}${OFF_QUAL} ${gap}{0,5}${q}\\b`,
     `\\b(?:is|are|was|were) not (?:a|an) ${gap}{0,2}${OFF_QUAL} ${gap}{0,4}${q}\\b`,
     // "... but they are not described as newly launched research networks"
     `\\b(?:is|are|was|were) not (?:described|reported|presented|listed|named|shown) as (?:a |an )?${gap}{0,2}${OFF_QUAL} ${gap}{0,4}${q}\\b`,
@@ -267,7 +279,7 @@ function checkDetails(details, check, above, shown, question = '') {
     const heading = wanted ? headingOf(wanted, body, question) : null;
     const lostFirst = startWords(raw) !== startWords(kept[0]);
     if (lostFirst && wanted && !heading) { problems.push(`detail ${k + 1}: left out (its first sentence and its heading were left out, the rest would sit under the heading above): ${cutAt(kept[0], 100)}`); continue; }
-    if (lostFirst && (POINTS_BACK_EARLY.test(kept[0]) || POINTS_BACK_ANYWHERE.test(kept[0]))) { problems.push(`detail ${k + 1}: left out (its first sentence was left out and the next one points back to it): ${cutAt(kept[0], 100)}`); continue; }
+    if (lostFirst && (POINTS_BACK_EARLY.test(kept[0]) || POINTS_BACK_ANYWHERE.test(kept[0]) || DEFINITE_BACK(kept[0]))) { problems.push(`detail ${k + 1}: left out (its first sentence was left out and the next one points back to it): ${cutAt(kept[0], 100)}`); continue; }
     written.push(...kept);
     if (wanted && !heading) problems.push(`detail ${k + 1}: heading left out (too long, or a number or name not in its paragraph): ${cutAt(wanted, 80)}`);
     paragraphs.push(heading ? `#### ${heading}\n\n${body}` : body);

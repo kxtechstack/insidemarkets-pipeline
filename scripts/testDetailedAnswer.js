@@ -419,6 +419,25 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     return (a.paragraphs.length === 1 && !b.out.length) || { a: a.paragraphs, b };
   });
 
+  await check('24 Dec (dashboard): first sentence cut, the rest is only "The project links brand activity ..." (no name) -> the paragraph is left out', async () => {
+    const shown = ['JSW Dulux used its Lets Colour initiative to revitalise the Kundu Bari in Kolkata [9].'];
+    const res = da.checkDetails([{ heading: 'Heritage exterior project', text: 'JSW Dulux used its Lets Colour initiative to revitalise the Kundu Bari in Kolkata [9]. The project links brand activity with heritage restoration and exterior paint use [9].' }], pass2, 'JSW Dulux launched Eonix [6].', shown, 'What has JSW Dulux launched recently?');
+    return res.paragraphs.length === 0 || res.paragraphs;
+  });
+  await check('must not change (24 Dec): first sentence cut but the next names something ("The RBI raised ...", "The Bombay High Court ...") -> stays; first sentence kept -> "The project ..." stays', async () => {
+    const shown = ['Rates went up in early December [1].'];
+    const a = da.checkDetails([{ heading: 'Rate move', text: 'Rates went up in early December [1]. The RBI raised the repo rate to 6 per cent [1].' }], pass2, 'Answer [1].', shown, 'What did RBI do with the repo rate?');
+    const b = da.checkDetails([{ heading: 'Heritage project', text: 'JSW Dulux repainted the Kundu Bari in Kolkata [9]. The project links brand activity with heritage restoration [9].' }], pass2, 'Answer [1].', [], 'What has JSW Dulux launched recently?');
+    const cShown = ['The competition regulator probe into dealer agreements of the paint maker will continue after the ruling [2].'];
+    const c = da.checkDetails([{ heading: 'Court ruling', text: 'The competition regulator probe into dealer agreements of the paint maker will continue after the ruling [2]. The decision came from the Bombay High Court in Mumbai [2].' }], pass2, 'Answer [1].', cShown, 'What is the latest on the CCI probe?');
+    return (a.paragraphs.length === 1 && /RBI raised/.test(a.paragraphs[0]) && b.paragraphs.length === 1 && /The project/.test(b.paragraphs[0]) && c.paragraphs.length === 1 && /Bombay High Court/.test(c.paragraphs[0])) || { a: a.paragraphs, b: b.paragraphs, c: c.paragraphs };
+  });
+  await check('24 Dec (dashboard): "they do not report the launch of a new external sustainable coatings research network" -> left out', async () => {
+    const Q = 'Which sustainable coatings research networks launched recently?';
+    const res = da.checkDetails([{ heading: 'Indian ecosystem context', text: 'Asian Paints runs a Journal Club [6]. These items show internal innovation, but they do not report the launch of a new external sustainable coatings research network [5][6].' }], pass2, 'The UK launched S4SF Network+ [2].', [], Q);
+    return res.paragraphs.length === 0 || res.paragraphs;
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();
