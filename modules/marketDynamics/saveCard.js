@@ -203,7 +203,26 @@ async function saveSignalOnce({ clientId, moduleId, industry, articleId, article
   return { status: 'enriched', cardId: card.id };
 }
 
+// 25 Dec (real data: "Lankem acquires Lanka Paints" and "Lankem acquires Koggala facility" were saved
+// 1 second apart by two searches running at the same moment; neither saw the other's card, so both
+// started a new card): news of the SAME client and SAME signal are saved one at a time in this server.
+// Other clients and other signals still run side by side. A failed save never blocks the next one.
+const queues = new Map();
+function oneAtATime(key, fn) {
+  const before = queues.get(key) || Promise.resolve();
+  const run = before.then(fn);   // before never fails (each tail is caught below)
+  const tail = run.catch(() => {});
+  queues.set(key, tail);
+  tail.then(() => { if (queues.get(key) === tail) queues.delete(key); });
+  return run;
+}
+
 async function saveSignal(input) {
+  const key = `${input && input.clientId}:${input && input.pick && input.pick.signal && input.pick.signal.id}`;
+  return oneAtATime(key, () => saveSignalTries(input));
+}
+
+async function saveSignalTries(input) {
   let result;
   for (let i = 1; i <= MAX_TRIES; i++) {
     try {
@@ -217,4 +236,4 @@ async function saveSignal(input) {
   return { status: 'error', reason: result.reason };
 }
 
-module.exports = { saveSignal };
+module.exports = { saveSignal, oneAtATime };

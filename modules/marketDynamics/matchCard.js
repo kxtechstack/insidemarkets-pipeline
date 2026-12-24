@@ -20,6 +20,16 @@
  *   d. the AI says the new event key is the SAME event as the seed's (prompt md_card_match_v1):
  *      same action about the same thing, or the next step of the same deal. Only a shared topic = no.
  * Cards that pass a-c are asked closest first (meaning of the event keys); the first "yes" wins.
+ *
+ * 25 Dec (Govind, IM review 19 Dec: "repeat signals, not combined. These are 1-2 days recent data so can be
+ * combined. Last one week etc we should combine. More than that we can put as diff signal"): BEFORE the rule
+ * above, a WEEK rule. A new signal joins a card of the SAME signal (sub-category) and the same market
+ * (strict: India with India, Global with Global) when
+ * the card, with the new signal on it, still covers MD2_WEEK_DAYS (7) days or less (first news to newest
+ * news). No AI question: the kind of news is already the same. Several such cards: the one already naming
+ * a company of the new signal first, then the newest. No week card -> the rule above, exactly as before.
+ * MD2_WEEK_GROUP=off switches the week rule off. The same news already on the card is still not saved
+ * twice (saveCard.js, sameEventOnCard).
  * A card that shares a company with the new signal is ALWAYS asked (first), whatever the meaning score:
  * the same deal is often worded very differently from each side ("agrees sale" / "completes acquisition").
  * Other cards are asked only when their seed's event key is close (MD2_KEY_MIN_SCORE).
@@ -45,6 +55,8 @@ const STORY_DAYS = Number(process.env.MD2_STORY_DAYS) || 180;
 const MIN_KEY_SCORE = Number(process.env.MD2_KEY_MIN_SCORE) || 0.5;   // event keys this far apart are not compared at all
 const MAX_AI_QUESTIONS = 3;
 const DAY_MS = 864e5;
+const WEEK_DAYS = Number(process.env.MD2_WEEK_DAYS) || 7;
+const weekOn = () => !/^(off|false|0|no)$/i.test(String(process.env.MD2_WEEK_GROUP || 'on').trim());
 
 const cosine = (a, b) => { let dot = 0; for (let i = 0; i < a.length; i++) dot += a[i] * b[i]; return dot; };
 const cut = (text, n) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -73,6 +85,37 @@ function codeCheck(signal, card, seed, members) {
     if (!anyGlobal && !a.some((p) => b.includes(p))) return { ok: false, story, why: `different market (${a.join(', ')} vs ${b.join(', ')})` };
   }
   return { ok: true, story, why: story ? 'company already on the card' : 'same market, within the time window' };
+}
+
+/**
+ * Same market as the seed, STRICT for the week rule: a country shared, or both "Global" (an unknown
+ * country counts as Global). Unlike the rule below, "Global" does NOT match every country: on the real
+ * data (25 Dec) that put Sudarshan/Heubach, AkzoNobel/Axalta and Rodda/Miller on an India M&A card.
+ */
+function sameMarket(signal, seed) {
+  const a = places(signal.country);
+  const b = places(seed.country);
+  const ga = !a.length || a.includes('Global');
+  const gb = !b.length || b.includes('Global');
+  if (ga || gb) return ga && gb;
+  return a.some((p) => b.includes(p));
+}
+
+/**
+ * 25 Dec: the week rule for one card. ok when the card with the new signal still covers WEEK_DAYS or less
+ * and the market is the same (not checked when a company of the new signal is already on the card).
+ */
+function weekCheck(signal, card, seed, members) {
+  const when = ms(signal.published_date);
+  const first = ms(card.first_signal_at) ?? ms(seed && seed.published_date);
+  const latest = ms(card.latest_signal_at) ?? first;
+  if (when === null || first === null || latest === null) return { ok: false, why: 'no news dates' };
+  const span = (Math.max(latest, when) - Math.min(first, when)) / DAY_MS;
+  if (span > WEEK_DAYS) return { ok: false, why: `the card would cover ${Math.round(span)} days (more than ${WEEK_DAYS})` };
+  const mine = keysOf(signal);
+  const story = members.some((m) => [...keysOf(m)].some((k) => mine.has(k)));
+  if (!story && !sameMarket(signal, seed)) return { ok: false, why: 'different market' };
+  return { ok: true, story, span };
 }
 
 /**
@@ -109,6 +152,26 @@ async function findCard(signal, { clientId, signalId }) {
     return list.find((m) => m.id === card.seed_signal_id)
       || [...list].sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)))[0];
   };
+
+  // 25 Dec: the week rule first (same signal, same market, the card still covers a week or less)
+  if (weekOn()) {
+    const week = [];
+    for (const card of cards) {
+      const seed = seedOf(card);
+      if (!seed) continue;
+      const w = weekCheck(signal, card, seed, byCard.get(card.id) || []);
+      if (w.ok) week.push({ card, ...w });
+    }
+    if (week.length) {
+      week.sort((a, b) => (Number(b.story) - Number(a.story)) || String(b.card.latest_signal_at || '').localeCompare(String(a.card.latest_signal_at || '')));
+      const p = week[0];
+      return {
+        card: p.card,
+        match: 'same_week',
+        reason: `same signal within ${WEEK_DAYS} days (card news ${day(p.card.first_signal_at)} to ${day(p.card.latest_signal_at)}, new ${day(signal.published_date)}; ${p.story ? 'company already on the card' : 'same market'})`,
+      };
+    }
+  }
 
   // b + c. code checks
   const passed = [];
@@ -150,4 +213,4 @@ async function findCard(signal, { clientId, signalId }) {
   return newCard(`not the same event as any close card (${notSame.join(' | ')})`);
 }
 
-module.exports = { findCard, codeCheck };
+module.exports = { findCard, codeCheck, weekCheck };
