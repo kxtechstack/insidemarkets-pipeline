@@ -114,6 +114,19 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
     const got = qs.map((q) => [q, modulesNamed(q, null, true)]);
     return got.every(([, g]) => JSON.stringify(g) === '["opportunities"]') || got.filter(([, g]) => JSON.stringify(g) !== '["opportunities"]');
   });
+  // 24 Dec (Sneha's data check)
+  await check('24 Dec: "opportunities" with a small typo and words between "leads" and "for today" name the Find Opportunities tab', async () => {
+    const qs = ['what opportuinities or leads i have for today', "today's opportunites", 'latest oportunities', 'Give me todays opportuinities',
+      'leads we got for this week', 'opportunities we have for today'];
+    const got = qs.map((q) => [q, modulesNamed(q, null, true)]);
+    return got.every(([, g]) => JSON.stringify(g) === '["opportunities"]') || got.filter(([, g]) => JSON.stringify(g) !== '["opportunities"]');
+  });
+  await check('must not change (24 Dec): a typo of "opportunities" as a TOPIC, "leads ... today" without "for", "for us" name no tab', async () => {
+    const qs = ['what opportuinities do we have in coatings', 'growth oportunities for Asian Paints', 'Asian Paints leads the market today',
+      'new opportunities in coatings for us', 'who leads the paint market this week'];
+    const got = qs.map((q) => [q, modulesNamed(q, null, true)]);
+    return got.every(([, g]) => g.length === 0) || got.filter(([, g]) => g.length);
+  });
   await check('must not change: opportunities as a TOPIC, "leads" as a verb and "lead" the metal name no tab', async () => {
     const qs = ['what opportunities do we have in coatings', 'growth opportunities for Asian Paints in India', 'best opportunities for us',
       'new opportunities in coatings for us', 'who leads the paint market?', 'Asian Paints leads in decorative paints', 'lead-free paint rules',

@@ -62,8 +62,11 @@ const JOB_WORDS = {
 // an idea read "— Plus Birla Opus expanding ..." / "— And NOROO Paint's ..."):
 // a reason that starts with a joining word has nothing before it to join, so
 // the word is taken out (small grammar set). Nothing else in the reason changes.
+// 24 Dec (dbg6, port ideas: "— Based on APSEZ capacity additions and terminal
+// investments;."): a reason that ends with ";", "," or ":" loses that mark
+// (the full stop is added when it is shown).
 const whyText = (t) => {
-  const s = String(t == null ? '' : t).trim();
+  const s = String(t == null ? '' : t).trim().replace(/\s*[;,:]+$/, '').trim();
   if (!s) return null;
   const m = s.match(/^(?:and|plus|also|as well as|along with)\s+(.{3,})$/i);
   return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : s;

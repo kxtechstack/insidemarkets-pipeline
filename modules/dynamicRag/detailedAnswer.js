@@ -145,16 +145,13 @@ const POINTS_BACK_EARLY = /^["']?(?:\S+\s+){0,3}(?:this|these|those|such|also|th
 // the cut sentence that named the month): "that month / week / year ..."
 const POINTS_BACK_ANYWHERE = /\b(?:these|those)\b|\bsuch\b(?!\s+as\b)|\bthis\b(?!\s+(?:year|month|week|quarter|period|time|season|decade|fiscal|financial)\b)|\bthat\s+(?:day|week|month|quarter|year|period|time|season)\b/i;
 // 24 Dec (dashboard, JSW Dulux launches: a paragraph left as only "The project
-// links brand activity with heritage restoration ..." after its first sentence
-// was cut): "The" + a plain word at the start, and no name anywhere else in
-// the sentence, points back to the cut sentence ("The project", "The move",
-// "The activity"). "The RBI raised ...", "The Bombay High Court ..." name
-// something and stay. Grammar only.
-const DEFINITE_BACK = (t) => {
-  const c = String(t).replace(/\[\d+\]/g, ' ').trim();
-  if (!/^["'‘“]?[Tt]he\s+[a-z][a-z-]*\b/.test(c)) return false;
-  return !/[A-Z]/.test(c.replace(/^["'‘“]?the\s+/i, ''));
-};
+// links brand activity ..." and, again, "The activation links exterior paint
+// use with culture ... in Eastern India" after its first sentence was cut):
+// "The" + a plain (small-letter) word at the start of what is left points back
+// to the cut sentence ("The project", "The activation", "The decision"),
+// whatever names come later. "The RBI raised ..." (a name right after "The")
+// stays. Only used when the first sentence was cut. Grammar only.
+const DEFINITE_BACK = (t) => /^["'‘“]?[Tt]he\s+[a-z][a-z-]*\b/.test(String(t).replace(/\[\d+\]/g, ' ').trim());
 const startWords = (t) => String(t).toLowerCase().replace(/\[\d+\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').slice(0, 6).join(' ');
 
 /**

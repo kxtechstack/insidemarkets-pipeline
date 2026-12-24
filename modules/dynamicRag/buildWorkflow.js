@@ -147,10 +147,16 @@ const MODULE_WORDS = [
   // "leads for today"), name the tab too. "opportunities for us", "growth
   // opportunities in India" and "who leads the market" still do not; "lead"
   // (one, the metal: "lead-free paint") never does. Small grammar set.
+  // 24 Dec (Sneha's data check, "what opportuinities or leads i have for
+  // today" got general ideas): "opportunities" typed with a small slip
+  // ("opportuinities", "opportunites", "oportunities") is the same word, and
+  // up to 3 words may stand between "leads / opportunities" and "for today /
+  // this week / yesterday" ("leads i have for today"). Grammar only.
   ...(OPP_IN_CHAT_ON ? [['opportunities', new RegExp([
-    /\b(find opportunit(y|ies)|opportunit(y|ies) (tab|module|list|signals?|alerts?|leads?)|sales (leads?|opportunit(y|ies))|(potential|possible|prospective|target) (customers?|buyers?|clients?))\b/.source,
-    /\b(latest|newest|recent|fresh|today(['’]?s)?|this week(['’]?s)?|yesterday(['’]?s)?) (sales |business )?opportunit(y|ies)\b/.source,
-    /\bopportunit(y|ies) (for |of )?(today|this week|yesterday)\b/.source,
+    /\b(find opp?or?tu[a-z]{0,2}ni?t(y|i?es)|opp?or?tu[a-z]{0,2}ni?t(y|i?es) (tab|module|list|signals?|alerts?|leads?)|sales (leads?|opp?or?tu[a-z]{0,2}ni?t(y|i?es))|(potential|possible|prospective|target) (customers?|buyers?|clients?))\b/.source,
+    /\b(latest|newest|recent|fresh|today(['’]?s)?|this week(['’]?s)?|yesterday(['’]?s)?) (sales |business )?opp?or?tu[a-z]{0,2}ni?t(y|i?es)\b/.source,
+    /\bopp?or?tu[a-z]{0,2}ni?t(y|i?es) (for |of )?(today|this week|yesterday)\b/.source,
+    /\b(opp?or?tu[a-z]{0,2}ni?t(y|i?es)|leads)( [a-z']+){1,3} for (today|this week|yesterday)\b/.source,
     /\b(latest|newest|new|recent|fresh|today(['’]?s)?|this week(['’]?s)?|yesterday(['’]?s)?|any|my|our|more|hot|qualified|business|customer) leads\b/.source,
     /\bleads (for |from |of )?(today|this week|yesterday|us|me)\b/.source,
     /\b(show|give|list|find|get)( me| us)?( the| some| all| any)? leads\b/.source,

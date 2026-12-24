@@ -59,5 +59,12 @@ check('must not change: no part holds the whole client name (the sentence was ta
   const c = ['Low per capita paint consumption', 'Andhra Pradesh demand', 'Plus', 'Alsoan Paints growth'].map(ga.whyText);
   check('must not change (24 Dec): other reasons, "Andhra Pradesh", a lone "Plus" stay; empty -> null', (c.join('|') === 'Low per capita paint consumption|Andhra Pradesh demand|Plus|Alsoan Paints growth' && ga.whyText('') === null && ga.whyText(null) === null) || c);
 }
+// 24 Dec (dbg6): a reason ending with ";" / "," / ":" loses it
+{
+  const a = ga.whyText('Based on APSEZ capacity additions and terminal investments;');
+  const b = ga.whyText('Based on repeated Essar Dadri awards and coordinated coating supply across phases; ');
+  const c = ga.whyText('Based on Dadri hub suggesting warehouse floor coating demand.');
+  check('24 Dec: a reason ending with ";" loses it; one ending with "." stays as it was', (a === 'Based on APSEZ capacity additions and terminal investments' && /across phases$/.test(b) && c === 'Based on Dadri hub suggesting warehouse floor coating demand.') || { a, b, c });
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

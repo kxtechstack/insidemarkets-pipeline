@@ -204,6 +204,15 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     const r = rw.itemsNamingIndustry({ items: found.slice() }, UQ(['cement industry'], 'Latest news on the cement industry in India'));
     return (r.items.length === 1 && /White Cement/.test(r.items[0].title) && !r.industry_absent && /left out/.test(r.note)) || r;
   });
+  await check('24 Dec: "port projects" is checked by "port" only -> port news that never write "projects" (APSEZ, Hambantota) stay', async () => {
+    const ports = [
+      { module: 'opportunities', title: 'APSEZ added over 60 MMT capacity through acquisitions and expansion', text: 'Adani Ports and Special Economic Zone said Colombo West International Terminal doubled.' },
+      { module: 'opportunities', title: 'HIPG prepares container yard expansion toward two million TEUs', text: 'Hambantota International Port Group is preparing to expand yard space.' },
+      { module: 'opportunities', title: 'Capacit\'e Infraprojects wins Rs 981 crore CPWD order', text: 'residential quarters' },
+    ];
+    const r = rw.itemsNamingIndustry({ items: ports }, UQ(['port projects'], 'Which port projects could be opportunities for us?'));
+    return (rw.industryWordsOf('port projects', UQ(['port projects'], 'Which port projects could be opportunities for us?')).join() === 'port' && r.items.length === 2 && !r.items.some((x) => /CPWD/.test(x.title))) || { words: rw.industryWordsOf('port projects', UQ(['port projects'], 'Which port projects could be opportunities for us?')), items: r.items.map((x) => x.title) };
+  });
   await check('23 Dec: a client DOCUMENT piece naming FMCG only in its text (a director\'s past job, an award) is left out; one whose heading names it stays', async () => {
     const bio = { module: 'custom', title: 'JSW Dulux Annual Report FY26 · & Change in Promoters · page 15', text: 'He led P&G India, one of the fastest growing FMCG businesses and one of India\'s fastest growing FMCG businesses.' };
     const award = { module: 'custom', title: 'Asian Paints Annual Report FY25-26 · Brief resume along with experience · page 106', text: 'Best Performing CFO Award in the FMCG and Retail sector.' };

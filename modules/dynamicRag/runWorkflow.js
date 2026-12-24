@@ -1404,8 +1404,12 @@ let industryOn = null;
 function useIndustryCheck(on) { industryOn = on; }
 const industryChecks = new WeakMap();   // key: the question's understood object
 // words that make a phrase an industry, not what it is about (small grammar set)
+// 24 Dec (Sneha's data check, "Which port projects could be opportunities for
+// us?": "port projects" was read as an industry and 19 port news that never
+// write "projects" (APSEZ, Hambantota) were left out): "project(s)" is a
+// kind word too, so "port projects" is checked by "port"
 const INDUSTRY_KIND_WORDS = new Set(['industry', 'industries', 'sector', 'sectors', 'market', 'markets', 'segment', 'segments',
-  'space', 'business', 'businesses', 'category', 'categories', 'company', 'companies', 'firms', 'players', 'trade', 'and']);
+  'space', 'business', 'businesses', 'category', 'categories', 'company', 'companies', 'firms', 'players', 'trade', 'and', 'project', 'projects']);
 // a word as a whole word, also with a plural ending ("paint" ~ "paints", "coating" ~ "coatings")
 function industryWordRegex(w) {
   const stem = w.length > 4 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w;

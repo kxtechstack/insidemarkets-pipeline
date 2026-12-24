@@ -524,6 +524,16 @@
       "kind": "24 Dec data check",
       "tab": "sustainability",
       "q": "Which sustainable coatings research networks launched recently?"
+    },
+    {
+      "kind": "24 Dec data check",
+      "tab": "opportunities",
+      "q": "Which port projects could be opportunities for us?"
+    },
+    {
+      "kind": "24 Dec data check",
+      "tab": "opportunities",
+      "q": "what opportuinities or leads i have for today"
     }
   ]
 }
