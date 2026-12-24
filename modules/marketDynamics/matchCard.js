@@ -213,4 +213,5 @@ async function findCard(signal, { clientId, signalId }) {
   return newCard(`not the same event as any close card (${notSame.join(' | ')})`);
 }
 
-module.exports = { findCard, codeCheck, weekCheck };
+// sameMarket + keysOf + WEEK_DAYS: also used by scripts/mdJoinWeekCards.js (one-time join of older cards, same rule)
+module.exports = { findCard, codeCheck, weekCheck, sameMarket, keysOf, WEEK_DAYS };
