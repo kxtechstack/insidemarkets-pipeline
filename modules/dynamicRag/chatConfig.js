@@ -573,6 +573,12 @@ module.exports = {
   // = a broad question; and when the question names the tab itself ("latest
   // policies"), a category inside that tab goes first only when this close
   SIGNAL_TOO_MANY: 3,
+  // 25 Dec (Sneha: "we cannot fix words like opportunities and leads"): the
+  // TAB a question is about, by meaning (its name + its own sub-tabs), when
+  // no signal or category stands out: picked when this close and this far
+  // above the next tab
+  SIGNAL_TAB_MIN: Number(process.env.DR_SIGNAL_TAB_MIN || 0.4),
+  SIGNAL_TAB_GAP: Number(process.env.DR_SIGNAL_TAB_GAP || 0.1),
   SIGNAL_TAB_NAMED_MIN: Number(process.env.DR_SIGNAL_TAB_NAMED_MIN || 0.65),
   SIGNAL_BACKFILL_MAX: 6,
   // an "industry" the AI wrote that is this close to a signal is a kind of

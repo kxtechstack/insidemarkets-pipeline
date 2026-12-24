@@ -24,10 +24,14 @@ const QUESTIONS = [
   ['any big hiring news in the sector'], ['new GST changes'], ['tell me something interesting'],
   ['latest court rulings'], ['what are the latest product launches by competitors'], ['competitor pricing and promotions'],
   ['any enforcement and penalties news'], ['latest technology trends'], ['water management news'], ['latest policies'],
+  // 25 Dec: the tab by meaning (no word list)
+  ['Who should I focus on today for leads?'], ['give me some prospects'], ['who can I sell to'], ['potential clients for us'],
+  ['new projects that need paint'], ['what are my rivals doing'], ['any risks I should know about'], ['esg news'],
+  ['what is happening in the economy'], ['future trends in paints'], ['what are the latest opoortuinities'],
 ];
 
 (async () => {
-  console.log(`limits now: SIGNAL_MIN_SIM ${cfg.SIGNAL_MIN_SIM}, SIGNAL_GAP ${cfg.SIGNAL_GAP}, SIGNAL_MARGIN ${cfg.SIGNAL_MARGIN}, SIGNAL_KIND_SIM ${cfg.SIGNAL_KIND_SIM}, on: ${cfg.SIGNAL_PRIORITY_ON}\n`);
+  console.log(`limits now: SIGNAL_MIN_SIM ${cfg.SIGNAL_MIN_SIM}, SIGNAL_GAP ${cfg.SIGNAL_GAP}, SIGNAL_MARGIN ${cfg.SIGNAL_MARGIN}, SIGNAL_KIND_SIM ${cfg.SIGNAL_KIND_SIM}, SIGNAL_TAB_MIN ${cfg.SIGNAL_TAB_MIN}, SIGNAL_TAB_GAP ${cfg.SIGNAL_TAB_GAP}, on: ${cfg.SIGNAL_PRIORITY_ON}\n`);
   for (const [q, industries] of QUESTIONS) {
     const make = () => ({ question_typed: q, question_text: q, industries: industries || [], client: { company_name: 'Asian Paints', industry: 'Paints & Coatings' } });
     // the first question waits for the signals to load (once)
@@ -41,6 +45,7 @@ const QUESTIONS = [
     console.log(`${q}`);
     console.log(`   picked: ${r.picked.map((g) => g.name).join(' | ') || `(none${r.why ? `: ${r.why}` : ''})`}   best ${r.best != null ? r.best.toFixed(2) : '-'}  middle ${r.middle != null ? r.middle.toFixed(2) : '-'}`);
     console.log(`   top 5: ${(r.top || []).join(' | ')}`);
+    console.log(`   tab: ${r.tab ? r.tab.name : '(none)'}   tabs: ${(r.tabTop || []).join(' | ')}`);
     if (industries) console.log(`   industries written: ${industries.join(', ')} -> taken as kinds of news: ${(r.kinds || []).join(', ') || '(none)'}`);
     console.log('');
   }

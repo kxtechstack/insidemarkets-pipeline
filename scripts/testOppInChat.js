@@ -260,7 +260,7 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
   await check('understandQuery uses it before deciding to ask back ("What should I look at?")', async () => {
     const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/understandQuery'), 'utf8');
     const call = src.indexOf('  markOppTab(question, checked, result, removed);');
-    const ask = src.indexOf('if (!hasSomethingToWorkOn(checked) || onlyGeneralWords(question, cleaned))');
+    const ask = src.indexOf('if (asksBack(checked, question, cleaned))');   // 25 Dec: the same check, now in asksBack()
     return (call > 0 && ask > call) || { call, ask };
   });
   await check('the AI reads a Find Opportunities company as a possible customer: said in the line label, NOT in the news text (so it is never quoted as a fact)', async () => {
@@ -286,6 +286,22 @@ const ids = (o) => (o.items || []).map((it) => it.source_id);
     const a = withoutNoGapLines('The contract is worth US$800 million [1]. No other important information was found [1].');
     const b = withoutNoGapLines('No new plant was announced this year [1]. The order is worth Rs 981 crore [2].');
     return (a === 'The contract is worth US$800 million [1].' && b.includes('No new plant was announced')) || { a, b };
+  });
+
+  await check('25 Dec (dashboard): "latest opoortuinities" (2 slips) and "latest oportunitys" name the tab; "sustainabilty updates" names Sustainability', async () => {
+    const got = ['what are the latest opoortuinities', 'latest oportunitys'].map((q) => modulesNamed(q, null, true));
+    const sus = modulesNamed('sustainabilty updates', null, true);
+    return (got.every((m) => m.includes('opportunities')) && sus.includes('sustainability')) || { got, sus };
+  });
+  await check('must not change (25 Dec): real words and the metal stay: "opportunistic buyers", "growth opportunities for Asian Paints", "tests for lead in paint", "who leads the market", "latest competition news" (competitor, as before)', async () => {
+    const qs = ['opportunistic buyers in paints', 'growth opportunities for Asian Paints', 'tests for lead in paint', 'who leads the market for decorative paints', 'lead-free paint for kids'];
+    const got = qs.map((q) => modulesNamed(q, null, true));
+    const comp = modulesNamed('latest competition news', null, true);
+    return (got.every((m) => !m.includes('opportunities')) && comp.join() === 'competitor') || { got, comp };
+  });
+  await check('25 Dec: a tab word typed with slips is not a special word ("I could not find news about opoortuinities" no more); a real rare word still is', async () => {
+    const { tabWordFor } = require('../modules/dynamicRag/buildWorkflow');
+    return (tabWordFor('opoortuinities') === 'opportunities' && tabWordFor('Kbeauty') === null && tabWordFor('competition') === null && tabWordFor('opportunities') === null) || { a: tabWordFor('opoortuinities'), b: tabWordFor('Kbeauty'), c: tabWordFor('competition') };
   });
 
   // module id not found: OPP left out of the search by meaning, the rest as before

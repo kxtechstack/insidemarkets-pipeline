@@ -39,7 +39,7 @@ const { WORKFLOW_PROMPT_ID, OPP_IN_CHAT_ON } = require('./chatConfig');
 const { getCapability, RUN_LIMITS, MODULES, GOAL_KEY_JOB, FRAMEWORKS } = require('./capabilityRegistry');
 const { parseJsonLoose, withoutDateWords, withoutMetaNeeds } = require('./planTasks');
 const { standardPlace, placeFromAdjective, PLACES } = require('../placeNames');
-const { looksEnglish } = require('./preprocessQuery');
+const { looksEnglish, isEnglishWord } = require('./preprocessQuery');
 
 const MAX_ATTEMPTS = 2;               // ask the AI at most twice
 const MAX_SEARCHES_PER_PART = 3;
@@ -175,8 +175,40 @@ const POLICY_TOPIC_WORDS = /\b(regulat\w*|compliance|laws?|rules?)\b/gi;
 // a Policy word. A word that is only PART of another tab's name ("alerts" in
 // "ESG alerts") names that tab alone; "policy alerts" or "ESG alerts and
 // policy alerts" still name Policy.
+// 25 Dec (dashboard "what are the latest opoortuinities" -> "I could not find
+// news about opoortuinities"): a long word typed with up to 2 slips (1 for
+// shorter words) of a tab-name word is that word. Not for a real English word
+// ("competition", "opportunistic"). Small grammar set of tab-name words.
+const TAB_KEY_WORDS = ['opportunities', 'opportunity', 'competitors', 'competitive', 'sustainability'];
+function slips(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null; let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    let low = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      cur.push(v); low = Math.min(low, v);
+    }
+    if (low > max) return max + 1;
+    prev2 = prev; prev = cur;
+  }
+  return prev[b.length];
+}
+function tabWordFor(word) {
+  const w = String(word || '').toLowerCase();
+  if (w.length < 9 || !/^[a-z]+$/.test(w) || TAB_KEY_WORDS.includes(w) || isEnglishWord(w)) return null;
+  for (const k of TAB_KEY_WORDS) {
+    const max = Math.min(w.length, k.length) >= 11 ? 2 : 1;
+    if (slips(w, k, max) <= max) return k;
+  }
+  return null;
+}
+const withTabWordsFixed = (q) => String(q || '').replace(/[A-Za-z]{9,}/g, (w) => tabWordFor(w) || w);
 function modulesNamed(question, understood, tabNamesOnly = false) {
-  const q = tabNamesOnly ? String(question || '').replace(POLICY_TOPIC_WORDS, ' ') : String(question || '');
+  const fixed = withTabWordsFixed(question);
+  const q = tabNamesOnly ? fixed.replace(POLICY_TOPIC_WORDS, ' ') : fixed;
   const spans = MODULE_WORDS.map(([m, re]) => [m, [...q.matchAll(new RegExp(re.source, 'gi'))].map((x) => [x.index, x.index + x[0].length])]);
   const insideOther = (m, [a, b]) => spans.some(([m2, list]) => m2 !== m && list.some(([c, d]) => c <= a && b <= d && d - c > b - a));
   const named = spans.filter(([m, list]) => list.some((span) => !insideOther(m, span))).map(([m]) => m);
@@ -2143,6 +2175,7 @@ function buildWorkflowByCode(cleaned, understood, plan, aiBudget) {
 }
 
 module.exports = {
+  tabWordFor,
   buildWorkflow,
   buildWorkflowByCode,
   // parts, exported for the test file

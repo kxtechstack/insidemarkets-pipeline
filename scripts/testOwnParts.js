@@ -51,6 +51,14 @@ check('the words "paints and coatings market" alone do not count as naming Asian
 check('must not change: no part holds the whole client name (the sentence was taken out by the older wider rule) -> taken out whole, as before',
   ga.withoutOwnParts('Indian paints demand rose in the season; NxLite and Genesis Park led the funding rounds [1][2].', 'Asian Paints', [1, 2]) === null);
 
+// 25 Dec (tab3): a reason ending with a joining word loses it
+{
+  const a = ga.whyText("Youdha's new EV three-wheeler launch and");
+  const b = ga.whyText('Kalpataru Water EPC and Building & Facility orders, and');
+  const c = ga.whyText('Demand for sand and gravel');
+  const d = ga.whyText('Brand');
+  check('25 Dec: "... launch and" / "... orders, and" lose the last word; "sand and gravel", "Brand" stay', (a === "Youdha's new EV three-wheeler launch" && b === 'Kalpataru Water EPC and Building & Facility orders' && c === 'Demand for sand and gravel' && d === 'Brand') || { a, b, c, d });
+}
 // 25 Dec (sig5 "latest funding news"): a trailing ", with ... Asian Paints" piece goes, the main part stays
 {
   const a = ga.withoutOwnParts('The latest funding news in the paints and coatings market is led by acquisition financing and private equity activity, with no new round reported for Asian Paints itself [1][2].', 'Asian Paints', [1, 2]);

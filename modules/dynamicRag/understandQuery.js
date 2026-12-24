@@ -207,7 +207,28 @@ function buildForm(p, primary) {
     constraints: cleanList(p.constraints),
     implied: cleanList(p.implied),
     answer_format: typeof p.answer_format === 'string' ? cleanItem(p.answer_format).slice(0, 40) : '',
+    // 25 Dec: the one tab the question is mainly about (by meaning), checked
+    // against the tabs listed under the question; '' = none
+    about_tab: typeof p.about_tab === 'string' ? cleanItem(p.about_tab).slice(0, 60) : '',
   };
+}
+
+// 25 Dec (Sneha: "we cannot fix words like opportunities and leads"): the
+// client's tabs, each with what it holds (its own sub-tabs and categories,
+// from the database), are listed under the question, so the AI can say which
+// tab the question is mainly about, whatever words are used. No list (the
+// signals are not loaded yet) = nothing is added, as before.
+function clientTabs(clientId) {
+  try { return require('./runWorkflow').tabDescriptions(clientId) || []; } catch (e) { return []; }
+}
+const tabsBlock = (tabs) => (tabs.length ? `\n\nTabs:\n${tabs.map((t) => `- ${t.text}`).join('\n')}` : '');
+// the AI's tab, only when it is one of the tabs listed (else '')
+function aboutTabOf(value, tabs) {
+  const flat = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const v = flat(value);
+  if (!v) return '';
+  const hit = (tabs || []).find((t) => flat(t.name) === v || flat(t.text).startsWith(`${v} `) || flat(t.text) === v);
+  return hit ? hit.name : '';
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -1394,6 +1415,7 @@ async function understandQuery(request, cleaned, options = {}) {
   const today = options.today || todayIn(CHAT_TIMEZONE);
 
   const [prompt, names] = await Promise.all([loadPrompt(), loadClientNames(request.client_id)]);
+  const tabs = clientTabs(request.client_id);
 
   // A date we could not read is never guessed: a wrong date gives a wrong
   // answer that looks right. Ask the user first (this costs no AI call).
@@ -1425,7 +1447,7 @@ async function understandQuery(request, cleaned, options = {}) {
 
   const messages = [
     { role: 'system', content: prompt },
-    { role: 'user', content: `Question:\n"""\n${question}\n"""` + asTyped },
+    { role: 'user', content: `Question:\n"""\n${question}\n"""` + asTyped + tabsBlock(tabs) },
   ];
 
   // Ask the AI. If its reply cannot be used, ask once more and tell it
@@ -1484,6 +1506,7 @@ async function understandQuery(request, cleaned, options = {}) {
     return askBack(NO_TOPIC_MESSAGE, names, { attempts, ai_problem: lastProblem });
   }
 
+  form = { ...form, about_tab: aboutTabOf(form.about_tab, tabs) };
   const { checked, removed, checks_skipped } = checkForm(form, checkText, names,
     { original: original || question, spellingFixed: cleaned.spelling_fixed || [] });
   const result = {
@@ -1529,11 +1552,21 @@ async function understandQuery(request, cleaned, options = {}) {
   // same words buildWorkflow uses; there only when DR_OPP_IN_CHAT=on).
   markOppTab(question, checked, result, removed);
 
-  if (!hasSomethingToWorkOn(checked) || onlyGeneralWords(question, cleaned)) {
+  if (asksBack(checked, question, cleaned)) {
     result.status = 'clarification';
     result.message = NO_TOPIC_MESSAGE;
+  } else if (checked.about_tab && (!hasSomethingToWorkOn(checked) || onlyGeneralWords(question, cleaned))) {
+    removed.push({ field: 'about_tab', value: checked.about_tab, why: 'the question is about the news of this tab, so it is answered from it and not asked back' });
   }
   return result;
+}
+// 25 Dec (tab1 run: "give me some prospects", "who can I sell to" were asked
+// back): a question the AI found to be about one tab of the client (checked
+// against the tabs listed) has something to work on, like a question naming
+// the tab ("latest policy alerts"). Otherwise as before.
+function asksBack(checked, question, cleaned) {
+  if (checked.about_tab) return false;
+  return !hasSomethingToWorkOn(checked) || onlyGeneralWords(question, cleaned);
 }
 
 /** 19 Dec: a question naming the Find Opportunities tab has something to work on (tested). */
@@ -1586,6 +1619,7 @@ function addComparisonGoal(result, questionText) {
 }
 
 module.exports = {
+  aboutTabOf, tabsBlock, asksBack,
   describingDates,
   understandQuery,
   excludedItems,

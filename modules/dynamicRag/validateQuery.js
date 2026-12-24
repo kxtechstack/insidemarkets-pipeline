@@ -196,11 +196,21 @@ function decide(ai, cleaned = {}) {
 // is NOT sent: the AI took it as a limit and rejected business questions
 // about other industries ("Apple's revenue" -> "a different industry").
 // Users may ask about any industry, company or country.
-function userMessage(cleaned) {
+// 25 Dec (tab2 run: "give me some prospects", "who can I sell to" were asked
+// back): the client's tabs, each with what it holds (from the database), go
+// under the question too, so a question asking for what a tab holds has a
+// topic whatever words are used. No list loaded = as before.
+function userMessage(cleaned, tabs = []) {
   const lines = [`Question to label:\n"""\n${cleaned.preprocessed_query}\n"""`];
   const found = topicsFound(cleaned);
   if (found.length) lines.push(`Named in the question (found by code): ${found.join(', ')}`);
-  return lines.join('\n');
+  let block = '';
+  try { block = require('./understandQuery').tabsBlock(tabs || []); } catch (e) { block = ''; }
+  return lines.join('\n') + block;
+}
+function clientTabs(clientId) {
+  if (!clientId) return [];
+  try { return require('./runWorkflow').tabDescriptions(clientId) || []; } catch (e) { return []; }
 }
 
 // 26 Nov (dbcheck: "Dr.Althea 345 relief line" -> "What should I look at?"):
@@ -249,7 +259,7 @@ async function validateQuery(cleaned, options = {}) {
     { role: 'system', content: prompt },
     // The question is sent as separate text, fenced with """ marks, so the
     // AI treats it as something to label and not as an instruction.
-    { role: 'user', content: userMessage(cleaned) },
+    { role: 'user', content: userMessage(cleaned, clientTabs(options.clientId)) },
   ];
 
   let lastProblem = '';

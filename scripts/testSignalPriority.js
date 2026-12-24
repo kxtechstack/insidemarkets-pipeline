@@ -88,7 +88,7 @@ function store(opts = {}, C1 = 'client-1') {
       return rows[table].filter((r) => values.includes(r[column])).sort((a, b) => String(b[dateCol[table]]).localeCompare(String(a[dateCol[table]]))).slice(0, limit).map((r) => r[keyCol]);
     },
   };
-  if (withSignals) st.readClientSignals = async () => (opts.signals || Object.values(SIG));
+  if (withSignals) st.readClientSignals = async () => (opts.signals || Object.values(SIG)).map((g) => (opts.tabText ? { ...g, module_id: ['sub-tax', 'sub-chem'].includes(g.submodule_id) ? MODULE_IDS.policy : MODULE_IDS.competitor } : g));
   return st;
 }
 let clientNo = 0;
@@ -190,6 +190,71 @@ const ask = async (question, opts = {}) => {
     await new Promise((ok) => setTimeout(ok, 800));
     const e = runner.signalCache.get(id);
     return (quick && r && !r.notReady && calls === 1 && e.at > 0 && e.list.length < first.length) || { quick, calls, r: r && r.picked && r.picked.length, at: e.at, len: e.list && e.list.length, first: first.length };
+  });
+  await check('25 Dec: no signal or category stands out, but one TAB is clearly closest by its name and sub-tabs -> that tab goes first, its newest news added, the others stay', async () => {
+    const at = (c) => [c, Math.sqrt(1 - c * c), 0];
+    const zero = [0, 0, 1];
+    const list = [{ id: 's1', name: 'Awards', vec: zero }, { id: 's2', name: 'Other', vec: zero }, { id: 's3', name: 'More', vec: zero },
+      { id: 'tab:opportunities', name: 'Find Opportunities', module: 'opportunities', tab: true, vec: at(0.55) },
+      { id: 'tab:policy', name: 'Policy and Risk', module: 'policy', tab: true, vec: at(0.3) },
+      { id: 'tab:competitor', name: 'Competitive Intelligence', module: 'competitor', tab: true, vec: at(0.2) }];
+    const p = runner.pickSignals([1, 0, 0], list);
+    const t = runner.pickTab([1, 0, 0], list);
+    const close = runner.pickTab([1, 0, 0], list.map((g) => (g.id === 'tab:policy' ? { ...g, vec: at(0.5) } : g)));
+    const low = runner.pickTab([1, 0, 0], list.map((g) => (g.id === 'tab:opportunities' ? { ...g, vec: at(0.35) } : g)));
+    return (p.picked.length === 0 && t.tab && t.tab.module === 'opportunities' && !close.tab && !low.tab) || { p: p.picked.length, t: t.tab && t.tab.module, close: close.tab, low: low.tab };
+  });
+  await check('25 Dec: through the whole search, a tab picked by meaning puts its news first and adds its newest news (Policy here); a signal picked still wins over a tab', async () => {
+    const r = await ask('risk tax safety', { tabText: true });
+    const f = await ask('latest funding news', { tabText: true });
+    return (/High court rules|GST council/.test(r.titles[0] || '') && /put first \(the tab Policy and Risk/.test(r.note) && /put first \(Funding rounds announced/.test(f.note)) || { r: r.titles.slice(0, 3), rn: r.note, fn: f.note };
+  });
+  await check('25 Dec: the question step (AI) names the tab ("for leads" -> Find Opportunities): only a tab listed is kept; the tab list goes under the question; none listed -> nothing added', async () => {
+    const uq = require('../modules/dynamicRag/understandQuery');
+    const tabs = [{ module: 'opportunities', name: 'Find Opportunities', text: 'Find Opportunities: Contracts & Business Wins' }, { module: 'policy', name: 'Policy and Risk', text: 'Policy and Risk: Court Rulings & Litigation' }];
+    const a = uq.aboutTabOf('Find Opportunities', tabs);
+    const b = uq.aboutTabOf('find opportunities', tabs);
+    const c = uq.aboutTabOf('Sales', tabs);
+    const d = uq.aboutTabOf('', tabs);
+    const blk = uq.tabsBlock(tabs);
+    return (a === 'Find Opportunities' && b === 'Find Opportunities' && c === '' && d === '' && /Tabs:\n- Find Opportunities: Contracts/.test(blk) && uq.tabsBlock([]) === '') || { a, b, c, d, blk };
+  });
+  await check('25 Dec: the tab the question step named goes first (Policy here), its newest news added; a signal picked still wins; a tab named by its words still wins; tabDescriptions lists the loaded tabs', async () => {
+    clientNo += 1;
+    const id = `${C1}-${clientNo}`;
+    const st = store({ tabText: true }, id);
+    runner.useStore(st);
+    const tasks = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'anything new today', modules: ['competitor', 'policy'] }, depends_on: [] }];
+    const u = { question_typed: 'anything new today', question_text: 'anything new today', companies: [], industries: [], about_tab: 'Policy and Risk', client: { company_name: 'Asian Paints', industry: 'Paints & Coatings', competitors: ['Berger'] } };
+    const out = await runner.runWorkflow({ status: 'approved', batches: [['T1']] }, { tasks }, u, { client_id: id }, { aiBudget: 10 });
+    const o = out.results.T1.output || {};
+    const titles = (o.items || []).map((it) => it.title);
+    const tabsListed = runner.tabDescriptions(id).map((t) => t.name);
+    const u2 = { question_typed: 'latest funding news', question_text: 'latest funding news', industries: [], about_tab: 'Policy and Risk' };
+    const r2 = await runner.signalsAsked({ understood: u2, clientId: id });
+    const u3 = { question_typed: 'latest competitor moves', question_text: 'latest competitor moves', industries: [], about_tab: 'Policy and Risk' };
+    const r3 = await runner.signalsAsked({ understood: u3, clientId: id });
+    return (/High court rules|GST council/.test(titles[0] || '') && /the tab Policy and Risk/.test(o.note || '') && tabsListed.includes('Policy and Risk')
+      && r2.picked.length && !r2.tab && !r3.tab) || { titles: titles.slice(0, 3), note: o.note, tabsListed, r2: r2.tab && r2.tab.name, r3: r3.tab && r3.tab.name };
+  });
+  await check('25 Dec (tab1): a question the AI put under a tab is not asked back ("give me some prospects"); with no tab, the old check stands ("A" asked back); a question naming companies ignores the AI tab', async () => {
+    const uq = require('../modules/dynamicRag/understandQuery');
+    const empty = { companies: [], places: [], industries: [], products: [], topics: [], about_own_business: false, dashboard_request: false };
+    const a = uq.asksBack({ ...empty, about_tab: 'Find Opportunities' }, 'give me some prospects', { preprocessed_query: 'give me some prospects' });
+    const b = uq.asksBack({ ...empty, about_tab: '' }, 'give me some prospects', { preprocessed_query: 'give me some prospects' });
+    clientNo += 1;
+    const id = `${C1}-${clientNo}`;
+    runner.useStore(store({ tabText: true }, id));
+    const r = await runner.signalsAsked({ understood: { question_typed: 'anything new today', question_text: 'anything new today', industries: [], companies: ['Berger'], about_tab: 'Policy and Risk' }, clientId: id });
+    return (a === false && b === true && !r.tab) || { a, b, tab: r.tab && r.tab.name };
+  });
+  await check('25 Dec (tab2): the validate step lists the client tabs under the question too; with no list its message is exactly as before', async () => {
+    const vq = require('../modules/dynamicRag/validateQuery');
+    const cleaned = { preprocessed_query: 'give me some prospects', companies_named: [], places_named: [] };
+    const tabs = [{ module: 'opportunities', name: 'Find Opportunities', text: 'Find Opportunities: Contracts & Business Wins' }];
+    const a = vq.userMessage(cleaned, tabs);
+    const b = vq.userMessage(cleaned);
+    return (/Tabs:\n- Find Opportunities: Contracts/.test(a) && b === 'Question to label:\n"""\ngive me some prospects\n"""') || { a, b };
   });
   await check('must not change: a client with no signals set up (or the read fails) -> exactly as before', async () => {
     const a = await ask('latest funding news', { withSignals: false });

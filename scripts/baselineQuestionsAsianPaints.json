@@ -559,6 +559,26 @@
       "kind": "25 Dec tab check",
       "tab": "policy",
       "q": "latest policy updates"
+    },
+    {
+      "kind": "25 Dec tab by meaning",
+      "tab": "opportunities",
+      "q": "Who should I focus on today for leads?"
+    },
+    {
+      "kind": "25 Dec tab by meaning",
+      "tab": "opportunities",
+      "q": "give me some prospects"
+    },
+    {
+      "kind": "25 Dec tab by meaning",
+      "tab": "opportunities",
+      "q": "who can I sell to"
+    },
+    {
+      "kind": "25 Dec tab by meaning",
+      "tab": "competitor",
+      "q": "what are my rivals doing"
     }
   ]
 }

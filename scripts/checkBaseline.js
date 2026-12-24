@@ -114,7 +114,7 @@ function whyOf(debug) {
   const u = debug.understandQuery;
   if (u) {
     const names = (l) => (l || []).map((c) => (c && ((c.matched && c.matched.name) || c.name)) || c).filter((x) => typeof x === 'string');
-    out.understood = { companies: names(u.companies), industries: u.industries || [], products: u.products || [], places: u.places || [], time: u.time || u.time_range || null, modules: u.modules || u.module_hints || null };
+    out.understood = { companies: names(u.companies), industries: u.industries || [], products: u.products || [], places: u.places || [], time: u.time || u.time_range || null, modules: u.modules || u.module_hints || null, about_tab: u.about_tab || undefined };
   }
   const rw = debug.runWorkflow && debug.runWorkflow.results;
   const tasks = (debug.buildWorkflow && debug.buildWorkflow.tasks) || [];

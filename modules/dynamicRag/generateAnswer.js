@@ -66,7 +66,9 @@ const JOB_WORDS = {
 // investments;."): a reason that ends with ";", "," or ":" loses that mark
 // (the full stop is added when it is shown).
 const whyText = (t) => {
-  const s = String(t == null ? '' : t).trim().replace(/\s*[;,:]+$/, '').trim();
+  // 25 Dec (tab3 "who can I sell to": "Based on Youdha's new EV launch and."):
+  // a reason cut after a joining word loses it (small grammar set)
+  const s = String(t == null ? '' : t).trim().replace(/\s*[;,:]+$/, '').replace(/(?:[\s,]+(?:and|or|plus|with|as well as|along with))+[\s.]*$/i, '').replace(/\s*[;,:]+$/, '').trim();
   if (!s) return null;
   const m = s.match(/^(?:and|plus|also|as well as|along with)\s+(.{3,})$/i);
   return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : s;
