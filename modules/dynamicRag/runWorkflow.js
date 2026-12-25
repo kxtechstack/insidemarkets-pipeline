@@ -48,7 +48,7 @@ const {
   AI_SUMMARISE_TOKENS, AI_SUMMARISE_TOKENS_PER_HEADING, SUMMARISE_POINTS_PER_HEADING, SUMMARISE_MAX_POINTS,
   RISK_HEADINGS, RISKS_PER_HEADING, RISKS_MAX, AI_RISKS_TOKENS, COMPARE_SAME_NEWS_SHARE,
   OPP_IN_CHAT_ON, OPP_MODULE_NAME,
-  SIGNAL_PRIORITY_ON, SIGNAL_MIN_SIM, SIGNAL_MARGIN, SIGNAL_GAP, SIGNAL_MAX_PICKED, SIGNAL_BACKFILL_MAX, SIGNAL_KIND_SIM, SIGNAL_CACHE_MS, SIGNAL_WAIT_MS,
+  SIGNAL_PRIORITY_ON, SIGNAL_MIN_SIM, SIGNAL_MARGIN, SIGNAL_GAP, SIGNAL_MAX_PICKED, SIGNAL_BACKFILL_MAX, SIGNAL_KIND_SIM, SIGNAL_CACHE_MS, SIGNAL_WAIT_MS, TAB_FIRST_MAX,
   SIGNAL_TOO_MANY, SIGNAL_TAB_NAMED_MIN, SIGNAL_TAB_MIN, SIGNAL_TAB_GAP,
 } = require('./chatConfig');
 const COMPARE_BY_CODE_POINT = ANSWER_TEXT.compare_by_code_point;
@@ -2237,9 +2237,15 @@ async function retrieveDataOnce(inputs, ctx) {
     const extra = await signalBackfill(asked, inputs, ctx, modules, seen, reasons, notes, inData);
     extra.forEach((it) => seen.add(`${it.module}:${it.module === 'competitor' ? it.signal_id : it.article_id}`));
     kept = kept.concat(extra);
-    kept.forEach((it) => { if (ofAskedSignal(it, asked)) signalFirst.add(it.source_id); });
+    const ofAsked = kept.filter((it) => ofAskedSignal(it, asked));
+    // 26 Dec: only a whole tab (no signal or category picked): its best TAB_FIRST_MAX news go first, the
+    // rest compete by meaning with every tab, so a wrong tab guess cannot fill all the places
+    const tabOnly = !asked.picked.length;
+    const cut = (s) => (s == null ? MIN_SEARCH_SCORE : s);
+    const firstOnes = tabOnly ? [...ofAsked].sort((a, b) => cut(b.score) - cut(a.score)).slice(0, TAB_FIRST_MAX) : ofAsked;
+    firstOnes.forEach((it) => signalFirst.add(it.source_id));
     const whatAsked = asked.picked.length ? asked.picked.map((g) => g.name).join(', ') : `the tab ${asked.tab.name}`;
-    if (signalFirst.size) notes.push(`${signalFirst.size} news of the signal asked put first (${whatAsked}), the other news after them`);
+    if (signalFirst.size) notes.push(`${signalFirst.size} news of the signal asked put first (${whatAsked}${tabOnly && ofAsked.length > firstOnes.length ? `, the best ${TAB_FIRST_MAX} of ${ofAsked.length}` : ''}), the other news after them`);
   } else if (asked && asked.notReady) {
     notes.push('the signal list was not ready yet, so no signal was put first');
   }

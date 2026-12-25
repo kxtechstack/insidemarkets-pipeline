@@ -581,6 +581,12 @@ module.exports = {
   SIGNAL_TAB_GAP: Number(process.env.DR_SIGNAL_TAB_GAP || 0.1),
   SIGNAL_TAB_NAMED_MIN: Number(process.env.DR_SIGNAL_TAB_NAMED_MIN || 0.65),
   SIGNAL_BACKFILL_MAX: 6,
+  // 26 Dec (dashboard "Who was appointed CFO at Indian paint companies in December?"): when only a whole TAB
+  // goes first (no signal or category picked: by the question step AI or by meaning), only its best
+  // TAB_FIRST_MAX news go first; the rest compete by meaning with every tab. The AI named Competitive Radar
+  // in some runs and Market Dynamics in others, and all 20 places went to that tab (the CFO news of the
+  // other tab were cut). A signal or category pick is unchanged.
+  TAB_FIRST_MAX: Number(process.env.DR_TAB_FIRST_MAX || 8),
   // an "industry" the AI wrote that is this close to a signal is a kind of
   // news ("private equity"), not an industry: it is not checked as one
   SIGNAL_KIND_SIM: Number(process.env.DR_SIGNAL_KIND_SIM || 0.58),

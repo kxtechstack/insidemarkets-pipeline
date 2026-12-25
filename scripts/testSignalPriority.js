@@ -70,6 +70,18 @@ function store(opts = {}, C1 = 'client-1') {
   // a policy news (tab keeps only the sub-tab), found by the search
   rows.policy_signals.push({ id: 'p1', client_id: C1, article_id: 'pa1', signal_title: 'GST council changes paint rate', chat_text: 'Tax news.', source_published_date: '2026-12-10', country: 'India', submodule_id: SIG.tax.submodule_id });
   pieces.push({ id: 'pa1-0', score: 0.5, payload: { client_id: C1, module_id: MODULE_IDS.policy, article_id: 'pa1' } });
+  // 26 Dec: 10 more funding news found by the search (only when a test asks for it)
+  if (opts.manyFunding) {
+    for (let i = 1; i <= 10; i += 1) {
+      rows.competitor_changes.push({ id: `fm${i}`, client_id: C1, article_id: `dfm${i}`, signal_title: `Startup ${i} closes seed round`, chat_text: 'Funding news.', organization: `Startup ${i}`, status: 'verified', event_date: `2026-12-0${(i % 9) + 1}`, country: 'India', signal_id: SIG.funding.id, submodule_id: SIG.funding.submodule_id });
+      pieces.push({ id: `fm${i}-0`, score: 0.3, payload: { client_id: C1, module_id: MODULE_IDS.competitor, change_id: `fm${i}` } });
+    }
+  }
+  // 26 Dec: a policy news very close to the question (only when a test asks for it)
+  if (opts.closePolicy) {
+    rows.policy_signals.push({ id: 'p9', client_id: C1, article_id: 'pa9', signal_title: 'Ministry names new chief finance officer rule', chat_text: 'Close news.', source_published_date: '2026-12-12', country: 'India', submodule_id: SIG.tax.submodule_id });
+    pieces.push({ id: 'pa9-0', score: 0.75, payload: { client_id: C1, module_id: MODULE_IDS.policy, article_id: 'pa9' } });
+  }
   const dateCol = { competitor_changes: 'event_date', policy_signals: 'source_published_date', market_dynamics_signals: 'published_date', trend_signals: 'source_published_date', sustainability_signals: 'source_published_date' };
   const st = {
     clientId: C1,
@@ -104,7 +116,38 @@ const ask = async (question, opts = {}) => {
   return { titles: (o.items || []).map((it) => it.title), note: o.note || '', u };
 };
 
+const askWithTab = async (question, aboutTab, opts = {}) => {
+  clientNo += 1;
+  const id = `${C1}-${clientNo}`;
+  runner.useStore(store({ tabText: true, ...opts }, id));
+  const tasks = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: question, modules: ['competitor', 'policy'] }, depends_on: [] }];
+  const u = { question_typed: question, question_text: question, companies: [], industries: [], about_tab: aboutTab, client: { company_name: 'Asian Paints', industry: 'Paints & Coatings', competitors: ['Berger'] } };
+  const out = await runner.runWorkflow({ status: 'approved', batches: [['T1']] }, { tasks }, u, { client_id: id }, { aiBudget: 10 });
+  const o = out.results.T1.output || {};
+  return { titles: (o.items || []).map((it) => it.title), note: o.note || '', tabs: runner.tabDescriptions(id).map((t) => t.name) };
+};
+
 (async () => {
+  await check('26 Dec (dashboard CFO question): a whole tab named by the question step (here the wrong one, with 30 news) puts only its best 8 first; a very close news of ANOTHER tab is still kept, right after them', async () => {
+    const first = await askWithTab('anything new today', 'Policy and Risk', { closePolicy: true });
+    const ci = first.tabs.find((t) => /competiti/i.test(t)) || '';
+    const r = await askWithTab('anything new today', ci, { closePolicy: true });
+    const at = r.titles.indexOf('Ministry names new chief finance officer rule');
+    const berger = r.titles.slice(0, 8).every((t) => /^Berger board meeting/.test(t));
+    const noteOk = r.note.includes(`put first (the tab ${ci}, the best 8 of `);
+    return (ci && at === 8 && berger && noteOk) || { ci, tabs: first.tabs, at, first9: r.titles.slice(0, 9), note: r.note };
+  });
+  await check('must not change: a whole tab with 8 news or fewer puts them all first, as before (Policy here), no "best 8" in the note', async () => {
+    const r = await askWithTab('anything new today', 'Policy and Risk', { closePolicy: true });
+    const policyFirst = r.titles.slice(0, 3).filter((t) => /High court rules|GST council|Ministry names/.test(t)).length;
+    return (policyFirst === 3 && r.note.includes('put first (the tab Policy and Risk)') && !/best 8/.test(r.note)) || { top: r.titles.slice(0, 4), note: r.note };
+  });
+  await check('must not change: a SIGNAL picked still puts ALL its news first (no cap), even with the close news of another tab', async () => {
+    const f = await ask('latest funding news', { tabText: true, closePolicy: true, manyFunding: true });
+    const funding = f.titles.filter((t) => /closes (seed|Series B) round/.test(t)).length;
+    const firstFunding = f.titles.slice(0, funding).every((t) => /closes (seed|Series B) round/.test(t));
+    return (funding >= 9 && firstFunding && f.note.includes('put first (Funding rounds announced)') && !/best 8/.test(f.note)) || { funding, top: f.titles.slice(0, 12), note: f.note };
+  });
   await check('25 Dec: "latest funding news" -> the Funding signal is picked: its newest news (not found by the search) is added and comes FIRST; the other news stay', async () => {
     const r = await ask('latest funding news');
     return (/Series B/.test(r.titles[0] || '') && r.titles.some((t) => /board meeting/.test(t)) && /put first \(Funding rounds announced/.test(r.note)) || r;
