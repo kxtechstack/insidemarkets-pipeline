@@ -26,6 +26,7 @@ const { cutPieces } = require('./cutPieces');
 const { saveSource } = require('./saveSource');
 const { reportRun } = require('./reportRun');
 const { SourceError } = require('./sourceError');
+const tabs = require('./sendToTabs');   // 26 Dec: also hand the article to the dashboard tabs (CS_TO_TABS=on)
 
 const running = new Set();
 const isRunning = (sourceId) => running.has(sourceId);
@@ -41,11 +42,13 @@ async function runSource(sourceId, deps = {}) {
   const startedAt = Date.now();
   let job = null;
   let result;
+  let readDone = null;   // 26 Dec: the text read, for the dashboard tabs
 
   try {
     job = await receiveSource(sourceId, deps);
     const fetched = await fetchSource(job, deps);
     const read = await readText(job, fetched, deps);
+    readDone = read;
     const check = checkText(fetched, read);
 
     if (check.status === 'failed') {
@@ -91,6 +94,17 @@ async function runSource(sourceId, deps = {}) {
   }, deps).catch((e) => console.error(`[CustomSources] Report failed: ${e.message}`));
 
   console.log(`[CustomSources] ${job ? `"${job.sourceName}"` : sourceId}: ${result.status}, ${result.pieceCount} pieces. ${result.message}`);
+
+  // 26 Dec (Govind, slide 13): a source read fine also goes to the dashboard tabs, as one article through the
+  // same steps as fetched news. In the background: the admin console already has its tick above.
+  // Off (CS_TO_TABS not on) or the source failed: nothing more happens, exactly as before.
+  const sendTabs = deps.sendToTabs || tabs.sendToTabs;
+  if ((deps.tabsOn ? deps.tabsOn() : tabs.tabsOn()) && job && readDone && ['ok', 'warning'].includes(result.status)) {
+    const article = tabs.articleFromSource({ job, read: readDone, documentId: result.documentId });
+    result.toTabs = Promise.resolve()
+      .then(() => sendTabs({ clientId: job.clientId, article, sourceName: job.sourceName }, deps))
+      .catch((e) => { console.error(`[CustomSources] Sending "${job.sourceName}" to the tabs failed: ${e.message}`); return null; });
+  }
   return result;
 }
 

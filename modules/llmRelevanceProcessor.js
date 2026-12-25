@@ -1455,7 +1455,12 @@ async function findSameEventSignal(classification, clientId, moduleId, industry,
 
 // ── Store relevant article ───────────────────────────────────────────────────
 // CHANGED: now takes moduleId and submoduleId, tags every insert + Qdrant payload with them
+// 26 Dec (Govind, slide 13): an article uploaded as a custom source has no search prompt (sub-tab) of its own:
+// it is saved under the sub-tab of the signal the AI picked. Fetched news: exactly as before (the prompt's sub-tab).
+const subTabOf = (article, classification, submoduleId) =>
+  (article && article.fromUpload && classification && classification.submodule_id ? classification.submodule_id : submoduleId);
 const storeRelevantArticle = async (article, classification, clientId, industry, jobId, moduleId, submoduleId) => {
+  submoduleId = subTabOf(article, classification, submoduleId);
   console.log('moduleId being inserted:', JSON.stringify(moduleId), 'length:', moduleId ? moduleId.length : 'N/A');
 
   // Step 0 (Policy + Market Dynamics + Forward Outlook) — the same event saved already under another headline?
@@ -2211,6 +2216,7 @@ const retryFailedArticles = async (clientId, submoduleId = null, deadlineTs = nu
 };
 
    module.exports = {
+     subTabOf,
      embedText,
      processArticlesForRelevance,
   processQueueInBatches,
