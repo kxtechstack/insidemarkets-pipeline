@@ -315,6 +315,136 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
   ga.useSaver(null);
   rw.useStore(null);
 
+  console.log('\n5. 28 Dec (Govind slides 18 / 19): comparing outside industries');
+  const CL = (q) => understood(['clothing industry', 'aerospace'], q || 'Give me updates on clothing industry and compare with aerospace?');
+  const valence = { module: 'market', source_id: 'v1', title: 'Valence appoints Daniel Strangio CEO', text: 'Strangio most recently served as CEO of Avantus Aerospace, whose sale was Exit of the Year.' };
+  const ppg = { module: 'market', source_id: 'v2', title: 'PPG expands aerospace coatings plant', text: 'PPG will add sealant capacity for aircraft makers.' };
+  const doc = { module: 'custom', source_id: 'd1', title: 'Annual Report · Aerospace coatings outlook · page 9', text: 'aerospace demand' };
+  const mahajan = { module: 'competitor', source_id: 'j1', title: 'JSW Dulux names Rahul Mahajan CBO', text: 'He brings 22 years across FMCG, telecommunications and paints industries.' };
+  const fmcg = (q) => understood(['FMCG', 'Software'], q || 'Compare FMCG and Software industry?');
+  let aiSeen = [];
+  const fakeAi = (answer) => async (messages) => { aiSeen.push(messages[0].content); return typeof answer === 'function' ? answer(messages[0].content) : answer; };
+  const aboutPrompt = (id) => (id === 'dynamic_rag_industry_about_v1' ? 'Asked: {{industries}}\n{{items}}\nReply {"about": []}' : null);
+  const aiCtx = (u, budget = 10) => ({ clientId: CLIENT, understood: u, ai: { budget, used: 0 } });
+
+  await check('foreignOfStep: a side whose query names only "clothing" -> clothing only; naming both or no query -> both; one industry -> as before', async () => {
+    const u = CL();
+    const a = rw.foreignOfStep(u, { query: 'clothing industry updates', label: 'Clothing industry' }).map((x) => x.name);
+    const b = rw.foreignOfStep(u, { query: 'clothing and aerospace news' }).map((x) => x.name);
+    const c = rw.foreignOfStep(u, null).map((x) => x.name);
+    const d = rw.foreignOfStep(understood(['aerospace'], 'aerospace news'), { query: 'clothing' }).map((x) => x.name);
+    return (a.join() === 'clothing industry' && b.length === 2 && c.length === 2 && d.join() === 'aerospace') || { a, b, c, d };
+  });
+  await check('itemsNamingIndustry with only the side\'s industry: the clothing side keeps no aerospace news -> the industry message for clothing', async () => {
+    const u = CL();
+    const only = rw.foreignOfStep(u, { query: 'clothing industry updates' });
+    const r = rw.itemsNamingIndustry({ items: [valence, ppg] }, u, only);
+    return (r.items.length === 0 && r.industry_absent.join() === 'clothing industry' && r.industry_filtered === true) || r;
+  });
+  await check('must not change: itemsNamingIndustry with 2 arguments keeps news naming ANY of the industries', async () => {
+    const r = rw.itemsNamingIndustry({ items: [valence, ppg, mahajan] }, CL());
+    return (r.items.length === 2 && r.items.includes(valence) && r.items.includes(ppg)) || r.items.map((x) => x.title);
+  });
+  await check('newsAboutIndustry: the AI says the CEO news only names aerospace in passing -> left out, the real aerospace news stays', async () => {
+    rw.usePrompts(aboutPrompt); aiSeen = [];
+    rw.useAi(fakeAi('{"about": [2]}'));
+    const u = CL();
+    const mine = rw.foreignOfStep(u, { query: 'aerospace industry updates' });
+    const ctx = aiCtx(u);
+    const r = await rw.newsAboutIndustry({ items: [valence, ppg, doc] }, ctx, mine);
+    rw.useAi(null); rw.usePrompts(null);
+    return (r.items.length === 2 && r.items.includes(ppg) && r.items.includes(doc) && !r.items.includes(valence) && r.industry_filtered
+      && aiSeen.length === 1 && /Asked: aerospace/.test(aiSeen[0]) && /\[1\] Valence/.test(aiSeen[0]) && !/Annual Report/.test(aiSeen[0]) && ctx.ai.used === 1) || { items: r.items.map((x) => x.title), aiSeen, used: ctx.ai.used };
+  });
+  await check('newsAboutIndustry: every news only names FMCG in passing -> nothing kept, the industry message (slide 19)', async () => {
+    rw.usePrompts(aboutPrompt); rw.useAi(fakeAi('{"about": []}'));
+    const u = fmcg();
+    const mine = rw.foreignOfStep(u, { query: 'FMCG industry news' });
+    const r = await rw.newsAboutIndustry({ items: [mahajan], note: 'n' }, aiCtx(u), mine);
+    rw.useAi(null); rw.usePrompts(null);
+    return (r.items.length === 0 && r.industry_absent.join() === 'FMCG' && r.industry_absent_kind === 'industry' && /in passing/.test(r.note)) || r;
+  });
+  await check('newsAboutIndustry: the AI keeps every news -> the same result object (nothing changes)', async () => {
+    rw.usePrompts(aboutPrompt); rw.useAi(fakeAi('{"about": [1, 2]}'));
+    const u = CL(); const out = { items: [valence, ppg] };
+    const r = await rw.newsAboutIndustry(out, aiCtx(u), rw.foreignOfStep(u, null));
+    rw.useAi(null); rw.usePrompts(null);
+    return r === out || r;
+  });
+  await check('newsAboutIndustry: numbers out of range or written as "[2]" / "item 2" are read safely', async () => {
+    rw.usePrompts(aboutPrompt); rw.useAi(fakeAi('{"about": ["[2]", 9, "item 0"]}'));
+    const u = CL();
+    const r = await rw.newsAboutIndustry({ items: [valence, ppg] }, aiCtx(u), rw.foreignOfStep(u, null));
+    rw.useAi(null); rw.usePrompts(null);
+    return (r.items.length === 1 && r.items[0] === ppg) || r.items.map((x) => x.title);
+  });
+  await check('newsAboutIndustry: prompt missing / AI fails / no AI call left / no AI at all -> nothing changes (a note only)', async () => {
+    const u = CL(); const mine = rw.foreignOfStep(u, null);
+    rw.usePrompts(() => null); rw.useAi(fakeAi('{"about": []}'));
+    const a = await rw.newsAboutIndustry({ items: [valence] }, aiCtx(u), mine);
+    rw.usePrompts(aboutPrompt); rw.useAi(async () => { throw new Error('AI down'); });
+    const b = await rw.newsAboutIndustry({ items: [valence] }, aiCtx(u), mine);
+    rw.useAi(fakeAi('{"about": []}'));
+    const c = await rw.newsAboutIndustry({ items: [valence] }, aiCtx(u, 0), mine);
+    const d = await rw.newsAboutIndustry({ items: [valence] }, { clientId: CLIENT, understood: u }, mine);
+    rw.useAi(null); rw.usePrompts(null);
+    return ([a, b, c].every((r) => r.items.length === 1 && /not done/.test(r.note)) && d.items.length === 1 && !d.note) || { a, b, c, d };
+  });
+  await check('newsAboutIndustry: only the first ' + 12 + ' news are asked; the rest stay as they are', async () => {
+    const many = Array.from({ length: 14 }, (_, k) => ({ module: 'market', source_id: `n${k}`, title: `Aerospace news ${k}`, text: 'aerospace' }));
+    rw.usePrompts(aboutPrompt); aiSeen = []; rw.useAi(fakeAi('{"about": [1]}'));
+    const u = understood(['aerospace'], 'aerospace news');
+    const r = await rw.newsAboutIndustry({ items: many }, aiCtx(u), rw.foreignOfStep(u, null));
+    rw.useAi(null); rw.usePrompts(null);
+    return (r.items.length === 3 && r.items[0] === many[0] && r.items.includes(many[12]) && r.items.includes(many[13]) && !/\[13\]/.test(aiSeen[0])) || r.items.map((x) => x.title);
+  });
+  await check('must not change: no outside industry (the client\'s own "paint industry") -> no AI call, same object', async () => {
+    rw.usePrompts(aboutPrompt); aiSeen = []; rw.useAi(fakeAi('{"about": []}'));
+    const u = understood(['paint industry'], 'future of paint industry');
+    const out = { items: [valence, ppg] };
+    const r = await rw.newsAboutIndustry(out, aiCtx(u), rw.foreignOfStep(u, null));
+    rw.useAi(null); rw.usePrompts(null);
+    return (r === out && aiSeen.length === 0) || r;
+  });
+  await check('withIndustryCheck end to end: clothing side -> industry message; aerospace side -> AI keeps the real aerospace news only', async () => {
+    const data = { ...PAINT_DATA, market_dynamics_signals: [...PAINT_DATA.market_dynamics_signals,
+      { client_id: CLIENT, article_id: 'm7', signal_title: 'PPG expands aerospace coatings plant', summary: 'x' }] };
+    rw.useIndustryCheck(true); rw.usePrompts(aboutPrompt); aiSeen = [];
+    rw.useAi(fakeAi((t) => (/Valence/.test(t.split('\n')[1] || '') ? '{"about": [2]}' : '{"about": [1]}')));
+    const u = CL();
+    rw.useStore(fakeStore(data));
+    const ctx = aiCtx(u);
+    const sideA = await rw.withIndustryCheck({ items: [valence, ppg] }, ctx, { query: 'clothing industry updates', label: 'Clothing industry' });
+    const sideB = await rw.withIndustryCheck({ items: [valence, ppg] }, ctx, { query: 'aerospace industry updates', label: 'Aerospace' });
+    rw.useAi(null); rw.usePrompts(null); rw.useIndustryCheck(null);
+    return (sideA.items.length === 0 && sideA.industry_absent.join() === 'clothing industry' && sideB.items.length === 1 && sideB.items[0] === ppg && aiSeen.length === 1 && /^Asked: aerospace\n/.test(aiSeen[0]))
+      || { a: sideA.items.map((x) => x.title), b: sideB.items.map((x) => x.title), aiSeen: aiSeen.length };
+  });
+  await check('compare: a side emptied by the industry check counts 0 news (not the "14 found" over the limit)', async () => {
+    const removed = { reasons: { 'more than 25 (the best 25 kept)': 14 } };
+    const ctx = { understood: { client: { company_name: 'Asian Paints' } }, results: {
+      S1: { status: 'done', output: { items: [], industry_absent: ['clothing industry'], industry_filtered: true, removed } },
+      S2: { status: 'done', output: { items: [], industry_absent: ['aerospace'], industry_filtered: true, removed } },
+    }, ai: { budget: 5, used: 0 }, job: { ai_calls: 0, ai_problems: [], removed_examples: [], replies: [] } };
+    const r = await rw.compare({ sides: [{ label: 'Clothing industry', ref: 'S1' }, { label: 'Aerospace', ref: 'S2' }] }, ctx);
+    return (r.found.length === 2 && r.found.every((f) => f.count === 0) && r.empty_sides.length === 2 && ctx.ai.used === 0) || r;
+  });
+  await check('must not change: a side NOT touched by the industry check still counts the news over the limit', async () => {
+    const removed = { reasons: { 'more than 25 (the best 25 kept)': 14 } };
+    const ctx = { understood: { client: { company_name: 'Asian Paints' } }, results: {
+      S1: { status: 'done', output: { items: [], removed } }, S2: { status: 'done', output: { items: [], removed } },
+    }, ai: { budget: 5, used: 0 }, job: { ai_calls: 0, ai_problems: [], removed_examples: [], replies: [] } };
+    const r = await rw.compare({ sides: [{ label: 'Berger', ref: 'S1' }, { label: 'Indigo', ref: 'S2' }] }, ctx);
+    return (r.found.length === 2 && r.found.every((f) => f.count === 14)) || r;
+  });
+  await check('wiring: both news searches give the search inputs (its query / label) to the industry check', async () => {
+    const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/runWorkflow'), 'utf8');
+    const a = /withIndustryCheck\(await withSecSources\([\s\S]{0,200}?, ctx, inputs\), ctx\);/.test(src);
+    const b = /structured_search: async \(inputs, ctx\) => withIndustryCheck\(await newestDayInstead\(structuredSearch, inputs, ctx\), ctx, inputs\)/.test(src);
+    return (a && b) || { a, b };
+  });
+  rw.useStore(null);
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

@@ -239,6 +239,9 @@ module.exports = {
     identify_gaps: 'dynamic_rag_job_gaps_v1',
     discover_opportunities: 'dynamic_rag_job_opportunities_v1',
     analyse_risks: 'dynamic_rag_job_risks_v1',
+    // 28 Dec (Govind slides 18 / 19): is each news found really ABOUT the outside industry asked,
+    // or does it only name it in passing? (DI – 4b. Industry Check). Missing or off -> as before.
+    industry_about: 'dynamic_rag_industry_about_v1',
   },
   // letters of a signal's text shown to an AI job (cut at a space). 26 Nov
   // (DB check): 300 cut "store count to 338" to "to 3…" and the AI wrote
@@ -375,6 +378,10 @@ module.exports = {
   // DR_INDUSTRY_CHECK=on (off = exactly as before).
   INDUSTRY_CHECK_ON: /^(on|true|1|yes)$/i.test(String(process.env.DR_INDUSTRY_CHECK || '').trim()),
   INDUSTRY_SUMMARY_MIN: 3,
+  // 28 Dec (Govind slides 18 / 19): the news found for an outside industry are checked by the AI
+  // (one call per search, at most this many news, this many letters of each)
+  INDUSTRY_ABOUT_MAX_ITEMS: 12,
+  INDUSTRY_ABOUT_CHARS: 300,
   // After a news search, at most this many pieces of the client's documents
   // are added to what the AI reads ...
   CUSTOM_MAX_ITEMS: Number(process.env.DR_CUSTOM_MAX_ITEMS) || 5,
