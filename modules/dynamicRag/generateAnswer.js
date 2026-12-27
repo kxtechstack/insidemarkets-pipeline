@@ -753,6 +753,19 @@ function industryGap(run, workflow) {
   if (!outs.length || outs.some((o) => !o || o.items.length || !Array.isArray(o.industry_absent))) return null;
   return { names: [...new Set(outs.flatMap((o) => o.industry_absent))], industry: outs.some((o) => o.industry_absent_kind !== 'topic') };
 }
+// 28 Dec (Sneha): the question asked about an industry that is not the
+// client's own and news about it was found (withIndustryCheck marks the
+// search with outside_industry): a short note says so, first in the notes
+function outsideIndustryNote(run, workflow, understood) {
+  const names = [...new Set(((workflow && workflow.tasks) || []).filter((t) => SEARCHES.includes(t.capability)).flatMap((t) => {
+    const r = run.results && run.results[t.task_id];
+    return r && r.status === 'done' && r.output && r.output.items.length && Array.isArray(r.output.outside_industry) ? r.output.outside_industry : [];
+  }))];
+  if (!names.length) return null;
+  const own = understood && understood.client && understood.client.industry;
+  const named = names.join(', ');
+  return (own ? ANSWER_TEXT.outside_industry.replace('{own}', own) : ANSWER_TEXT.outside_industry_plain).replace('{industry}', named.charAt(0).toUpperCase() + named.slice(1));
+}
 // "More targeted actives" -> "more targeted actives"; "AI ...", "Skims
 // Beauty ...", "Shiseido ..." stay as they are
 function smallFirstLetter(text) {
@@ -1524,8 +1537,10 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // found nothing to report") or our own search words ("No news found for
   // "Tesla quarterly results release date figures""). They stay in
   // answer_details.hidden_limits and check.hidden_limits for the logs.
-  const shownLimits = limits.filter((l) => !INTERNAL_LIMIT.test(String(l)));
-  if (shownLimits.length !== limits.length) check.hidden_limits = [...(check.hidden_limits || []), ...limits.filter((l) => INTERNAL_LIMIT.test(String(l)))];
+  const notInternal = limits.filter((l) => !INTERNAL_LIMIT.test(String(l)));
+  if (notInternal.length !== limits.length) check.hidden_limits = [...(check.hidden_limits || []), ...limits.filter((l) => INTERNAL_LIMIT.test(String(l)))];
+  const outside = nothing ? null : outsideIndustryNote(run, workflow, understood);
+  const shownLimits = outside ? [outside, ...notInternal] : notInternal;
   const answerText = nothing
     ? renderAnswer(summary, [], confidence, shownLimits, [])
     : renderAnswer(summary, sections, confidence, shownLimits, sources);
@@ -1551,7 +1566,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     other_sources: nothing ? [] : otherSources,
     ai_calls: aiCalls, check,
     // 22 Dec (review #11): our own steps / search words, kept out of the shown limits
-    ...(shownLimits.length !== limits.length ? { hidden_limits: limits.filter((l) => !shownLimits.includes(l)) } : {}),
+    ...(notInternal.length !== limits.length ? { hidden_limits: limits.filter((l) => !notInternal.includes(l)) } : {}),
     // 3 Dec: only when a chart was made (else the answer is exactly as before)
     ...(!nothing && charts.length ? { charts } : {}),
   };
@@ -1584,4 +1599,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer };
+  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer };

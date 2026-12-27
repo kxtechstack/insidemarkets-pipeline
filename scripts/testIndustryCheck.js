@@ -443,6 +443,54 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     const b = /structured_search: async \(inputs, ctx\) => withIndustryCheck\(await newestDayInstead\(structuredSearch, inputs, ctx\), ctx, inputs\)/.test(src);
     return (a && b) || { a, b };
   });
+
+  console.log('\n6. 28 Dec (Sneha): a typed slip of the industry, and a note when the industry is outside the client\'s own');
+  await check('typedWithSlip / industryWordsOf: "fisheris" typed -> "fisheries" is checked; exact words as before; short or unlike words never', async () => {
+    const u = understood(['fisheries'], 'Give me updates on fisheris industry');
+    const a = rw.industryWordsOf('fisheries', u);
+    const b = rw.typedWithSlip('automobil', 'automobile') && rw.typedWithSlip('softwear', 'software');
+    const c = !rw.typedWithSlip('plants', 'paints') && !rw.typedWithSlip('auto', 'autos') && !rw.typedWithSlip('mining', 'mining') && !rw.typedWithSlip('cement', 'comment') && !rw.typedWithSlip('fishing', 'fisheries') && !rw.typedWithSlip('lining', 'mining') && !rw.typedWithSlip('softball', 'software');
+    const d = rw.industryWordsOf('consumer goods', understood([], 'goods news')).join() === 'goods';
+    return (a.join() === 'fisheries' && b && c && d) || { a, b, c, d };
+  });
+  await check('"fisheris" with no fisheries news in the data -> the industry is absent (the plain message, not a ship coatings answer)', async () => {
+    const data = { ...PAINT_DATA, policy_signals: [{ client_id: CLIENT, article_id: 'p5', signal_title: 'Jotun hull coatings', summary: 'antifouling demand in coastal and fisheries markets' }] };
+    const r = await rw.industryAbsent(ctxFor(understood(['fisheries'], 'Give me updates on fisheris industry'), fakeStore(data)));
+    return (r && r.names.join() === 'fisheries' && r.industry === true) || r;
+  });
+  await check('withIndustryCheck: news kept about an outside industry -> marked outside_industry; own industry or nothing kept -> not marked', async () => {
+    const data = { ...PAINT_DATA, market_dynamics_signals: [...PAINT_DATA.market_dynamics_signals, { client_id: CLIENT, article_id: 'm8', signal_title: 'PPG expands aerospace coatings plant', summary: 'x' }] };
+    rw.useIndustryCheck(true); rw.usePrompts(aboutPrompt); rw.useAi(fakeAi('{"about": [1]}'));
+    rw.useStore(fakeStore(data));
+    const u = understood(['aerospace'], 'aerospace industry updates');
+    const a = await rw.withIndustryCheck({ items: [ppg] }, aiCtx(u), { query: 'aerospace industry updates' });
+    rw.useAi(fakeAi('{"about": []}'));
+    const u2 = understood(['aerospace'], 'aerospace industry news');
+    const b = await rw.withIndustryCheck({ items: [valence] }, aiCtx(u2), { query: 'aerospace industry news' });
+    const u3 = understood(['paint industry'], 'future of paint industry');
+    const out3 = { items: [ppg] };
+    const c = await rw.withIndustryCheck(out3, aiCtx(u3), { query: 'future of paint industry' });
+    rw.useAi(null); rw.usePrompts(null); rw.useIndustryCheck(null);
+    return ((a.outside_industry || []).join() === 'aerospace' && a.items.length === 1 && !b.outside_industry && b.items.length === 0 && c === out3 && !c.outside_industry)
+      || { a: a.outside_industry, b: b.outside_industry, bItems: b.items.length, cSame: c === out3 };
+  });
+  const wf2 = { tasks: [{ task_id: 'T1', capability: 'retrieve_data', inputs: {} }, { task_id: 'T2', capability: 'retrieve_data', inputs: {} }, { task_id: 'T3', capability: 'extract_facts', inputs: {} }] };
+  const run2 = (o1, o2) => ({ results: { T1: { status: 'done', output: o1 }, T2: { status: 'done', output: o2 }, T3: { status: 'done', output: { findings: [] } } } });
+  await check('outsideIndustryNote: names the outside industries with news found and the client industry', async () => {
+    const n = ga.outsideIndustryNote(run2({ items: [ppg], outside_industry: ['aerospace'] }, { items: [], industry_absent: ['clothing industry'] }), wf2, understood(['aerospace', 'clothing industry'], 'q'));
+    return n === ANSWER_TEXT.outside_industry.replace('{own}', 'Paints & Coatings').replace('{industry}', 'Aerospace') || n;
+  });
+  await check('outsideIndustryNote: no outside industry, or its search kept nothing -> no note; no client industry -> the plain note', async () => {
+    const a = ga.outsideIndustryNote(run2({ items: [ppg] }, { items: [] }), wf2, understood([], 'q'));
+    const b = ga.outsideIndustryNote(run2({ items: [], outside_industry: ['aerospace'] }, { items: [] }), wf2, understood([], 'q'));
+    const c = ga.outsideIndustryNote(run2({ items: [ppg], outside_industry: ['shipbuilding'] }, { items: [ppg], outside_industry: ['shipbuilding'] }), wf2, { client: {} });
+    return (a === null && b === null && c === ANSWER_TEXT.outside_industry_plain.replace('{industry}', 'Shipbuilding')) || { a, b, c };
+  });
+  await check('wiring: the note goes first in the shown notes, only when an answer is written (never with "nothing found")', async () => {
+    const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');
+    return (/const outside = nothing \? null : outsideIndustryNote\(run, workflow, understood\);\s*const shownLimits = outside \? \[outside, \.\.\.notInternal\] : notInternal;/.test(src)) || 'not wired';
+  });
+
   rw.useStore(null);
 
   console.log(`\n${pass} passed, ${fail} failed`);

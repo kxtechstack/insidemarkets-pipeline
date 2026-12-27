@@ -293,6 +293,10 @@ module.exports = {
     // 21 Dec: the industry asked is the subject of no news in the data
     nothing_on_industry: 'I could not find news about {industry} in your data. Your news covers the {own} industry, so I am not giving an answer that the news does not support.',
     nothing_on_industry_plain: 'I could not find news about {industry} in your data, so I am not giving an answer that the news does not support.',
+    // 28 Dec (Sneha: "if it is outside the industry we have to give a small note"): an industry asked
+    // that is not the client's own, with news found about it
+    outside_industry: '{industry} is outside your {own} industry, so this answer uses only the news in your data that is about it.',
+    outside_industry_plain: '{industry} is outside your industry, so this answer uses only the news in your data that is about it.',
     list_intro: 'Here are the {n} news items from your data that match the question, with their sources.',
     list_intro_one: 'Here is the 1 news item from your data that matches the question, with its source.',
     // the AI points did not pass the checks, but news naming the company was found

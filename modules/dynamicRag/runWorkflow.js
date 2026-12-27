@@ -1457,11 +1457,25 @@ function industryWordRegex(w) {
   const stem = w.length > 4 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w;
   return `(^|[^a-z0-9])(${stem.replace(/[^a-z0-9]/g, '')})(s|es)?([^a-z0-9]|$)`;
 }
+// 28 Dec (Sneha's test, "Give me updates on fisheris industry": the question
+// step wrote the industry as "fisheries", the user typed "fisheris", so the
+// word was not "typed" and the industry was never checked; the answer was
+// about ship coatings): a word of the industry also counts as typed when the
+// user typed it with a small slip (5+ letters, the same first 2 letters, 1
+// letter different, 2 for a word of 8+ letters)
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+const typedWithSlip = (t, w) => t.length >= 5 && w.length >= 5 && t !== w && t.slice(0, 2) === w.slice(0, 2)
+  && Math.abs(t.length - w.length) <= 2 && editDistance(t, w) <= (w.length >= 8 ? 2 : 1);
 function industryWordsOf(industry, u) {
   const typed = plain((u && (u.question_typed || u.question_text)) || '').split(' ');
   const own = plain((u && u.client && u.client.company_name) || '').split(' ');
   return [...new Set(plain(industry).split(' ').filter((w) => w.length >= 3 && /[a-z]/.test(w)
-    && !INDUSTRY_KIND_WORDS.has(w) && !own.includes(w) && !PLACES[standardPlace(w)] && typed.includes(w)))];
+    && !INDUSTRY_KIND_WORDS.has(w) && !own.includes(w) && !PLACES[standardPlace(w)] && (typed.includes(w) || typed.some((t) => typedWithSlip(t, w)))))];
 }
 // 21 Dec (Sneha: "not just industry, also something which is not available
 // in the data, even in the paint industry"): the same check for the PRODUCTS
@@ -1656,7 +1670,9 @@ async function withIndustryCheck(out, ctx, inputs = null) {
   const absent = await industryAbsent(ctx);
   if (!absent) {
     const mine = foreignOfStep(ctx.understood, inputs);
-    return newsAboutIndustry(itemsNamingIndustry(out, ctx.understood, mine), ctx, mine);
+    const r = await newsAboutIndustry(itemsNamingIndustry(out, ctx.understood, mine), ctx, mine);
+    // 28 Dec: news found about an industry that is not the client's own -> the answer adds a short note
+    return mine.length && r.items.length ? { ...r, outside_industry: mine.map((x) => x.name) } : r;
   }
   const rx = new RegExp(absent.words.map(industryWordRegex).join('|'), 'i');
   // only a client document whose title / heading names the industry stays
@@ -3967,7 +3983,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 
 module.exports = {
   companyInData, namesYearOf, newestDayInstead,
-  runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
