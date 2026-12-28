@@ -491,6 +491,58 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
     return (/const outside = nothing \? null : outsideIndustryNote\(run, workflow, understood\);\s*const shownLimits = outside \? \[outside, \.\.\.notInternal\] : notInternal;/.test(src)) || 'not wired';
   });
 
+
+  console.log('\n7. 28 Dec (Sneha, "Any updates on the shipbuilding industry?"): an industry no title names -> the AI reads the news found by meaning');
+  const swan = { module: 'opportunities', source_id: 'o1', title: 'SDHI wins order for four cargo ships', text: 'Swan Defence will build four 9,000 DWT vessels for Wilson ASA.' };
+  const cochin = { module: 'opportunities', source_id: 'o2', title: 'Cochin Shipyard signs LOI for six containerships', text: 'Six 1,700 TEU dual-fuel LNG ships for CMA CGM.' };
+  const paintNews = { module: 'market', source_id: 'm9', title: 'Berger Paints raises prices', text: 'Decorative paint prices up 3%.' };
+  const shipDoc = { module: 'custom', source_id: 'd2', title: 'Annual Report · Marine coatings · page 4', text: 'shipbuilding demand' };
+  const shipDoc2 = { module: 'custom', source_id: 'd3', title: 'Annual Report · Shipbuilding outlook · page 7', text: 'x' };
+  const SB = () => understood(['shipbuilding'], 'Any updates on the shipbuilding industry?');
+  await check('absent industry + the AI says 2 of the news are about it -> those 2 kept (+ a document titled with it), marked outside_industry', async () => {
+    rw.useIndustryCheck(true); rw.usePrompts(aboutPrompt); aiSeen = []; rw.useAi(fakeAi('{"about": [1, 2]}'));
+    const ctx = { ...ctxFor(SB(), fakeStore(PAINT_DATA)), ai: { budget: 10, used: 0 } };
+    const r = await rw.withIndustryCheck({ items: [swan, cochin, paintNews, shipDoc, shipDoc2] }, ctx, { query: 'shipbuilding industry updates' });
+    rw.useAi(null); rw.usePrompts(null); rw.useIndustryCheck(null);
+    return (r.items.length === 3 && r.items[0] === swan && r.items[1] === cochin && r.items[2] === shipDoc2 && (r.outside_industry || []).join() === 'shipbuilding'
+      && !r.industry_absent && /read by the AI/.test(r.note) && aiSeen.length === 1 && !/Annual Report/.test(aiSeen[0])) || { items: r.items.map((x) => x.title), r };
+  });
+  await check('absent industry + the AI finds none about it -> exactly the "no news" result as before, the note says the AI read them', async () => {
+    rw.useIndustryCheck(true); rw.usePrompts(aboutPrompt); rw.useAi(fakeAi('{"about": []}'));
+    const u = understood(['FMCG'], 'What is the latest news on FMCG industry in India?');
+    const ctx = { ...ctxFor(u, fakeStore(PAINT_DATA)), ai: { budget: 10, used: 0 } };
+    const r = await rw.withIndustryCheck({ items: [paintNews] }, ctx, { query: 'FMCG industry news' });
+    rw.useAi(null); rw.usePrompts(null); rw.useIndustryCheck(null);
+    return (r.items.length === 0 && r.industry_absent.join() === 'FMCG' && r.industry_absent_kind === 'industry' && /the AI check found none of the 1 about it/.test(r.note) && !r.outside_industry) || r;
+  });
+  await check('must not change: absent industry and NO AI (prompt off / no AI) -> the same result as before, word for word', async () => {
+    rw.useIndustryCheck(true);
+    const u1 = SB();
+    const before = await rw.withIndustryCheck({ items: [swan, cochin, shipDoc2] }, ctxFor(u1, fakeStore(PAINT_DATA)), { query: 'shipbuilding industry updates' });
+    rw.usePrompts(() => null); rw.useAi(fakeAi('{"about": [1]}'));
+    const u2 = SB();
+    const off = await rw.withIndustryCheck({ items: [swan, cochin, shipDoc2] }, { ...ctxFor(u2, fakeStore(PAINT_DATA)), ai: { budget: 10, used: 0 } }, { query: 'shipbuilding industry updates' });
+    rw.useAi(null); rw.usePrompts(null); rw.useIndustryCheck(null);
+    const same = (r) => r.items.length === 1 && r.items[0] === shipDoc2 && r.industry_absent.join() === 'shipbuilding' && !r.outside_industry && !/AI check/.test(r.note);
+    return (same(before) && same(off)) || { before, off };
+  });
+  await check('must not change: an absent WORD that is not an industry (a product / special word) -> no AI call, as before', async () => {
+    rw.useIndustryCheck(true); rw.usePrompts(aboutPrompt); aiSeen = []; rw.useAi(fakeAi('{"about": [1]}'));
+    const u = { question_typed: 'graphene paint launches', question_text: 'graphene paint launches', industries: [], products: ['graphene paint'], client: { company_name: 'Asian Paints', industry: 'Paints & Coatings' } };
+    const ctx = { ...ctxFor(u, fakeStore(PAINT_DATA)), ai: { budget: 10, used: 0 } };
+    const r = await rw.withIndustryCheck({ items: [paintNews] }, ctx, { query: 'graphene paint launches' });
+    rw.useAi(null); rw.usePrompts(null); rw.useIndustryCheck(null);
+    return (aiSeen.length === 0 && r.items.length === 0 && Array.isArray(r.industry_absent)) || { aiSeen: aiSeen.length, r };
+  });
+  await check('absent industry: only the first 12 news are read; the ones after are left out (never checked)', async () => {
+    const many = Array.from({ length: 15 }, (_, k) => ({ module: 'opportunities', source_id: `s${k}`, title: `Ship order ${k}`, text: 'vessels' }));
+    rw.useIndustryCheck(true); rw.usePrompts(aboutPrompt); aiSeen = []; rw.useAi(fakeAi('{"about": [1, 12]}'));
+    const ctx = { ...ctxFor(SB(), fakeStore(PAINT_DATA)), ai: { budget: 10, used: 0 } };
+    const r = await rw.withIndustryCheck({ items: many }, ctx, { query: 'shipbuilding industry updates' });
+    rw.useAi(null); rw.usePrompts(null); rw.useIndustryCheck(null);
+    return (r.items.length === 2 && r.items[0] === many[0] && r.items[1] === many[11] && !/\[13\]/.test(aiSeen[0])) || r.items.map((x) => x.title);
+  });
+
   rw.useStore(null);
 
   console.log(`\n${pass} passed, ${fail} failed`);

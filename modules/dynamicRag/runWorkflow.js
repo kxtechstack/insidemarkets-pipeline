@@ -1639,22 +1639,29 @@ function itemsNamingIndustry(out, u, only = null) {
 // product, market, deal or rule in it). None left -> the answer says the data
 // has no news about it. The prompt missing or off, no AI call left, a failed
 // reply, or the client's own industry: nothing changes.
+// the AI reads the first news (at most INDUSTRY_ABOUT_MAX_ITEMS) and says which
+// are about the industry: { asked, yes: Set of those news } or { failed: why }
+async function askAboutIndustry(news, ctx, foreign) {
+  if (!ctx.ai) return { failed: 'no AI for this search' };
+  const asked = news.slice(0, INDUSTRY_ABOUT_MAX_ITEMS);
+  const list = asked.map((it, k) => `[${k + 1}] ${cut(it.title, 200)}. ${cut(it.text || '', INDUSTRY_ABOUT_CHARS)}`).join('\n');
+  try {
+    const aiCtx = { ...ctx, job: { ai_calls: 0, ai_problems: [], removed_examples: [], replies: [] } };
+    const reply = await askAi('industry_about', { industries: foreign.map((x) => x.name).join(', '), items: list }, aiCtx, needsList('about'), 200);
+    const nums = new Set(reply.about.map((x) => Number(String(x).replace(/[^0-9]/g, ''))).filter((k) => k >= 1 && k <= asked.length));
+    return { asked, yes: new Set(asked.filter((it, k) => nums.has(k + 1))) };
+  } catch (e) {
+    return { failed: cut(e.message, 120) };
+  }
+}
 async function newsAboutIndustry(out, ctx, foreign) {
   if (!foreign.length || !out || !Array.isArray(out.items) || !out.items.length || !ctx.ai) return out;
   const news = out.items.filter((it) => it.module !== 'custom');
   if (!news.length) return out;
-  const asked = news.slice(0, INDUSTRY_ABOUT_MAX_ITEMS);
-  const list = asked.map((it, k) => `[${k + 1}] ${cut(it.title, 200)}. ${cut(it.text || '', INDUSTRY_ABOUT_CHARS)}`).join('\n');
   const names = foreign.map((x) => x.name);
-  let reply;
-  try {
-    const aiCtx = { ...ctx, job: { ai_calls: 0, ai_problems: [], removed_examples: [], replies: [] } };
-    reply = await askAi('industry_about', { industries: names.join(', '), items: list }, aiCtx, needsList('about'), 200);
-  } catch (e) {
-    return { ...out, note: [out.note, `industry check by the AI not done (${cut(e.message, 120)})`].filter(Boolean).join('; ') };
-  }
-  const yes = new Set(reply.about.map((x) => Number(String(x).replace(/[^0-9]/g, ''))).filter((k) => k >= 1 && k <= asked.length));
-  const drop = new Set(asked.filter((it, k) => !yes.has(k + 1)));
+  const verdict = await askAboutIndustry(news, ctx, foreign);
+  if (verdict.failed) return { ...out, note: [out.note, `industry check by the AI not done (${verdict.failed})`].filter(Boolean).join('; ') };
+  const drop = new Set(verdict.asked.filter((it) => !verdict.yes.has(it)));
   if (!drop.size) return out;
   const kept = out.items.filter((it) => !drop.has(it));
   if (!kept.length) {
@@ -1677,7 +1684,24 @@ async function withIndustryCheck(out, ctx, inputs = null) {
   const rx = new RegExp(absent.words.map(industryWordRegex).join('|'), 'i');
   // only a client document whose title / heading names the industry stays
   const kept = out.items.filter((it) => it.module === 'custom' && rx.test(plain(it.title)));
-  const note = `${absent.names.join(', ')}: the subject of no news in your data (no title names it${absent.industry ? `, and fewer than ${INDUSTRY_SUMMARY_MIN} summaries` : ', and no summary'}), so ${out.items.length - kept.length} news found only by closeness of meaning were left out`;
+  // 28 Dec (Sneha's test, "Any updates on the shipbuilding industry?": "no
+  // news about shipbuilding", but the data has the Swan Defence cargo ships
+  // and Cochin Shipyard containerships orders; their titles say "cargo
+  // ships", "containerships", never the word "shipbuilding"): for an
+  // INDUSTRY no title names, the news found by meaning are read by the AI
+  // (DI – 4b. Industry Check) before they are left out; the news really about
+  // it stay (with the outside-industry note). The AI finds none, or cannot be
+  // asked (prompt off, no AI call left, a failed reply): exactly as before.
+  const mine = absent.industry ? foreignOfStep(ctx.understood, inputs) : [];
+  const news = out.items.filter((it) => it.module !== 'custom');
+  const verdict = mine.length && news.length ? await askAboutIndustry(news, ctx, mine) : null;
+  if (verdict && !verdict.failed && verdict.yes.size) {
+    const items = out.items.filter((it) => kept.includes(it) || verdict.yes.has(it));
+    const note = `${absent.names.join(', ')}: no title names it, so the ${verdict.asked.length} news found by meaning were read by the AI (the industry check): ${verdict.yes.size} are about it`;
+    return { ...out, items, industry_filtered: true, outside_industry: mine.map((x) => x.name), note: [out.note, note].filter(Boolean).join('; ') };
+  }
+  const read = verdict && !verdict.failed ? ` (the AI check found none of the ${verdict.asked.length} about it)` : '';
+  const note = `${absent.names.join(', ')}: the subject of no news in your data (no title names it${absent.industry ? `, and fewer than ${INDUSTRY_SUMMARY_MIN} summaries` : ', and no summary'}), so ${out.items.length - kept.length} news found only by closeness of meaning were left out${read}`;
   return { ...out, items: kept, industry_absent: absent.names, industry_absent_kind: absent.industry ? 'industry' : 'topic', industry_filtered: true, note: [out.note, note].filter(Boolean).join('; ') };
 }
 
@@ -3983,7 +4007,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 
 module.exports = {
   companyInData, namesYearOf, newestDayInstead,
-  runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, askAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
