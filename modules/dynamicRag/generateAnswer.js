@@ -1539,14 +1539,18 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // answer_details.hidden_limits and check.hidden_limits for the logs.
   const notInternal = limits.filter((l) => !INTERNAL_LIMIT.test(String(l)));
   if (notInternal.length !== limits.length) check.hidden_limits = [...(check.hidden_limits || []), ...limits.filter((l) => INTERNAL_LIMIT.test(String(l)))];
+  // 28 Dec (Sneha, dashboard: the note stood under "Not found or not done:",
+  // as if something failed): the outside-industry note is a line of its own
+  // under the short answer, never a limit
   const outside = nothing ? null : outsideIndustryNote(run, workflow, understood);
-  const shownLimits = outside ? [outside, ...notInternal] : notInternal;
+  const shownLimits = notInternal;
+  const withNote = (s) => (outside ? `${s}\n\n_${outside}_` : s);
   const answerText = nothing
     ? renderAnswer(summary, [], confidence, shownLimits, [])
-    : renderAnswer(summary, sections, confidence, shownLimits, sources);
+    : renderAnswer(withNote(summary), sections, confidence, shownLimits, sources);
   // the answer for the screen: no Sources block, and every source number a
   // link the screen opens as that signal ("[2]" -> "[[2]](#source-2)")
-  const body = (nothing ? answerText : renderAnswer(screenSummary, screenSections, confidence, shownLimits, keySources, false))
+  const body = (nothing ? answerText : renderAnswer(withNote(screenSummary), screenSections, confidence, shownLimits, keySources, false))
     .replace(/\[(\d+)\](?!\()/g, (m, n) => (keySources.some((x) => x.n === Number(n)) ? `[[${n}]](#source-${n})` : m));
   // 3 Dec: each chart drawn as a PNG picture (base64) for the reply; the
   // drawing tools are loaded only when there is a chart (never otherwise)
@@ -1563,6 +1567,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   const out = {
     status, answer_text: answerText, body, summary, summary_by: summaryBy,
     sections: nothing ? [] : sections, confidence, limits: shownLimits, sources: nothing ? [] : keySources,
+    ...(outside ? { outside_industry_note: outside } : {}),
     other_sources: nothing ? [] : otherSources,
     ai_calls: aiCalls, check,
     // 22 Dec (review #11): our own steps / search words, kept out of the shown limits

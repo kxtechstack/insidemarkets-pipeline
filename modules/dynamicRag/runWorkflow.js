@@ -1671,13 +1671,32 @@ async function newsAboutIndustry(out, ctx, foreign) {
   const note = `${names.join(', ')}: ${drop.size} news found that only name it in passing were left out (the AI check)`;
   return { ...out, items: kept, industry_filtered: true, note: [out.note, note].filter(Boolean).join('; ') };
 }
+// none of the news found names the industry (named: that result, with no
+// news): the AI reads the news found by meaning; those about it are kept
+async function meaningNewsAbout(out, named, ctx, mine) {
+  const news = out.items.filter((it) => it.module !== 'custom');
+  const verdict = news.length ? await askAboutIndustry(news, ctx, mine) : null;
+  if (!verdict || verdict.failed) return named;
+  if (!verdict.yes.size) return { ...named, note: `${named.note} (the AI check found none of the ${verdict.asked.length} about it)` };
+  const note = `${mine.map((x) => x.name).join(', ')}: no news found names it, so the ${verdict.asked.length} news found by meaning were read by the AI (the industry check): ${verdict.yes.size} are about it`;
+  return { ...out, items: out.items.filter((it) => verdict.yes.has(it)), industry_filtered: true, note: [out.note, note].filter(Boolean).join('; ') };
+}
 async function withIndustryCheck(out, ctx, inputs = null) {
   const on = industryOn === null ? INDUSTRY_CHECK_ON : industryOn;
   if (!on || !out || !Array.isArray(out.items)) return out;
   const absent = await industryAbsent(ctx);
   if (!absent) {
     const mine = foreignOfStep(ctx.understood, inputs);
-    const r = await newsAboutIndustry(itemsNamingIndustry(out, ctx.understood, mine), ctx, mine);
+    const named = itemsNamingIndustry(out, ctx.understood, mine);
+    // 28 Dec (Sneha, "What are updates on automobile industry in India?":
+    // "automobile" is in the data, but none of the 25 news this search found
+    // names it; they say "automotive", "electric buses"): when NONE of the news
+    // found names the industry, the AI reads them first (as for an industry
+    // in no news at all, below). Some news name it, or the AI cannot be
+    // asked: exactly as before.
+    const r = mine.length && out.items.length && !named.items.length
+      ? await meaningNewsAbout(out, named, ctx, mine)
+      : await newsAboutIndustry(named, ctx, mine);
     // 28 Dec: news found about an industry that is not the client's own -> the answer adds a short note
     return mine.length && r.items.length ? { ...r, outside_industry: mine.map((x) => x.name) } : r;
   }
@@ -2832,9 +2851,13 @@ const aiTitleOf = (it) => (it.module === 'custom' && it.document
   : it.module === 'sec' && it.sec && it.sec.kind === 'text' ? [it.title, it.sec.section_name].filter(Boolean).join(' · ')
     : it.title);
 const textCharsOf = (it) => (it.module === 'custom' ? (it.document && it.document.read_on ? CUSTOM_JOINED_CHARS : CUSTOM_ITEM_CHARS) : it.module === 'sec' ? SEC_ITEM_CHARS : AI_ITEM_CHARS);
+// 28 Dec (Govind slide 21, "What is peer documents"): every uploaded
+// document was called "client's own document", also another company's
+// annual report (JSW Dulux, Nerolac), so the AI named them "peer documents".
+// It is now "uploaded document": the AI names it by its own title.
 function itemLine(code, it) {
   const where = it.countries && it.countries.length ? it.countries.join(', ')
-    : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? "client's own document" : it.module === 'sec' ? 'SEC filing (US-listed company)'
+    : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? 'uploaded document' : it.module === 'sec' ? 'SEC filing (US-listed company)'
       : it.module === 'opportunities' ? 'country not known' : 'Global');
   // 19 Dec: what a Find Opportunities company is, said in the label (not in the
   // news text, where the answer repeated it as a fact: "The item says Tata
@@ -4007,7 +4030,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 
 module.exports = {
   companyInData, namesYearOf, newestDayInstead,
-  runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, askAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
+  runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, meaningNewsAbout, askAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,

@@ -6608,11 +6608,11 @@ async function testCustomInChat() {
     const tasks = [...twoSearches, { task_id: 'T3', capability: 'extract_facts', inputs: { evidence: ['T1.output', 'T2.output'], what_to_find: ['rules'] }, depends_on: ['T1', 'T2'] }];
     const on = await go({ on: true, hits: low, tasks, storeOpts: { filler: 40 } });
     const lines = prompt.split('\n').filter((l) => /^\[S\d+\]/.test(l));
-    const docLines = lines.filter((l) => l.includes("client's own document"));
+    const docLines = lines.filter((l) => l.includes('uploaded document'));
     const promptOn = prompt;
     const off = await go({ on: false, tasks, storeOpts: { filler: 40 } });
     const newsOff = prompt.split('\n').filter((l) => /^\[S\d+\]/.test(l));
-    const newsOn = lines.filter((l) => !l.includes("client's own document"));
+    const newsOn = lines.filter((l) => !l.includes('uploaded document'));
     return (docLines.length === 3 && newsOn.length >= 20 && newsOn.length === newsOff.length &&
       newsOn.map((l) => l.replace(/^\[S\d+\] /, '')).join('|') === newsOff.map((l) => l.replace(/^\[S\d+\] /, '')).join('|') && on.results.T3.status === 'done') ||
       { docs: docLines.length, newsOn: newsOn.length, newsOff: newsOff.length, sample: promptOn.slice(0, 300) };
@@ -6626,8 +6626,8 @@ async function testCustomInChat() {
     const tasks = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'expected capital expenditures', modules: MODS, date_from: '2022-01-01', date_to: '2022-12-31' }, depends_on: [] },
       { task_id: 'T2', capability: 'extract_facts', inputs: { evidence: ['T1.output'], what_to_find: ['capex'] }, depends_on: ['T1'] }];
     const out = await go({ on: true, hits: [long], tasks });
-    const line = prompt.split('\n').find((l) => l.includes("client's own document")) || '';
-    const newsCut = prompt.split('\n').filter((l) => /^\[S\d+\]/.test(l) && !l.includes("client's own document")).every((l) => l.length < 1000);
+    const line = prompt.split('\n').find((l) => l.includes('uploaded document')) || '';
+    const newsCut = prompt.split('\n').filter((l) => /^\[S\d+\]/.test(l) && !l.includes('uploaded document')).every((l) => l.length < 1000);
     return (filler.length > 600 && docs(out).length === 1 && /2022 capital expenditures to be in the range of \$29-34 billion/.test(line) && newsCut) ||
       { kept: docs(out).length, note: out.results.T1.output.note, line: line.slice(-160) };
   });
