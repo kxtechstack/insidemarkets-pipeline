@@ -471,7 +471,7 @@ function buildSections(run, workflow, book) {
         rows.push({ point: ANSWER_TEXT.compare_count_point, by_code: true, cells: sides.map((s) => {
           const f = byLabel.get(s);
           if (!f) return { text: '', sources: [] };
-          return { text: `${f.count} news ${f.count === 1 ? 'item' : 'items'} found`, sources: book.nums(f.sources || []) };
+          return { text: `${f.count} ${f.count === 1 ? 'item' : 'items'} found`, sources: book.nums(f.sources || []) };
         }) });
       }
       const differences = (o.differences || []).map((d) => ({ text: d.text, kind: d.kind || 'interpretation', sources: book.nums(d.sources) })).filter((d) => d.sources.length);
@@ -661,7 +661,7 @@ function limitsOf(run, evidence) {
     m = l.match(/^no news found for (.+?)( \(comparison side\))?$/);
     // (4 Dec: a heading says "Nothing found in your data": news, documents and 10-Ks)
     // ("Five Forces: Buyer power" -> "Buyer power": the framework name before the colon)
-    if (m) { out.push(m[2] ? `No news found for ${m[1].replace(/^\w+: /, '')} (one side of the comparison)` : `Nothing found in your data for ${m[1].replace(/^[\w ]{1,20}: /, '')}`); continue; }
+    if (m) { out.push(m[2] ? `Our intelligence has nothing on ${m[1].replace(/^\w+: /, '')} (one side of the comparison)` : `Nothing found in our intelligence for ${m[1].replace(/^[\w ]{1,20}: /, '')}`); continue; }
     out.push(l);
   }
   // 23 Dec: a one-day search moved to the newest day with news (said first, once)

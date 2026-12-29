@@ -6797,7 +6797,7 @@ async function testStep9Ai() {
     return (hs.filter((h) => h === 'Regulatory and legal').length === 5 && hs.indexOf('Market and competition') > hs.lastIndexOf('Regulatory and legal') && hs[hs.length - 1] === 'Geopolitical'
       && o.removed.reasons['more than 5 risks under one heading'] === 1
       && J(o.quiet_headings) === J(['Operations and supply chain', 'Financial', 'Technology and cyber', 'Reputation and ESG'])
-      && /no risks found in your data for: Operations and supply chain, Financial, Technology and cyber, Reputation and ESG/.test(lim)
+      && /no risks found in our intelligence for: Operations and supply chain, Financial, Technology and cyber, Reputation and ESG/.test(lim)
       && flat.findings.length === 1 && !flat.findings[0].heading && !('quiet_headings' in flat)) || { hs, removed: o.removed, quiet: o.quiet_headings, lim, flat };
   });
   await check('Risk heading names (4 Dec): fixed names matched by their words ("Cyber" -> "Technology and cyber", "supply chain risk" -> "Operations and supply chain", "ESG" -> "Reputation and ESG", "financial risks" -> "Financial"); an own name is kept short and clean; none -> no heading', async () => {
@@ -7084,7 +7084,7 @@ async function testStep9Ai() {
       job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Saudi Arabia', ref: 'T2.output' }] }, ['T1', 'T2'])]);
     const r = out.results.T3;
     // (25 Nov: a comparison the AI could not write shows each side's main news, by code)
-    return (r.status === 'done' && r.output.made_by === 'code' && r.output.rows.length === 1 && r.output.rows[0].point === 'main news found' &&
+    return (r.status === 'done' && r.output.made_by === 'code' && r.output.rows.length === 1 && r.output.rows[0].point === 'main items found' &&
       r.output.rows[0].cells['United Arab Emirates'].sources.length >= 1 && r.ai_calls === 2 && (r.ai_problems || []).length === 2 && /letters\)/.test(r.ai_problems[0]) &&
       /shown side by side/.test(r.output.note)) || r;
   });
@@ -7097,7 +7097,7 @@ async function testStep9Ai() {
     const good = await go([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Saudi Arabia'] }), sidesJob]);
     const b = bad.results.T3.output;
     const g = good.results.T3.output;
-    return (b.made_by === 'code' && b.rows.length === 1 && b.rows[0].point === 'main news found' && b.rows[0].cells['United Arab Emirates'].sources.length >= 1 &&
+    return (b.made_by === 'code' && b.rows.length === 1 && b.rows[0].point === 'main items found' && b.rows[0].cells['United Arab Emirates'].sources.length >= 1 &&
       /no row of the AI comparison passed the checks/.test(b.note) && bad.results.T3.ai_calls === 1 &&
       g.made_by !== 'code' && g.rows.length === 1 && g.rows[0].point === 'rules') || { b, g };
   });
@@ -7395,8 +7395,8 @@ async function testStep10() {
     const md = answerer.renderAnswer('Two risks stand out [1].', sections, { label: 'Good evidence' }, [], [], false);
     const lims = answerer.limitsOf({ results: {} }, { limitations: ['no news found for Five Forces: Buyer power', 'no news found for Lancôme (comparison side)'] });
     return (/\*\*Regulatory and legal\*\*\n\n- \[Medium\] Paraben ban raises costs — products must change/.test(md) && md.indexOf('**Regulatory and legal**') < md.indexOf('**Market and competition**')
-      && /\*\*Supplier power\*\*\n\n- Nothing found in your data for this\./.test(md)
-      && lims.includes('Nothing found in your data for Buyer power') && lims.includes('No news found for Lancôme (one side of the comparison)')) || { md, lims };
+      && /\*\*Supplier power\*\*\n\n- Nothing found in our intelligence for this\./.test(md)
+      && lims.includes('Nothing found in our intelligence for Buyer power') && lims.includes('Our intelligence has nothing on Lancôme (one side of the comparison)')) || { md, lims };
   });
   const saved = [];
   let saveFails = false;
@@ -7433,25 +7433,25 @@ async function testStep10() {
   await check('Nothing found -> NO AI call; the answer says plainly nothing was found and what was searched; no sources; saved as the reply', async () => {
     replies = {};
     const { a, answerCalls } = await answerFor([search('T1', { companies: ['Dior'] }), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
-    return (a.status === 'nothing_found' && answerCalls === 0 && /could not find news/.test(a.answer_text) && allLimits(a).some((l) => /No news found for "cosmetics rules"/.test(l)) && !/No news found for/.test(a.answer_text) &&
+    return (a.status === 'nothing_found' && answerCalls === 0 && /does not cover this question/.test(a.answer_text) && allLimits(a).some((l) => /No news found for "cosmetics rules"/.test(l)) && !/No news found for/.test(a.answer_text) &&
       a.sources.length === 0 && a.confidence.level === 'not_enough' && saved.length === 1 && saved[0].role === 'assistant' && saved[0].payload.status === 'nothing_found') || a;
   });
   await check('Nothing found because the dates asked are after the newest news -> "Your data has no news from 23 Nov 2026 to 26 Nov 2026. The newest news in your data is from 1 May 2025 …" (no AI call); nothing found without dates keeps the old text (must not change)', async () => {
     replies = {};
     const { a, answerCalls } = await answerFor([search('T1', { date_from: '2026-11-23', date_to: '2026-11-26' }), job('T2', 'validate_evidence', { findings: ['T1.output'] }, ['T1'])]);
     const { a: b } = await answerFor([search('T1', { companies: ['Dior'] }), job('T2', 'validate_evidence', { findings: ['T1.output'] }, ['T1'])]);
-    return (a.status === 'nothing_found' && answerCalls === 0 && /^Your data has no news from 23 Nov 2026 to 26 Nov 2026\. The newest news in your data is from 1 May 2025/.test(a.answer_text) &&
-      /^I could not find news/.test(b.answer_text)) || { a: a.answer_text, b: b.answer_text };
+    return (a.status === 'nothing_found' && answerCalls === 0 && /^Our intelligence has nothing from 23 Nov 2026 to 26 Nov 2026\. The newest is from 1 May 2025/.test(a.answer_text) &&
+      /^Our intelligence does not cover this question/.test(b.answer_text)) || { a: a.answer_text, b: b.answer_text };
   });
   await check('The searches found news but nothing answers (every AI point removed) -> "The news in your data does not answer this question", not "the searches found nothing"', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })] };
     const { a, answerCalls } = await answerFor([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
-    return (a.status === 'nothing_found' && answerCalls === 0 && /^The news in your data does not answer this question/.test(a.answer_text) && !/searches below found nothing/.test(a.answer_text)) || a.answer_text;
+    return (a.status === 'nothing_found' && answerCalls === 0 && /^Our intelligence does not answer this question/.test(a.answer_text) && !/searches below found nothing/.test(a.answer_text)) || a.answer_text;
   });
   await check('The AI points all fail the checks but the search found news NAMING the company asked -> that news is shown as a list (code only, "some evidence"), never "nothing found"', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })] };
     const { a, answerCalls } = await answerFor([search('T1', { query: 'store', companies: ['Lancôme'] }), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
-    return (a.status === 'answered' && answerCalls === 0 && /^Your data has no direct answer to this question\. Here is the 1 news item that names it/.test(a.summary) &&
+    return (a.status === 'answered' && answerCalls === 0 && /^Our intelligence has no direct answer to this question\. Here is the 1 item that names it/.test(a.summary) &&
       a.sources.length === 1 && a.confidence.level === 'some' && /Lancôme opens a flagship store/.test(a.answer_text) && allLimits(a).some((l) => /left out: what the AI wrote did not pass the checks/.test(l)) && !/left out: what the AI wrote/.test(a.answer_text)) || { s: a.summary, t: a.answer_text };
   });
   await check('The AI points all fail but the search found news whose TITLE holds a rare word of the question ("lancome store", no company filter) -> that news is shown as a list (code only, "some evidence"); other news of the same search is left out', async () => {
@@ -7510,7 +7510,7 @@ async function testStep10() {
   await check('Must not change: AI points all fail and the search was NOT kept to a company -> still "The news in your data does not answer this question" (no list of news that may be about something else)', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })] };
     const { a } = await answerFor([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
-    return (a.status === 'nothing_found' && /^The news in your data does not answer this question/.test(a.answer_text)) || a.answer_text;
+    return (a.status === 'nothing_found' && /^Our intelligence does not answer this question/.test(a.answer_text)) || a.answer_text;
   });
   // 3 Dec (dbcheck #58, "Should we worry about mercury in face creams?"): the AI step wrote NOTHING but the news is very close
   await check('The AI step writes NOTHING (empty reply) but the search found news very close to the question (best 0.81) -> the closest news is listed (code only, "some evidence", closest first, only news within 0.08 of the best)', async () => {
@@ -7520,7 +7520,7 @@ async function testStep10() {
     const best = Math.max(...items.map((it) => it.score));
     const want = items.filter((it) => it.score >= best - 0.08).sort((x, y) => y.score - x.score).map((it) => it.title);
     return (a.status === 'answered' && answerCalls === 0 && a.confidence.level === 'some' && a.summary_by === 'code' && best >= 0.7 &&
-      /^Your data has no direct answer to this question\. Here (are the \d+ news items|is the 1 news item) closest to it/.test(a.summary) &&
+      /^Our intelligence has no direct answer to this question\. Here (are the \d+ items|is the 1 item) closest to it/.test(a.summary) &&
       a.sources.length === want.length && a.sources.map((x) => x.title).join('|') === want.join('|') && items.length > want.length) || { s: a.status, sum: a.summary, src: a.sources.map((x) => x.title), want };
   });
   await check('Must not change: the AI step writes NOTHING and the best news is NOT close (all below 0.70) -> still "The news in your data does not answer this question"', async () => {
@@ -7529,13 +7529,13 @@ async function testStep10() {
     const { run } = await answerFor(tasks);
     for (const it of run.results.T1.output.items) if (typeof it.score === 'number') it.score = Math.min(it.score, 0.69);
     const a = await answerer.generateAnswer(run, { tasks }, understood, request, {});
-    return (a.status === 'nothing_found' && /^The news in your data does not answer this question/.test(a.answer_text)) || a.answer_text;
+    return (a.status === 'nothing_found' && /^Our intelligence does not answer this question/.test(a.answer_text)) || a.answer_text;
   });
   await check('Must not change: the AI wrote points that ALL failed the checks, news very close (0.81) -> still "does not answer" (only an EMPTY reply lists the closest news)', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })] };
     const { a, run } = await answerFor([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['x'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
     const best = Math.max(...run.results.T1.output.items.map((it) => it.score || 0));
-    return (best >= 0.7 && a.status === 'nothing_found' && /^The news in your data does not answer this question/.test(a.answer_text)) || { best, t: a.answer_text };
+    return (best >= 0.7 && a.status === 'nothing_found' && /^Our intelligence does not answer this question/.test(a.answer_text)) || { best, t: a.answer_text };
   });
   await check('seccheck #40-45 (3 Dec): what the SEC data could not give is said under "Not found or not done" (no 10-K for the year asked, a name that fits several companies, a quarter); an answer with no SEC note has none of these lines (must not change)', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [] }), J({ facts: [] })] };
@@ -7553,13 +7553,13 @@ async function testStep10() {
   await check('A list of ONE news item says "Here is the 1 news item … with its source" (not "Here are the 1 news items")', async () => {
     replies = {};
     const { a } = await answerFor([{ task_id: 'T1', capability: 'structured_search', inputs: { modules: ['competitor'] }, depends_on: [] }, job('T2', 'validate_evidence', { findings: ['T1.output'] }, ['T1'])]);
-    return (a.sources.length === 1 && /^Here is the 1 news item from your data that matches the question, with its source\./.test(a.summary)) || { n: a.sources.length, s: a.summary };
+    return (a.sources.length === 1 && /^Here is the 1 item from our intelligence that matches the question, with its source\./.test(a.summary)) || { n: a.sources.length, s: a.summary };
   });
   await check('A plain list of the newest news (exact read) -> NO AI call; code writes the list; sources numbered in order, each once', async () => {
     replies = {};
     const { a, answerCalls } = await answerFor([{ task_id: 'T1', capability: 'structured_search', inputs: { modules: ['policy'] }, depends_on: [] }, job('T2', 'validate_evidence', { findings: ['T1.output'] }, ['T1'])]);
     const ns = a.sources.map((s) => s.n);
-    return (a.status === 'answered' && answerCalls === 0 && a.summary_by === 'code' && /Here are the \d+ news items/.test(a.summary) && a.sections[0].kind === 'list' &&
+    return (a.status === 'answered' && answerCalls === 0 && a.summary_by === 'code' && /Here are the \d+ items from our intelligence/.test(a.summary) && a.sections[0].kind === 'list' &&
       J(ns) === J(ns.map((_, k) => k + 1)) && /\[1\] /.test(a.answer_text)) || a;
   });
   await check('AI short answer that passes the check is used ("Sentence. [1]" also read); only the sources really used are listed', async () => {
@@ -7671,7 +7671,7 @@ async function testStep10() {
     const { a } = await answerFor([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Saudi Arabia'] }),
       job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Saudi Arabia', ref: 'T2.output' }] }, ['T1', 'T2']),
       job('T4', 'validate_evidence', { findings: ['T3.output'] }, ['T3'])], { aiOpts: { aiCalls: 1 } });
-    return (a.limits.some((l) => /could not write the comparison/.test(l)) && /\| main news found \|/.test(a.answer_text)) || a.answer_text;
+    return (a.limits.some((l) => /could not write the comparison/.test(l)) && /\| main items found \|/.test(a.answer_text)) || a.answer_text;
   });
   await check('A step whose AI points all failed the checks is said in plain words in what was not done ("is left out: what the AI wrote did not pass the checks")', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })], dynamic_rag_answer_v1: 'x' };
@@ -7732,8 +7732,8 @@ async function testStep10() {
     const { a } = await answerFor([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Saudi Arabia'] }), search('T3', { countries: ['Qatar'] }),
       job('T4', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Saudi Arabia', ref: 'T2.output' }, { label: 'Qatar', ref: 'T3.output' }] }, ['T1', 'T2', 'T3']),
       job('T5', 'validate_evidence', { findings: ['T4.output'] }, ['T4'])], { aiOpts: { aiCalls: 1 } });
-    return (/\| \| United Arab Emirates \| Saudi Arabia \| Qatar \|/.test(a.answer_text) && /\| rules \| Parabens ban \[\d\] \| Halal rules \[\d\] \| no news found \|/.test(a.answer_text) &&
-      a.limits.some((l) => /No news found for Qatar \(one side of the comparison\)/.test(l))) || a.answer_text;
+    return (/\| \| United Arab Emirates \| Saudi Arabia \| Qatar \|/.test(a.answer_text) && /\| rules \| Parabens ban \[\d\] \| Halal rules \[\d\] \| not covered \|/.test(a.answer_text) &&
+      a.limits.some((l) => /Our intelligence has nothing on Qatar \(one side of the comparison\)/.test(l))) || a.answer_text;
   });
   await check('What was not found / not done is written in plain words (a failed job, an empty search), never hidden', async () => {
     missing.add('dynamic_rag_job_risks_v1');
@@ -7820,7 +7820,7 @@ async function testStep10() {
       job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Saudi Arabia', ref: 'T2.output' }] }, ['T1', 'T2']), job('T4', 'validate_evidence', { findings: ['T3.output'] }, ['T3'])], { aiOpts: { aiCalls: 1 } });
     const t = a.sections.find((x) => x.kind === 'table');
     const last = t && t.rows[t.rows.length - 1];
-    return (last && last.point === 'news items found in your data' && last.by_code && last.cells.every((c) => /^\d+ news items? found$/.test(c.text) && c.sources.length) &&
+    return (last && last.point === 'items found in our intelligence' && last.by_code && last.cells.every((c) => /^\d+ items? found$/.test(c.text) && c.sources.length) &&
       t.rows[0].point === 'rules' && /^On rules,/.test(a.summary)) || { rows: t && t.rows, summary: a.summary };
   });
   await check('Several searches of a list question are ONE list, every signal once', async () => {
@@ -7828,7 +7828,7 @@ async function testStep10() {
     const { a } = await answerFor([search('T1'), search('T2'), job('T3', 'validate_evidence', { findings: ['T1.output', 'T2.output'] }, ['T1', 'T2'])], { aiOpts: { aiCalls: 0 } });
     const lists = a.sections.filter((x) => x.kind === 'list');
     const ids = lists[0].items.map((i) => i.sources.join());
-    return (lists.length === 1 && new Set(ids).size === ids.length && /Here are the \d+ news items/.test(a.summary) && Number(a.summary.match(/\d+/)[0]) === ids.length) || a.sections;
+    return (lists.length === 1 && new Set(ids).size === ids.length && /Here are the \d+ items from our intelligence/.test(a.summary) && Number(a.summary.match(/\d+/)[0]) === ids.length) || a.sections;
   });
   await check('Saving the answer fails -> the answer is still given (saved = false), never an error', async () => {
     saveFails = true;
@@ -7879,7 +7879,7 @@ async function testStep10() {
     const { a, run } = await answerFor(tasks);
     const o = run.results.T3.output;
     return (o.own_not_compared === 'Lumière Beauty Group' && o.rows.length === 1 && o.rows[0].cells['Estée Lauder'] && /Estée Lauder launches/.test(o.rows[0].cells['Estée Lauder'].text) &&
-      !o.rows[0].cells['Lumière Beauty Group'] && a.limits.some((l) => /not about Lumière Beauty Group itself/.test(l))) || { o, limits: a.limits };
+      !o.rows[0].cells['Lumière Beauty Group'] && a.limits.some((l) => /not Lumière Beauty Group itself/.test(l))) || { o, limits: a.limits };
   });
   await check('v78 fix 1: the codes of the items the AI was given never reach the user ("Based on F1, F9 and S4: ..." -> the words only); codes it was not given stay ("vitamin D3", dyes "K10"); a point code in the short answer ("based on P1:") goes too', async () => {
     const codes = new Set(['F1', 'F9', 'S4', 'S1', 'A1']);

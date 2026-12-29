@@ -33,9 +33,9 @@ const search = async (inputs) => {
     const out = await rw.newestDayInstead(search, { date_from: '2026-12-23', date_to: '2026-12-23', query: 'opportunities' }, {});
     return (out.items.length === 1 && out.moved_to_newest.asked === '2026-12-23' && out.moved_to_newest.newest === '2026-12-22' && calls.length === 2 && calls[1].date_from === '2026-12-22' && calls[1].date_to === '2026-12-22') || { out, calls };
   });
-  await check('the answer tells the user first: "Your data has no news yet for 23 Dec 2026, so this answer uses the newest news, from 22 Dec 2026."', async () => {
+  await check('the answer tells the user first: "Our intelligence has nothing yet for 23 Dec 2026, so this answer uses the newest, from 22 Dec 2026."', async () => {
     const limits = ga.limitsOf({ results: { T1: { capability: 'retrieve_data', status: 'done', output: { items: NEWS, moved_to_newest: { asked: '2026-12-23', newest: '2026-12-22' } } } } }, { limitations: [] });
-    return (limits[0] === 'Your data has no news yet for 23 Dec 2026, so this answer uses the newest news, from 22 Dec 2026.') || limits;
+    return (limits[0] === 'Our intelligence has nothing yet for 23 Dec 2026, so this answer uses the newest, from 22 Dec 2026.') || limits;
   });
   await check('must not change: a day WITH news -> read once, no note', async () => {
     calls = [];

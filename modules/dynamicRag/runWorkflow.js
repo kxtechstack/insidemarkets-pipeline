@@ -3854,7 +3854,7 @@ async function validateEvidence(inputs, ctx) {
       (real.length >= 2 ? supported : weak).push({ task_id: id, text: cut(pt.text, 200), sources: real });
     }
     for (const h of o.empty_headings || []) limitations.push(`no news found for ${h}`);
-    if ((o.quiet_headings || []).length) limitations.push(`no risks found in your data for: ${o.quiet_headings.join(', ')}`);
+    if ((o.quiet_headings || []).length) limitations.push(`no risks found in our intelligence for: ${o.quiet_headings.join(', ')}`);
     for (const h of o.cut_headings || []) limitations.push(`${h} was not covered (the AI reply was cut off)`);
     for (const sd of o.empty_sides || []) limitations.push(`no news found for ${sd} (comparison side)`);
     // facts about the same thing with different numbers

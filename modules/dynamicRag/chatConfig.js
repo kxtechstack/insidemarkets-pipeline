@@ -285,33 +285,35 @@ module.exports = {
   DETAILED_MAX_TOKENS: 1500,
   DETAILED_TIMEOUT_MS: 60000,
   // the fixed words of the answer (written by code, not by the AI)
+  // 29 Dec (Govind: "Don't mention news. Our news don't cover etc. Mention, our intelligence"):
+  // the fixed words the user sees say "our intelligence", never "news" or "your data"
   ANSWER_TEXT: {
     // 22 Dec (Govind review #11: the user need not see our steps or searches): no "searches below"
-    nothing_found: 'I could not find news in your data that answers this question, so I am not giving an answer that the news does not support.',
+    nothing_found: 'Our intelligence does not cover this question yet, so I am not giving an answer it does not support.',
     // the searches found news, but none of it answers the question
-    nothing_answers: 'The news in your data does not answer this question, so I am not giving an answer that the news does not support.',
+    nothing_answers: 'Our intelligence does not answer this question yet, so I am not giving an answer it does not support.',
     // nothing found, and the dates asked are after the newest news in the data
-    nothing_in_dates: 'Your data has no news from {from} to {to}. The newest news in your data is from {newest}, so I can not answer for those dates.',
+    nothing_in_dates: 'Our intelligence has nothing from {from} to {to}. The newest is from {newest}, so I can not answer for those dates.',
     // 23 Dec: every search of the question failed (took too long or broke): not "no news"
     search_failed: 'The search could not finish this time (it took too long), so I have no answer yet. Please ask again in a moment.',
     // 23 Dec: "today" asked before any news of the day is in (runWorkflow newestDayInstead)
-    moved_to_newest: 'Your data has no news yet for {asked}, so this answer uses the newest news, from {newest}.',
+    moved_to_newest: 'Our intelligence has nothing yet for {asked}, so this answer uses the newest, from {newest}.',
     // 21 Dec: the industry asked is the subject of no news in the data
-    nothing_on_industry: 'I could not find news about {industry} in your data. Your news covers the {own} industry, so I am not giving an answer that the news does not support.',
-    nothing_on_industry_plain: 'I could not find news about {industry} in your data, so I am not giving an answer that the news does not support.',
+    nothing_on_industry: 'Our intelligence does not cover {industry} yet. It covers the {own} industry, so I am not giving an answer it does not support.',
+    nothing_on_industry_plain: 'Our intelligence does not cover {industry} yet, so I am not giving an answer it does not support.',
     // 28 Dec (Sneha: "if it is outside the industry we have to give a small note"): an industry asked
     // that is not the client's own, with news found about it
-    outside_industry: '{industry} is outside your {own} industry, so this answer uses only the news in your data that is about it.',
-    outside_industry_plain: '{industry} is outside your industry, so this answer uses only the news in your data that is about it.',
-    list_intro: 'Here are the {n} news items from your data that match the question, with their sources.',
-    list_intro_one: 'Here is the 1 news item from your data that matches the question, with its source.',
+    outside_industry: '{industry} is outside your {own} industry, so this answer uses only our intelligence that is about it.',
+    outside_industry_plain: '{industry} is outside your industry, so this answer uses only our intelligence that is about it.',
+    list_intro: 'Here are the {n} items from our intelligence that match the question, with their sources.',
+    list_intro_one: 'Here is the 1 item from our intelligence that matches the question, with its source.',
     // the AI points did not pass the checks, but news naming the company was found
     // 22 Dec (Govind review #9 / #12): no "I could not write a checked summary" (it read like an error)
-    named_list_intro: 'Your data has no direct answer to this question. Here are the {n} news items that name it, with their sources.',
-    named_list_intro_one: 'Your data has no direct answer to this question. Here is the 1 news item that names it, with its source.',
+    named_list_intro: 'Our intelligence has no direct answer to this question. Here are the {n} items that name it, with their sources.',
+    named_list_intro_one: 'Our intelligence has no direct answer to this question. Here is the 1 item that names it, with its source.',
     // 3 Dec: the AI step wrote nothing, but news very close to the question was found
-    close_list_intro: 'Your data has no direct answer to this question. Here are the {n} news items closest to it, with their sources.',
-    close_list_intro_one: 'Your data has no direct answer to this question. Here is the 1 news item closest to it, with its source.',
+    close_list_intro: 'Our intelligence has no direct answer to this question. Here are the {n} items closest to it, with their sources.',
+    close_list_intro_one: 'Our intelligence has no direct answer to this question. Here is the 1 item closest to it, with its source.',
     // 3 Dec: what the SEC 10-K data could not give (seccheck #40-45)
     sec_no_year: 'Our SEC data has no 10-K of {name} for the period asked (the latest we hold is the {latest})',
     sec_ambiguous: '"{name}" fits more than one US-listed company ({candidates}), so no SEC 10-K was used for it',
@@ -320,29 +322,29 @@ module.exports = {
     sec_no_number: 'Our SEC data has no stored {what} of {name} for the year asked',
     // 4 Dec (Sneha, Five Forces of Ulta: "No news found" under 4 forces
     // although its 10-K was read): the data is news, documents and 10-Ks
-    no_news_for_heading: 'Nothing found in your data for this.',
+    no_news_for_heading: 'Nothing found in our intelligence for this.',
     // 3 Dec: the AI reply stopped before this heading (never said as "no news")
     heading_cut_off: 'Not covered: the reply stopped before this heading.',
-    no_news_cell: 'no news found',
+    no_news_cell: 'not covered',
     evidence_title: 'How good the evidence is',
     limits_title: 'Not found or not done',
     // 27 Nov (Sneha): the old answer cards' wording
     sources_title: 'Key Signals Leading to This Intelligence',
     conflicts: 'Some sources give different numbers for the same thing (see the facts)',
-    compare_by_code: 'The AI could not write the comparison, so the main news of each side is shown side by side instead',
-    compare_by_code_point: 'main news found',
+    compare_by_code: 'The AI could not write the comparison, so the main items of each side are shown side by side instead',
+    compare_by_code_point: 'main items found',
     // the comparison row made by code: how many news items each side's search found
-    compare_count_point: 'news items found in your data',
+    compare_count_point: 'items found in our intelligence',
     // one side of a comparison is the client itself and the data has no news about it
-    own_not_compared: 'Your data holds news about the market, not about {name} itself, so {name} is not compared; the other side is shown',
+    own_not_compared: 'Our intelligence covers the market, not {name} itself, so {name} is not compared; the other side is shown',
     // 5 Dec: a comparison where no point had news on both sides is not shown
-    compare_one_sided: 'No comparison table is shown: the news gave both sides on too few points',
+    compare_one_sided: 'No comparison table is shown: our intelligence gave both sides on too few points',
     // 4 Dec (test dashboard, "top cosmetic companies"): the main points
     // can rest on 10-K filings or documents too, not only news
     confidence: {
       good: 'Good evidence: several sources support the main points.',
       some: 'Some evidence: the answer rests on a few sources, so read it with care.',
-      not_enough: 'Not enough evidence in your data to answer this.',
+      not_enough: 'Not enough evidence in our intelligence to answer this.',
     },
   },
   // The whole run of one question may take at most this long.

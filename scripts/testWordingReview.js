@@ -74,7 +74,7 @@ const cut = answerer.cutAtSentence;
   });
   await check('must not change (detailed off): code\'s list, NO AI call, with the new plain intro', async () => {
     const a = await ask(PARTLY, false);
-    return (calls === 0 && a.summary_by === 'code' && /^Your data has no direct answer to this question\. Here is the 1 news item that names it/.test(a.summary) && !/could not write/.test(a.answer_text)) || { calls, s: a.summary };
+    return (calls === 0 && a.summary_by === 'code' && /^Our intelligence has no direct answer to this question\. Here is the 1 item that names it/.test(a.summary) && !/could not write/.test(a.answer_text)) || { calls, s: a.summary };
   });
 
   console.log('\n#11 our own steps and search words are not shown');
