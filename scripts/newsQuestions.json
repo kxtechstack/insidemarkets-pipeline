@@ -1,0 +1,261 @@
+{
+  "about": "30 Dec (Sneha: SEC left aside, check the normal news answers: relevant, correct, rich, no big repeats). One question from each group of the questions tried before (baseline + stable banks), duplicates and SEC questions left out. Run: node scripts/checkBaseline.js run <name> bank=news p2, then quality <name>.",
+  "questions": [
+    {
+      "kind": "leads / opportunities",
+      "tab": "opportunities",
+      "q": "What are today's opportunities?"
+    },
+    {
+      "kind": "leads / opportunities",
+      "tab": "opportunities",
+      "q": "Any new sales leads this week?"
+    },
+    {
+      "kind": "leads / opportunities",
+      "tab": "opportunities",
+      "q": "Which companies could be possible customers for industrial coatings?"
+    },
+    {
+      "kind": "leads / opportunities",
+      "tab": "opportunities",
+      "q": "Any leads in Uttar Pradesh?"
+    },
+    {
+      "kind": "24 Dec data check",
+      "tab": "opportunities",
+      "q": "Which port projects could be opportunities for us?"
+    },
+    {
+      "kind": "25 Dec tab by meaning",
+      "tab": "opportunities",
+      "q": "who can I sell to"
+    },
+    {
+      "kind": "funding / deals / leadership (Market Dynamics)",
+      "tab": "market",
+      "q": "Any recent acquisitions in the coatings industry?"
+    },
+    {
+      "kind": "funding / deals / leadership (Market Dynamics)",
+      "tab": "market",
+      "q": "Latest leadership changes at paint companies"
+    },
+    {
+      "kind": "funding / deals / leadership (Market Dynamics)",
+      "tab": "market",
+      "q": "Who was appointed CEO at Shalimar Paints?"
+    },
+    {
+      "kind": "funding / deals / leadership (Market Dynamics)",
+      "tab": "market",
+      "q": "Recent partnerships in the paints sector"
+    },
+    {
+      "kind": "funding / deals / leadership (Market Dynamics)",
+      "tab": "market",
+      "q": "Which startups raised money recently?"
+    },
+    {
+      "kind": "funding / deals / leadership (Market Dynamics)",
+      "tab": "market",
+      "q": "What did Pidilite announce recently?"
+    },
+    {
+      "kind": "25 Dec tab check",
+      "tab": "policy",
+      "q": "latest policy updates"
+    },
+    {
+      "kind": "rules / regulation (Policy)",
+      "tab": "policy",
+      "q": "Any new VOC regulations for paints?"
+    },
+    {
+      "kind": "rules / regulation (Policy)",
+      "tab": "policy",
+      "q": "Anti-dumping duties affecting paint raw materials"
+    },
+    {
+      "kind": "rules / regulation (Policy)",
+      "tab": "policy",
+      "q": "Any GST notices to paint companies?"
+    },
+    {
+      "kind": "rules / regulation (Policy)",
+      "tab": "policy",
+      "q": "Rules on lead content in paints"
+    },
+    {
+      "kind": "rules / regulation (Policy)",
+      "tab": "policy",
+      "q": "Any court cases against paint companies?"
+    },
+    {
+      "kind": "competitor moves (CI)",
+      "tab": "competitor",
+      "q": "What is Berger Paints doing lately?"
+    },
+    {
+      "kind": "competitor moves (CI)",
+      "tab": "competitor",
+      "q": "Latest moves by Birla Opus"
+    },
+    {
+      "kind": "competitor moves (CI)",
+      "tab": "competitor",
+      "q": "what are competitors doing on price increases?"
+    },
+    {
+      "kind": "competitor moves (CI)",
+      "tab": "competitor",
+      "q": "Which competitor launched new products recently?"
+    },
+    {
+      "kind": "competitor moves (CI)",
+      "tab": "competitor",
+      "q": "How are competitors expanding capacity?"
+    },
+    {
+      "kind": "competitor moves (CI)",
+      "tab": "competitor",
+      "q": "What is JSW Dulux's Q2 performance?"
+    },
+    {
+      "kind": "ESG / sustainability",
+      "tab": "sustainability",
+      "q": "latest ESG alerts"
+    },
+    {
+      "kind": "ESG / sustainability",
+      "tab": "sustainability",
+      "q": "What is Asian Paints' latest ESG score?"
+    },
+    {
+      "kind": "ESG / sustainability",
+      "tab": "sustainability",
+      "q": "ESG ratings of our competitors"
+    },
+    {
+      "kind": "ESG / sustainability",
+      "tab": "sustainability",
+      "q": "Green product launches in paints"
+    },
+    {
+      "kind": "ESG / sustainability",
+      "tab": "sustainability",
+      "q": "Renewable energy use by Indian paint companies"
+    },
+    {
+      "kind": "trends / future (Forward Outlook)",
+      "tab": "outlook",
+      "q": "What can I expect in future of Paint industry in the Indian market?"
+    },
+    {
+      "kind": "trends / future (Forward Outlook)",
+      "tab": "outlook",
+      "q": "Where is the premium paints segment heading?"
+    },
+    {
+      "kind": "trends / future (Forward Outlook)",
+      "tab": "outlook",
+      "q": "Will raw material costs keep rising?"
+    },
+    {
+      "kind": "trends / future (Forward Outlook)",
+      "tab": "outlook",
+      "q": "Emerging technologies in coatings"
+    },
+    {
+      "kind": "general / mixed",
+      "tab": "any",
+      "q": "What is happening in the Indian paint market?"
+    },
+    {
+      "kind": "general / mixed",
+      "tab": "any",
+      "q": "Give me a SWOT for Asian Paints"
+    },
+    {
+      "kind": "general / mixed",
+      "tab": "any",
+      "q": "What are the biggest risks for Asian Paints right now?"
+    },
+    {
+      "kind": "general / mixed",
+      "tab": "any",
+      "q": "Summarise this week's important news"
+    },
+    {
+      "kind": "general / mixed",
+      "tab": "any",
+      "q": "Tell me about Nippon Paint India's expansion"
+    },
+    {
+      "kind": "general / mixed",
+      "tab": "any",
+      "q": "What is the market size of the Indian paints industry?"
+    },
+    {
+      "kind": "general / mixed",
+      "tab": "any",
+      "q": "What are the growth drivers for paint demand?"
+    },
+    {
+      "kind": "general / mixed",
+      "tab": "any",
+      "q": "What new products did Asian Paints launch?"
+    },
+    {
+      "kind": "compare",
+      "tab": "any",
+      "q": "Compare Berger and Asian Paints"
+    },
+    {
+      "kind": "compare",
+      "tab": "any",
+      "q": "How do Asian Paints and Kansai Nerolac compare on ESG?"
+    },
+    {
+      "kind": "compare",
+      "tab": "any",
+      "q": "Asian Paints vs JSW Dulux on new products"
+    },
+    {
+      "kind": "SWOT / strategy",
+      "tab": "any",
+      "q": "How can we be more technology efficient?"
+    },
+    {
+      "kind": "follow-on style",
+      "tab": "any",
+      "q": "Why is Birla Opus increasing competitive pressure on Asian Paints?"
+    },
+    {
+      "kind": "dates",
+      "tab": "any",
+      "q": "What happened in the paint industry last month?"
+    },
+    {
+      "kind": "dates",
+      "tab": "any",
+      "q": "today's updates"
+    },
+    {
+      "kind": "short / typo / vague",
+      "tab": "any",
+      "q": "pls give me updates on paint industy"
+    },
+    {
+      "kind": "not in the data",
+      "tab": "none",
+      "q": "Latest news on the cement industry in India",
+      "status": "nothing_found"
+    },
+    {
+      "kind": "nearby industries (outside, with news)",
+      "tab": "any",
+      "q": "Any updates on the automobile industry?"
+    }
+  ]
+}

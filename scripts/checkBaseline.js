@@ -43,11 +43,12 @@ const USER_ID = process.env.DR_BASELINE_USER_ID || 'f303ad3e-b134-42a3-848e-c351
 const BANK = path.join(__dirname, 'baselineQuestionsAsianPaints.json');
 // 29 Dec (Sneha: test every kind of question before calling the chat stable):
 // "bank=stable" runs scripts/stableQuestions.json (default: the baseline bank)
-const BANKS = { baseline: BANK, stable: path.join(__dirname, 'stableQuestions.json') };
+// 30 Dec: "bank=news" runs scripts/newsQuestions.json (the news answers only, no SEC)
+const BANKS = { baseline: BANK, stable: path.join(__dirname, 'stableQuestions.json'), news: path.join(__dirname, 'newsQuestions.json') };
 const bankOf = (args) => {
   const b = (args || []).find((a) => /^bank=/i.test(a));
   const key = b ? b.slice(5).toLowerCase() : 'baseline';
-  if (!BANKS[key]) throw new Error(`no question bank "${key}" (use bank=baseline or bank=stable)`);
+  if (!BANKS[key]) throw new Error(`no question bank "${key}" (use bank=baseline, bank=stable or bank=news)`);
   return BANKS[key];
 };
 const LOGS = path.join(__dirname, 'logs');
@@ -374,7 +375,7 @@ if (require.main === module) {
   const [cmd, ...rest] = process.argv.slice(2);
   const go = cmd === 'run' ? run(rest[0], rest.slice(1)) : cmd === 'compare' ? Promise.resolve(compare(rest[0], rest[1])) : cmd === 'show' ? Promise.resolve(show(rest[0])) : cmd === 'quality' ? Promise.resolve(quality(rest[0])) : null;
   if (!go) {
-    console.log('Use: node scripts/checkBaseline.js run <name> [bank=stable] [q1-50] [p1-p4]   |   compare <before> <after>   |   show <name>   |   quality <name>');
+    console.log('Use: node scripts/checkBaseline.js run <name> [bank=stable|news] [q1-50] [p1-p4]   |   compare <before> <after>   |   show <name>   |   quality <name>');
     process.exit(1);
   }
   go.catch((e) => { console.error(`STOPPED: ${e.message}`); process.exit(1); });
