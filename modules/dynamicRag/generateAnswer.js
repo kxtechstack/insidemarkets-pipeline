@@ -1257,12 +1257,29 @@ function readsClientIn(reason, question, understood) {
   const q = String(question || (understood && (understood.question_text || understood.question_typed)) || '');
   return ownNameIn(reason, own) && !questionAboutUs(q, own);
 }
-function withoutSaidFacts(sections, summary) {
+function withoutSaidPoints(sections, summary) {
   const { saidAbove } = require('./detailedAnswer');
-  let out = 0;
+  const above = [String(summary || '')];
+  const out = [];
+  const keep = (list, title) => {
+    let n = 0;
+    const left = (list || []).filter((p) => {
+      const t = p.why ? `${p.text} ${p.why}` : p.text;
+      if (saidAbove(p.text, above.join(' '))) { n += 1; return false; }
+      above.push(t);
+      return true;
+    });
+    if (n) out.push({ n, title });
+    return left;
+  };
   const kept = sections.flatMap((x) => {
-    if (x.kind !== 'points' || x.title !== SECTION_TITLES.extract_facts || (x.empty_headings || []).length || x.cut_headings) return [x];
-    const points = x.points.filter((p) => { const said = saidAbove(p.text, summary); if (said) out += 1; return !said; });
+    if (x.kind === 'table') {
+      for (const r of x.rows || []) above.push([r.point, ...(r.cells || []).map((c) => c.text)].join(' '));
+      if (!(x.differences || []).length) return [x];
+      return [{ ...x, differences: keep(x.differences, x.title || 'Comparison') }];
+    }
+    if (x.kind !== 'points' || (x.empty_headings || []).length || x.cut_headings) return [x];
+    const points = keep(x.points, x.title);
     return points.length ? [{ ...x, points }] : [];
   });
   return { sections: kept, out };
@@ -1480,12 +1497,16 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     check.problems.push('the AI said the news found does not cover the question: the honest message is shown');
   }
   if (summaryBy === 'ai') sections = splitUsedList(sections, summary);
-  // 29 Dec (Govind slide 22, "Repetitive Information"): under an answer the
-  // AI wrote, the Facts list keeps only the facts the answer has not already
-  // given (same figures, names and wording); all of them given -> no Facts list
+  // 29 Dec (Govind slide 22, "Repetitive Information"; Sneha: "we have not
+  // just facts, we have summary, comparison, trends, opportunities ... in any
+  // of them this repetition should not come"): under an answer the AI wrote,
+  // every list of points (Facts, Summary, Trends, Opportunities, Risks, the
+  // lines under a comparison table) keeps only the points not already given
+  // by the answer or by a part above it; a list with nothing left is not shown.
+  // Tables and news lists are never shortened.
   if (summaryBy === 'ai') {
-    const left = withoutSaidFacts(sections, summary);
-    if (left.out) { sections = left.sections; check.problems.push(`Facts list: ${left.out} fact(s) left out, the answer above already gives them`); }
+    const left = withoutSaidPoints(sections, summary);
+    if (left.out.length) { sections = left.sections; check.problems.push(`left out, already given above: ${left.out.map((o) => `${o.n} in ${o.title}`).join(', ')}`); }
   }
   // 15 Dec (Sneha): a chart from the numbers in the client's OWN documents
   // (docCharts.js; off unless DR_DOC_CHARTS=on). Added after the SEC charts,
@@ -1642,4 +1663,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidFacts };
+  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints };

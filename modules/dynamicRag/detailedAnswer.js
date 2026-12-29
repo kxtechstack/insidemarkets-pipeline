@@ -102,18 +102,25 @@ function restates(sentence, aboveText) {
 // number): a short fact is already said above when it has at least one
 // figure that is not a year, every figure and every name of it is above, and
 // most of its wording too. A fact with no figure is never counted as said.
+// 29 Dec (Sneha: "in any of them this repetition should not come" — Summary,
+// Trends, Opportunities, comparison lines): a point with no figure is said
+// above only when it is nearly a copy: every name of it above, at least 6
+// words, and 80 percent of its wording above.
 function saidAbove(fact, aboveText) {
   const above = String(aboveText || '');
   if (!above) return false;
-  const nums = numsOf(fact);
-  if (!nums.some((n) => !isYear(n))) return false;
-  const aboveNums = new Set(numsOf(above));
-  if (!nums.every((n) => aboveNums.has(n))) return false;
   const aboveStems = new Set(stemsOf(above));
-  if (!namesOf(fact).every((n) => aboveStems.has(n) || n.length < 4)) return false;
+  // a name is above when it is there as a word or as a name ("VAM-VAE": its
+  // first part has only 3 letters, so it is never one of the words)
+  const aboveNames = new Set((noCites(above).match(/\p{Lu}[\p{L}&'’-]*/gu) || []).map(stem));
+  const namesAbove = namesOf(fact).every((n) => aboveStems.has(n) || aboveNames.has(n) || n.length < 4);
+  const nums = numsOf(fact);
+  const aboveNums = new Set(numsOf(above));
   const words = stemsOf(fact);
-  if (words.length < 3) return false;
-  return words.filter((w) => aboveStems.has(w)).length / words.length >= 0.6;
+  const cover = words.length ? words.filter((w) => aboveStems.has(w)).length / words.length : 0;
+  if (!namesAbove || !nums.every((n) => aboveNums.has(n))) return false;
+  if (!nums.some((n) => !isYear(n))) return words.length >= 6 && cover >= 0.8;
+  return words.length >= 3 && cover >= 0.6;
 }
 
 // 15 Dec (TEST): "Nothing important for the question was reported as
