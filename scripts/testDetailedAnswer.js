@@ -397,6 +397,16 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     const r = da.withoutNoGapLines(t);
     return (/Minnetonka/.test(r) && !/provided point/.test(r)) || r;
   });
+  await check('29 Dec (Sneha, AP revenue): "the provided figures do not give a quarterly revenue number" (and numbers / sources) is inside wording and is taken out', async () => {
+    const t = 'Asian Paints reported revenue of 30,769.48 crore in 2025-26 [1]. A separate broker report covers Q3FY26 performance, but the provided figures do not give a quarterly revenue number [4]. The supplied numbers do not show the margin [2]. The provided sources do not name the buyer [3].';
+    const r = da.withoutNoGapLines(t);
+    return (/30,769\.48/.test(r) && !/provided figures|supplied numbers|provided sources/.test(r)) || r;
+  });
+  await check('must not change (29 Dec): "Berger provided figures for FY27", "the company provided numbers to SEBI" (no "the" before provided) stay', async () => {
+    const t = 'Berger provided figures for FY27 guidance [1]. The company provided numbers to SEBI in its filing [2].';
+    const r = da.withoutNoGapLines(t);
+    return (/provided figures for FY27/.test(r) && /provided numbers to SEBI/.test(r)) || r;
+  });
   await check('must not change (24 Dec): "provided a point", "the supplied paint", "the provided guidance" stay', async () => {
     const t = 'The CFO provided a point of view on margins [1]. The supplied paint met the lead limit [2]. Berger kept the provided guidance for FY27 [3].';
     const r = da.withoutNoGapLines(t);
