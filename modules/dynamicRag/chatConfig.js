@@ -247,6 +247,12 @@ module.exports = {
   // (DB check): 300 cut "store count to 338" to "to 3…" and the AI wrote
   // "Nykaa has 3 offline stores"; the whole saved text is given now.
   AI_ITEM_CHARS: 600,
+  // 29 Dec: letters of news text ONE AI job reads, shared by its news items:
+  // each gets this divided by their number, at least AI_ITEM_CHARS and at most
+  // AI_ITEM_CHARS_MAX. 25 items -> 600 each (as before, never more letters than
+  // before); 7 items -> 2000 each (the whole summary).
+  AI_ITEMS_TEXT_BUDGET: 15000,
+  AI_ITEM_CHARS_MAX: 2000,
   AI_MAX_FINDINGS_IN: 20,      // earlier findings given to one AI job
   CLUSTER_AI_MIN: 4,           // grouping asks the AI only when this many items are in no existing group
   ANSWER_AI_CALLS: 1,          // AI calls kept for the answer (Step 10)
@@ -342,7 +348,11 @@ module.exports = {
   // The whole run of one question may take at most this long.
   RUN_TIME_LIMIT_MS: Number(process.env.DR_RUN_TIME_LIMIT_MS) || 90 * 1000,
   // Letters of a signal's summary passed on to the analysis jobs.
-  ITEM_TEXT_CHARS: 600,
+  // 29 Dec (Govind slide 22, "Whats Surventis 2030 targets?": 4 of the 6
+  // targets sit after letter 600 of every summary, so no job ever saw them):
+  // the whole summary is kept (the summaries are about 1,500 letters). How
+  // much of it an AI job reads is set by AI_ITEMS_TEXT_BUDGET below.
+  ITEM_TEXT_CHARS: 2000,
 
   // ── Step 8 (validateWorkflow.js) ───────────────────────────────────────
   // What the user sees when the list of jobs breaks a rule (nothing runs).

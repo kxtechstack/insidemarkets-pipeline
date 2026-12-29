@@ -41,7 +41,7 @@ const { standardPlace, placeCovers, placeFromAdjective, PLACES, REGION_MEMBERS }
 const {
   MODULE_IDS, SEARCH_COLLECTION, MIN_SEARCH_SCORE, SEARCH_WIDEN, RUN_TIME_LIMIT_MS, ITEM_TEXT_CHARS,
   SEARCH_MAX_PIECES, EXACT_READ_MAX_ROWS, TAGGED_MAX_SIGNALS, RARE_WORD_MAX_SIGNALS,
-  JOB_PROMPT_IDS, AI_ITEM_CHARS, AI_MAX_FINDINGS_IN, CLUSTER_AI_MIN, ANSWER_AI_CALLS, AI_CALL_TIMEOUT_MS,
+  JOB_PROMPT_IDS, AI_ITEM_CHARS, AI_ITEMS_TEXT_BUDGET, AI_ITEM_CHARS_MAX, AI_MAX_FINDINGS_IN, CLUSTER_AI_MIN, ANSWER_AI_CALLS, AI_CALL_TIMEOUT_MS,
   REPORTED_LATER_DAYS, MIN_SUPPORTED, ANSWER_TEXT, POINT_SOURCES_CHECK_FROM,
   INDUSTRY_CHECK_ON, INDUSTRY_SUMMARY_MIN, INDUSTRY_ABOUT_MAX_ITEMS, INDUSTRY_ABOUT_CHARS, CUSTOM_SOURCES_ON, CUSTOM_MAX_ITEMS, CUSTOM_MIN_MEANING, CUSTOM_MAX_WORD_PLACE, CUSTOM_MODULE_NAME, CUSTOM_COVER_PIECES, CUSTOM_MAX_TO_AI, CUSTOM_ITEM_CHARS, CUSTOM_JOINED_CHARS,
   DEEP_NEWS_MAX_TO_AI, SEC_SOURCES_ON, SEC_MODULE_NAME, SEC_MAX_TO_AI, SEC_MAX_NUMBERS_TO_AI, SEC_ITEM_CHARS, SEC_FRAMEWORK_MAX_TO_AI, SEC_PICK_TOKENS,
@@ -2850,12 +2850,15 @@ const aiTitleOf = (it) => (it.module === 'custom' && it.document
   ? [it.document.name, it.document.section].filter(Boolean).join(' · ') || it.title
   : it.module === 'sec' && it.sec && it.sec.kind === 'text' ? [it.title, it.sec.section_name].filter(Boolean).join(' · ')
     : it.title);
-const textCharsOf = (it) => (it.module === 'custom' ? (it.document && it.document.read_on ? CUSTOM_JOINED_CHARS : CUSTOM_ITEM_CHARS) : it.module === 'sec' ? SEC_ITEM_CHARS : AI_ITEM_CHARS);
+// a news item: its share of AI_ITEMS_TEXT_BUDGET (newsCount = news items given to the job)
+const newsCharsFor = (newsCount) => Math.max(AI_ITEM_CHARS, Math.min(AI_ITEM_CHARS_MAX, Math.floor(AI_ITEMS_TEXT_BUDGET / Math.max(1, newsCount))));
+const isNews = (it) => it.module !== 'custom' && it.module !== 'sec';
+const textCharsOf = (it, newsCount = Infinity) => (it.module === 'custom' ? (it.document && it.document.read_on ? CUSTOM_JOINED_CHARS : CUSTOM_ITEM_CHARS) : it.module === 'sec' ? SEC_ITEM_CHARS : newsCharsFor(newsCount));
 // 28 Dec (Govind slide 21, "What is peer documents"): every uploaded
 // document was called "client's own document", also another company's
 // annual report (JSW Dulux, Nerolac), so the AI named them "peer documents".
 // It is now "uploaded document": the AI names it by its own title.
-function itemLine(code, it) {
+function itemLine(code, it, newsCount = Infinity) {
   const where = it.countries && it.countries.length ? it.countries.join(', ')
     : (it.module === 'outlook' ? 'no country' : it.module === 'custom' ? 'uploaded document' : it.module === 'sec' ? 'SEC filing (US-listed company)'
       : it.module === 'opportunities' ? 'country not known' : 'Global');
@@ -2866,13 +2869,14 @@ function itemLine(code, it) {
   return [`[${code}] ${it.date || 'no date'}`, label, where,
     ...(it.companies && it.companies.length ? [it.companies.join(', ')] : []),
     ...(it.impact ? [`impact ${it.impact}`] : []),
-    `${cut(aiTitleOf(it), 200)}. ${cutAtWord(it.text, textCharsOf(it))}`].join(' | ');
+    `${cut(aiTitleOf(it), 200)}. ${cutAtWord(it.text, textCharsOf(it, newsCount))}`].join(' | ');
 }
 // numbered items: code -> { sources (signal ids), kind }
 function numbered(items, findings, letter = 'S') {
   const map = new Map();
   const lines = [];
-  items.forEach((it, k) => { const code = `${letter}${k + 1}`; map.set(code, { sources: [it.source_id], kind: 'fact' }); lines.push(itemLine(code, it)); });
+  const newsCount = items.filter(isNews).length;
+  items.forEach((it, k) => { const code = `${letter}${k + 1}`; map.set(code, { sources: [it.source_id], kind: 'fact' }); lines.push(itemLine(code, it, newsCount)); });
   (findings || []).forEach((f, k) => { const code = `F${k + 1}`; map.set(code, { sources: f.sources || [], kind: f.kind || 'fact' }); lines.push(`[${code}] earlier finding: ${cut(f.text, 400)}`); });
   return { map, text: lines.join('\n') };
 }
@@ -4031,7 +4035,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 module.exports = {
   companyInData, namesYearOf, newestDayInstead,
   runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, meaningNewsAbout, askAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
-  newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames,
+  newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames, newsCharsFor, numbered,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
   readReplyText: (text) => { const o = strictReply(text); return o !== undefined ? o : readReply(text); },
