@@ -83,6 +83,15 @@ const namesOf = (t) => (noCites(t).trim().split(/\s+/).slice(1).join(' ').match(
 // skip: words this answer's own paragraphs use in many sentences (its linking
 // words, such as "suggests" or "points to"); they are not counted (only for
 // the main-part check)
+// 29 Dec (Sneha, "Compare Berger and Asian Paints": "TAQA-ADNOC Ruwais" and
+// "Non-Executive Director" were in the table, but "TAQA-ADNOC" as one word
+// was not, so the paragraph saying the table again stayed): a name joined by
+// a dash is above when each of its parts of 4 or more letters is above
+const rawNamesOf = (t) => noCites(t).trim().split(/\s+/).slice(1).join(' ').match(/\p{Lu}[\p{L}&'’-]*/gu) || [];
+const partsAbove = (name, aboveStems) => {
+  const parts = name.split(/[-'’&]/).filter((x) => x.length >= 4);
+  return name.length < 4 || parts.every((x) => aboveStems.has(stem(x)));
+};
 function restates(sentence, aboveText, skip = null) {
   const above = String(aboveText || '');
   if (!above) return false;
@@ -90,7 +99,8 @@ function restates(sentence, aboveText, skip = null) {
   const aboveNums = new Set(numsOf(above));
   if (!nums.every((n) => aboveNums.has(n))) return false;
   const aboveStems = new Set(stemsOf(above));
-  if (!namesOf(sentence).every((n) => aboveStems.has(n) || n.length < 4)) return false;
+  if (!namesOf(sentence).every((n) => aboveStems.has(n) || n.length < 4)
+    && !rawNamesOf(sentence).every((n) => partsAbove(n, aboveStems))) return false;
   const words = stemsOf(sentence).filter((w) => !(skip && skip.has(w)));
   if (!words.length) return false;
   const cover = words.filter((w) => aboveStems.has(w)).length / words.length;

@@ -227,6 +227,48 @@ const factsOf = (a) => (a.sections.find((x) => x.title === 'Facts') || { points:
     const w = linkingWordsOf(RISK_DETAILS);
     return (w.has('sugge') || w.has('point')) && !w.has('count') && !w.has('pigme') && linkingWordsOf([]).size === 0 || [...w];
   });
+  // real answers from the dashboard, 29 Dec (Sneha), after v249
+  const TRENDS = [
+    ['Premium functional coatings growth: Paint firms are shifting toward premium, durable, waterproofing and application-specific coatings. Berger, Asian Paints and Rainbow Paints show active product innovation.', 'trend, 8 sources, 2026-04-01 to 2026-12-18'],
+    ['Paint stewardship and recycling: Paint stewardship and leftover paint recycling programmes are expanding across the United States, Ireland and the United Kingdom.', 'trend, 6 sources, 2026-06-18 to 2026-12-10'],
+    ['Input-cost price hikes: Indian paintmakers are raising decorative and industrial prices as input costs rise. Berger and Kansai Nerolac are taking selective or further hikes.', 'trend, 4 sources, 2026-09-07 to 2026-12-20'],
+    ['Backward integration in raw materials: Asian Paints is investing in domestic VAM-VAE capacity to reduce input-cost pressure. The move strengthens raw material security and competitiveness.', 'trend, 4 sources, 2026-08-03 to 2026-12-27'],
+    ['Digital and experience-led tools: Companies are adding digital colour, visualization and design tools. Asian Paints, Berger and Aqua Paints are making customer decisions more interactive.', 'trend, 4 sources, 2026-06-28 to 2026-12-23'],
+    ['Low-emission safer formulations: Paint companies are launching lower-emission and safer coatings. Berger Paints India and Philippines manufacturers show movement toward low-VOC and lead-safe products.', 'trend, 3 sources, 2026-12-10 to 2026-12-20'],
+  ];
+  const TREND_DETAILS = [
+    { heading: 'Premium functional coatings', text: 'The clearest product trend suggests a shift toward premium, durable, waterproofing and application-specific coatings rather than basic decorative paint alone [1][2][3][4][5][6]. Berger, Asian Paints and Rainbow Paints are all reported as active in product innovation in this space between 2026-04-01 and 2026-12-18, pointing to stronger demand for performance-led offerings [1][2][3][4][5][6].' },
+    { heading: 'Safer low-emission paints', text: 'The industry is also moving toward lower-emission and safer formulations [17][23][24]. Berger Paints India and manufacturers in the Philippines are reported to be launching or advancing low-VOC and lead-safe products between 2026-12-10 and 2026-12-20, suggesting growing attention to health and safety attributes [17][23][24].' },
+    { heading: 'Stewardship and efficiency', text: 'Paint stewardship and leftover paint recycling programmes are expanding across the United States, Ireland and the United Kingdom between 2026-06-18 and 2026-12-10, pointing to a broader push on responsible disposal and circularity [8][9][10][11][12][13].' },
+  ];
+  const SIDES = ['Berger Paints India', 'Asian Paints'];
+  const ROWS = [
+    ['Recent company moves', 'Berger launched low-emission interior coatings, agreed to acquire Rocland, deployed an AI planning platform and ran a Kerala-focused WeatherCoat campaign.', 'Asian Paints commissioned Phase 1 of its Dahej VAE manufacturing facility and began commercial production of the first phase.'],
+    ['Financial and operating metrics', 'Berger reported Q2FY27 net profit of ₹217.1 crore, revenue of ₹3,240.1 crore, EBITDA of ₹410.4 crore and operating margin of 11.58%.', 'Asian Paints shares closed at ₹2710.2 after a gain of 2.73%, with trading volume of 715,239 shares.'],
+    ['Partnerships and customer opportunities', 'Berger highlights enduring partnerships with customers, suppliers, dealers, applicators, builders, communities and business partners.', 'Asian Paints-linked opportunities include Jerry Oil and Gas Engineering ADNOC awards and TAQA-ADNOC Ruwais utilities infrastructure.'],
+    ['Leadership and governance changes', 'Berger confirmed Abhijit Roy as MD and CEO and approved two board appointments for terms from September 1, 2026 to August 31, 2031.', 'Asian Paints reviewed Non-Executive Director commission and benchmarks MD and CEO remuneration through the NRC.'],
+  ];
+  const COMPARE_DETAILS = [
+    { heading: 'Financials, governance and opportunities', text: 'Asian Paints items include a share price close of ₹2710.2 after a 2.73% gain, with trading volume of 715,239 shares, plus project opportunity leads linked to Jerry Oil and Gas Engineering ADNOC awards and TAQA-ADNOC Ruwais utilities infrastructure [10][14][19]. Asian Paints reviewed Non-Executive Director commission and benchmarks MD and CEO remuneration through the NRC, showing board-reviewed governance and performance-linked compensation practices [4][15][21].' },
+  ];
+  const trendSecs = [{ title: 'Trends', kind: 'points', points: TRENDS.map(([text, trend], i) => ({ text, trend, sources: [i + 1] })) }];
+  const cmpSecs = [{ kind: 'table', sides: SIDES, rows: ROWS.map(([point, b, c]) => ({ point, cells: [{ text: b }, { text: c }] })) }];
+  await check('29 Dec (Sneha, trends answer): a paragraph that says a trend again WITH its dates ("between 2026-06-18 and 2026-12-10") is left out; the Trends list stays whole', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails(TREND_DETAILS, pass1, 'Trends point to premium coatings [1].', [], 'What are the latest paint industry trends?', answerer.tableTextOf(trendSecs));
+    const kept = answerer.withoutSaidPoints(trendSecs, 'x');
+    return (!r.paragraphs.some((p) => /stewardship and leftover paint recycling/.test(p)) && kept.sections[0].points.length === TRENDS.length && /2026-06-18 to 2026-12-10/.test(answerer.tableTextOf(trendSecs))) || r;
+  });
+  await check('29 Dec (Sneha, compare answer): a sentence that says the table again with a dash name ("TAQA-ADNOC") is left out', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails(COMPARE_DETAILS, pass1, 'Both are growing [1].', [], 'Compare Berger and Asian Paints', answerer.tableTextOf(cmpSecs));
+    return (!r.paragraphs.some((p) => /TAQA-ADNOC/.test(p)) && r.problems.some((p) => /main part below.*share price close/.test(p))) || r;
+  });
+  await check('must not change: a dash name with a NEW part ("Gujarat-Dahej": Gujarat is not in the table) keeps the sentence', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails([{ heading: 'Plant', text: 'Asian Paints commissioned Phase 1 of its Gujarat-Dahej VAE manufacturing facility [9].' }], pass1, 'Both are growing [1].', [], 'Compare Berger and Asian Paints', answerer.tableTextOf(cmpSecs));
+    return (r.paragraphs.length === 1 && /Gujarat-Dahej/.test(r.paragraphs[0])) || r;
+  });
   await check('wiring: only under an answer the AI wrote (summary_by "ai"), after the news list is split', async () => {
     const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');
     return /if \(summaryBy === 'ai'\) sections = splitUsedList\(sections, summary\);\s*\/\/[\s\S]{0,700}?if \(summaryBy === 'ai'\) \{\s*const left = withoutSaidPoints\(sections, summary\);/.test(src) || 'not wired';
