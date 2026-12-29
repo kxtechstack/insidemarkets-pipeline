@@ -92,6 +92,8 @@ const partsAbove = (name, aboveStems) => {
   const parts = name.split(/[-'’&]/).filter((x) => x.length >= 4);
   return name.length < 4 || parts.every((x) => aboveStems.has(stem(x)));
 };
+// small grammar words (5-letter stems, as stemsOf gives them)
+const GRAMMAR_STEMS = new Set(['with', 'from', 'that', 'this', 'there', 'their', 'about', 'into', 'over', 'under', 'also', 'while', 'which', 'where', 'when', 'than', 'then', 'both', 'each', 'other', 'among', 'after', 'befor', 'withi', 'witho', 'throu', 'these', 'those', 'were', 'have', 'been', 'being']);
 function restates(sentence, aboveText, skip = null, minCover = 0.8) {
   const above = String(aboveText || '');
   if (!above) return false;
@@ -101,13 +103,25 @@ function restates(sentence, aboveText, skip = null, minCover = 0.8) {
   const aboveStems = new Set(stemsOf(above));
   if (!namesOf(sentence).every((n) => aboveStems.has(n) || n.length < 4)
     && !rawNamesOf(sentence).every((n) => partsAbove(n, aboveStems))) return false;
-  const words = stemsOf(sentence).filter((w) => !(skip && skip.has(w)));
+  // 30 Dec (Sneha's test, "top 10 pharma companies": the linking words of a
+  // ranking answer are its table words, which left 5 words and no check):
+  // with fewer than 6 words left, all the words of the sentence are counted
+  // (then without small grammar words, and nearly all of it must be there:
+  // "is well ahead of the others" is a new point, it stays)
+  const all = stemsOf(sentence);
+  const kept = all.filter((w) => !(skip && skip.has(w)));
+  const fallback = kept.length < 6;
+  const words = fallback ? all.filter((w) => !GRAMMAR_STEMS.has(w)) : kept;
   if (!words.length) return false;
   const cover = words.filter((w) => aboveStems.has(w)).length / words.length;
   // the same figures (at least 2 amounts, not only years) with the same names
-  if (nums.filter((n) => !isYear(n)).length >= 2 && cover >= 0.4) return true;
+  // (30 Dec: counted over all the words of the sentence, the linking words
+  // too - "Lilly is second at 65,179 million USD, while Merck is third at
+  // 65,012 million USD" told two rows again but kept only 2 of 6 words)
+  const allCover = all.length ? all.filter((w) => aboveStems.has(w)).length / all.length : 0;
+  if (nums.filter((n) => !isYear(n)).length >= 2 && Math.max(cover, allCover) >= 0.4) return true;
   // or nearly all of its wording is already there
-  return words.length >= 6 && cover >= minCover;
+  return words.length >= 6 && cover >= (fallback ? Math.max(minCover, 0.8) : minCover);
 }
 
 // 29 Dec (Govind slide 22, "Repetitive Information": the Facts list under

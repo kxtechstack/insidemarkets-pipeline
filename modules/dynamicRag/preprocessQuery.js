@@ -670,6 +670,11 @@ function fixSpelling(text, protectedNames = []) {
       entry.place = placeTypedAs(w, protectedSet);
       continue;
     }
+    // 30 Dec (Sneha's test, "top 10 pharma companies" became "pharmacy"): a
+    // word the fix only lengthens by 2+ letters at the end is a short form
+    // typed on purpose ("pharma", "infra"), not a typo: left as typed
+    // ("industr" -> industry, one letter, is still fixed)
+    if (fix && fix.startsWith(w) && fix.length - w.length >= 2) { entry.kind = 'name'; entry.check = false; continue; }
     if (fix) { entry.kind = 'typo'; entry.fix = fix; } else entry.kind = 'name';   // unsure: treat as a name, leave it
   }
 

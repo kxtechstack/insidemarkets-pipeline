@@ -313,6 +313,43 @@ const factsOf = (a) => (a.sections.find((x) => x.title === 'Facts') || { points:
     const noCite = restatesOnePart('Paint companies are adding digital tools for shade selection, visualization and customer decisions.', parts, null);
     return (!newFigure && !otherSource && same && !noCite && !newWording) || { newFigure, otherSource, same, noCite, newWording };
   });
+  // 30 Dec (s2 test, "top 10 pharma companies"): a ranking answer's linking
+  // words are its table words; a sentence that told one row again kept only
+  // 5 words and was never checked
+  const RANK = [{ title: 'Top 3 pharma companies by revenue', kind: 'table', sec_ranking: true, sides: ['Company', 'SEC industry', 'Revenue', 'Fiscal year'],
+    notes: ['Revenue is each company whole revenue as filed in its 10-K.'],
+    rows: [
+      { point: '1', cells: [{ text: 'Johnson & Johnson', sources: [] }, { text: 'Pharmaceutical Preparations', sources: [] }, { text: '94,193 million USD', sources: [1] }, { text: 'fiscal year ended December 2025', sources: [] }] },
+      { point: '2', cells: [{ text: 'Lilly (Eli)', sources: [] }, { text: 'Pharmaceutical Preparations', sources: [] }, { text: '65,179 million USD', sources: [2] }, { text: 'fiscal year ended December 2025', sources: [] }] },
+      { point: '3', cells: [{ text: 'Merck & Co.', sources: [] }, { text: 'Pharmaceutical Preparations', sources: [] }, { text: '65,012 million USD', sources: [3] }, { text: 'fiscal year ended December 2025', sources: [] }] },
+    ] }];
+  const RANK_DETAILS = [
+    { heading: 'Leaders', text: 'Johnson & Johnson ranks first with 94,193 million USD in revenue for the fiscal year ended December 2025, under Pharmaceutical Preparations [1]. Lilly (Eli) is second at 65,179 million USD, while Merck & Co. is third at 65,012 million USD [2][3].' },
+    { heading: 'Spread', text: 'Johnson & Johnson also earns a large share of its revenue from medical devices, not only medicines [1]. Pharmaceutical Preparations companies dominate the top of the ranking by revenue [1][2][3]. The gap between Lilly and Merck is only 167 million USD [2][3].' },
+  ];
+  await check('30 Dec (s2, pharma ranking): a sentence that tells one ranking row again, or two rows with the same amounts, is left out; the ranking table sides and notes count as shown', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails(RANK_DETAILS, pass1, 'Johnson & Johnson leads [1].', [], 'top 3 pharma companies by revenue', answerer.tableTextOf(RANK), answerer.mainPartsOf(RANK));
+    const txt = answerer.tableTextOf(RANK);
+    return (!r.paragraphs.some((p) => /ranks first|is second at/.test(p)) && /Fiscal year/.test(txt) && /whole revenue/.test(txt)) || r;
+  });
+  await check('30 Dec (s2, pharma ranking, the real case): the linking words of a long ranking answer leave 5 words; the sentence that tells one row again is still found', async () => {
+    const { restatesOnePart } = require('../modules/dynamicRag/detailedAnswer');
+    const skip = new Set(['intel', 'pharm', 'compa', 'reven', 'liste', 'ranki', 'prepa', 'with', 'each', 'indus', 'milli', 'fisca', 'year', 'ended', 'decem', 'under']);
+    const parts = answerer.mainPartsOf([{ ...RANK[0], rows: [{ point: '6', cells: [{ text: 'Bristol Myers Squibb', sources: [] }, { text: 'Pharmaceutical Preparations', sources: [] }, { text: '48,194 million USD (48.2 billion USD)', sources: [6] }, { text: 'fiscal year ended December 2025', sources: [] }] }] }]);
+    return restatesOnePart('Bristol Myers Squibb ranks sixth with 48,194 million USD in revenue for the fiscal year ended December 2025, under Pharmaceutical Preparations [6].', parts, skip) || 'not found';
+  });
+  await check('must not change (30 Dec): in the ranking answer a sentence with a NEW figure (the gap) or new wording stays', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails(RANK_DETAILS, pass1, 'Johnson & Johnson leads [1].', [], 'top 3 pharma companies by revenue', answerer.tableTextOf(RANK), answerer.mainPartsOf(RANK));
+    return (r.paragraphs.some((p) => /only 167 million USD/.test(p)) && r.paragraphs.some((p) => /medical devices/.test(p))) || r;
+  });
+  await check('must not change (30 Dec): a long sentence whose own words are mostly new is never cut by the fallback to all words', async () => {
+    const { restates } = require('../modules/dynamicRag/detailedAnswer');
+    const tab = answerer.tableTextOf(RANK);
+    const skip = new Set(['johns', 'pharm', 'prepa', 'reven', 'fisca', 'decem']);
+    return !restates('Johnson & Johnson faces patent expiry pressure, biosimilar competition and pricing reforms that could slow growth [1].', tab, skip) || 'cut';
+  });
   await check('wiring: both detailed-answer checks get the main parts with their sources', async () => {
     const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');
     return (src.match(/question, tableTextOf\(sections\), mainPartsOf\(sections\)\);/g) || []).length === 2 || 'not wired';

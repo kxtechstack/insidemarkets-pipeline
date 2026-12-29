@@ -581,7 +581,8 @@ async function rankingFor({ understood, askAI }) {
   if (spec.metric === 'NetIncome') notes.push('Net income is as filed in the 10-K; a loss shows as a minus.');
   notes.push('Fiscal years end in different months: each row shows its own fiscal year.');
   if (r.missing.length) notes.push(`${r.missing.length} compan${r.missing.length === 1 ? 'y' : 'ies'} of the group ha${r.missing.length === 1 ? 's' : 've'} no ${METRIC_TITLE[spec.metric]} for fiscal ${r.year} and ${r.missing.length === 1 ? 'is' : 'are'} not ranked.`);
-  notes.push('Only US-listed companies are in our SEC data (for example L\'Oréal, Shiseido and Coty are not).');
+  // 29 Dec (Sneha's test: the pharma answer named beauty companies): no example names, for every industry
+  notes.push('Only US-listed companies are in our SEC data, so large companies listed only outside the US are not in this list.');
   // the group as the user said it: "airline companies", "banks", "airlines"
   const groupWord = spec.kind === 'all' ? groupLabel : spec.kind === 'competitors' ? 'competitors' : spec.bare ? groupLabel : `${groupLabel} companies`;
   // seccheck #13 / #15: "10 were asked" only when the user typed a number

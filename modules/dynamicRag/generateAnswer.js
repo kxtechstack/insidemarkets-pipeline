@@ -1008,7 +1008,8 @@ const LIMIT_START_WORDS = 5;
 // (29 Dec, dashboard: "Based on limited our intelligence, The Estée Lauder ...": "limited our" too)
 const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence|documents?)\b/i;
 const NEWS_LEAD = /^(?:(?:according to|based on|from|in)\s+(?:the\s+|our\s+)?(?:limited\s+)?(?:our\s+)?(?:news|news items?|data|intelligence|documents?),?\s+|(?:the|this|these|our)\s+(?:news|intelligence|documents?)(?:\s+items?)?\s+(?:also\s+)?(?:shows?|says?|suggests?|indicates?|reports?|reveals?|states?|confirms?|highlights?|mentions?)\s+that\s+)/i;
-const LIMITED_NEWS = /,?\s*(?:and\s+)?based on (?:limited|few|a few) (?:our )?(?:news|intelligence|documents?)(?:\s+items?)?(?=[\s.,;\[]|$)/gi;
+// (30 Dec, s2 test: "..., according to limited news in our intelligence [1]")
+const LIMITED_NEWS = /,?\s*(?:and\s+)?(?:based on|according to) (?:limited|few|a few) (?:our )?(?:news|intelligence|documents?)(?:\s+items?)?(?:\s+in\s+our\s+intelligence)?(?=[\s.,;\[]|$)/gi;
 const SAME_POINT_SHARE = 0.7;
 // v84 (Sneha, "list the tariff updates"): the user's OWN words ask for a
 // list (not the goal the AI guessed): every news found is a Key Signal
@@ -1275,13 +1276,16 @@ const isMainPart = (x) => x.kind === 'table' || (x.kind === 'points' && MAIN_PAR
 // (29 Dec: with each point's why line, which the paragraphs also said again,
 // and a trend's dates: "between 2026-04-01 and 2026-12-18" kept a paragraph that
 // said a trend again)
+// (30 Dec: with the table's column names and its notes, which the screen
+// shows too: "Ranking basis" told the notes of the SEC ranking again)
 const tableTextOf = (sections) => sections.filter(isMainPart).flatMap((x) => (x.kind === 'table'
-  ? (x.rows || []).filter((r) => !r.by_code).map((r) => [r.point, ...(r.cells || []).map((c) => c.text)].join(' '))
+  ? [...(x.sides || []), ...(x.notes || []), ...(x.rows || []).filter((r) => !r.by_code).map((r) => [r.point, ...(r.cells || []).map((c) => c.text)].join(' '))]
   : (x.points || []).map((p) => [p.text, p.why, p.trend].filter(Boolean).join(' ')))).join(' ');
 // each main part on its own, with its sources (29 Dec: a detail sentence that
 // says ONE row or point again, with the same sources, is left out)
+// (30 Dec: a ranking row with the column names, "Revenue", which say what its amount is)
 const mainPartsOf = (sections) => sections.filter(isMainPart).flatMap((x) => (x.kind === 'table'
-  ? (x.rows || []).filter((r) => !r.by_code).map((r) => ({ text: [r.point, ...(r.cells || []).map((c) => c.text)].join(' '), sources: [...new Set((r.cells || []).flatMap((c) => c.sources || []))] }))
+  ? (x.rows || []).filter((r) => !r.by_code).map((r) => ({ text: [r.point, ...(r.cells || []).map((c) => c.text), ...(x.sec_ranking ? x.sides || [] : [])].join(' '), sources: [...new Set((r.cells || []).flatMap((c) => c.sources || []))] }))
   : (x.points || []).map((p) => ({ text: [p.text, p.why, p.trend].filter(Boolean).join(' '), sources: p.sources || [] }))));
 function withoutSaidPoints(sections, summary) {
   const { saidAbove } = require('./detailedAnswer');

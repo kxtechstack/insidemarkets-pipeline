@@ -600,6 +600,23 @@ async function testStep2() {
     });
   }
 
+  for (const [text, want] of [
+    // 30 Dec (s2 test: "top 10 pharma companies" became "pharmacy"): a short
+    // form typed on purpose (the fix only adds 2+ letters at the end) stays
+    ['top 10 pharma companies by revenue', 'top 10 pharma companies by revenue'],
+    ['new infra projects', 'new infra projects'],
+    // must NOT change: real slips are still fixed
+    ['paint industr updates', 'paint industry updates'],
+    ['updates on paint industy', 'updates on paint industry'],
+    ['latst trnds in paint', 'latest trends in paint'],
+    ['what opportuinities do i have', 'what opportunities do i have'],
+  ]) {
+    await check(`Spelling: a short form stays, a slip is fixed: "${text}" -> "${want}"`, async () => {
+      const got = require('../modules/dynamicRag/preprocessQuery').fixSpelling(text, ['Lancôme', 'Shiseido']).text;
+      return got === want || got;
+    });
+  }
+
   await findsDates('Not a date: "march" as a word', 'women march for equal pay', '');
   await findsDates('Not a date: "Mar" in a name', 'Mar Tech funding news', '');
 
@@ -8018,6 +8035,12 @@ async function testStep10() {
     const pts = [{ code: 'P1', kind: 'fact', text: 'The UAE bans parabens in cosmetics', sources: book.nums(['x:1']) }];
     const r = answerer.checkSummary('Based on limited our intelligence, The UAE bans parabens in cosmetics [1]. Yes, the UAE bans parabens in cosmetics, based on limited our intelligence [1].', book, pts, 'q');
     return (r.ok && !/limited|intelligence/i.test(r.text) && /^The UAE bans parabens in cosmetics \[1\]\./.test(r.text)) || { t: r.text, p: r.problems };
+  });
+  await check('30 Dec (s2 test): "..., according to limited news in our intelligence [1]" is taken out; "according to our intelligence" without limited is left to the lead rule; a sentence about limited supply stays', async () => {
+    const book = answerer.sourceBook({ sources: { 'x:1': { title: 'ESG score of 75', text: 'The latest ESG score is 75. Limited supply of titanium dioxide raised costs.', date: '2026-08-27', module: 'policy' } } });
+    const pts = [{ code: 'P1', kind: 'fact', text: 'The latest ESG score is 75', sources: book.nums(['x:1']) }, { code: 'P2', kind: 'fact', text: 'Limited supply of titanium dioxide raised costs', sources: book.nums(['x:1']) }];
+    const r = answerer.checkSummary('The latest ESG score is 75, according to limited news in our intelligence [1]. Limited supply of titanium dioxide raised costs [1].', book, pts, 'q');
+    return (r.ok && !/limited news|our intelligence/i.test(r.text) && /^The latest ESG score is 75 \[1\]\./.test(r.text) && /Limited supply of titanium dioxide raised costs \[1\]\./.test(r.text)) || { t: r.text, p: r.problems };
   });
   await check('v78 fix 2: a sentence of the short answer that copies a line of what was not found ("No news found for ...") is taken out; the line stays in the list under the answer', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: FACTS, dynamic_rag_answer_v1: (t) => J({ answer: `The UAE bans parabens in cosmetics ${nums(t, 'UAE bans parabens')}. No news found for "zz nothing here at all" ${nums(t, 'UAE bans parabens')}.` }) };
