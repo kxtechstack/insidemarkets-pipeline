@@ -81,7 +81,7 @@ const row = (o) => ({ company: 'Asian Paints', measure: 'Revenue from Operations
     const { charts } = dc.chartsFromRows(rows, { question: 'Asian Paints revenue for the last 2 years' });
     const c = charts[0] || {};
     return (charts.length === 1 && c.kind === 'line' && eq(c.labels, ['FY 2024-25', 'FY 2025-26']) && eq(c.series[0].values, [33797.36, 34875.48])
-      && c.unit === 'INR crore' && eq(c.value_text, { prefix: 'INR ', suffix: ' cr' }) && eq(c.sources, [1]) && c.from_documents === true && /AP Annual Report/.test(c.note)) || c;
+      && c.unit === 'INR crore' && eq(c.value_text, { prefix: 'INR ', suffix: ' cr' }) && eq(c.sources, [1]) && c.from_documents === true && !/AP Annual Report|your documents|^From /i.test(c.note)) || c;
   });
   await check('companies of one currency, crore and lakh -> a bar, lakh converted to crore (1,40,501.68 lakh = 1,405.02 crore), said in the note', async () => {
     const { rows } = dc.checkRows([
@@ -205,6 +205,10 @@ const row = (o) => ({ company: 'Asian Paints', measure: 'Revenue from Operations
     const c = r.charts[0] || {};
     return (r.ai_calls === 1 && calls.length === 1 && c.kind === 'line' && eq(c.series[0].values, [33797.36, 34875.48]) && eq(c.sources, [1])
       && /left out \(not a document the answer cites\)/.test(r.notes.join())) || r;
+  });
+  await check('29 Dec (Sneha): the chart line under the heading never says where the numbers come from or how many were left out; that goes to the notes', async () => {
+    const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/docCharts'), 'utf8');
+    return (!/charts\[0\]\.note \+=/.test(src) && /out\.notes\.push\(`document chart: \$\{made\.left_out\} other number\(s\) not charted`\)/.test(src) && !/From your documents/.test(src)) || 'still on the chart';
   });
   await check('the AI reads the text of ALL pieces of the document (one source number), and no news text', async () => {
     calls = [];

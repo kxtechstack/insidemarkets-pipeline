@@ -92,7 +92,7 @@ const partsAbove = (name, aboveStems) => {
   const parts = name.split(/[-'’&]/).filter((x) => x.length >= 4);
   return name.length < 4 || parts.every((x) => aboveStems.has(stem(x)));
 };
-function restates(sentence, aboveText, skip = null) {
+function restates(sentence, aboveText, skip = null, minCover = 0.8) {
   const above = String(aboveText || '');
   if (!above) return false;
   const nums = numsOf(sentence);
@@ -107,7 +107,7 @@ function restates(sentence, aboveText, skip = null) {
   // the same figures (at least 2 amounts, not only years) with the same names
   if (nums.filter((n) => !isYear(n)).length >= 2 && cover >= 0.4) return true;
   // or nearly all of its wording is already there
-  return words.length >= 6 && cover >= 0.8;
+  return words.length >= 6 && cover >= minCover;
 }
 
 // 29 Dec (Govind slide 22, "Repetitive Information": the Facts list under
@@ -293,12 +293,29 @@ function linkingWordsOf(details) {
 // Sneha, "Compare Berger and Asian Paints": every paragraph said the table's
 // cells again in other words). A sentence whose figures, names and wording
 // are all in the table is left out; other lists are not used here.
-function checkDetails(details, check, above, shown, question = '', table = '') {
+// 29 Dec (Sneha, dashboard: "Compare Berger and Asian paints" and "trends in
+// indian paint industry"): a paragraph told one row of the table or one trend
+// again in its own words ("Berger has pushed into luxury interiors through its
+// 108 line ... [3][5][6][7]" = the products row, sources [3][5] and [6][7]).
+// A sentence whose sources are ALL sources of ONE main part (a table row or a
+// trend, risk, idea or gap), with every figure and name of it there and half
+// of its wording, says that part again.
+const SAME_SOURCES_COVER = 0.5;
+const citedIn = (t) => [...new Set([...String(t).matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))];
+function restatesOnePart(sentence, parts, skip) {
+  const cited = citedIn(sentence);
+  if (!cited.length) return false;
+  return (parts || []).some((p) => {
+    const own = new Set(p.sources || []);
+    return own.size > 0 && cited.every((n) => own.has(n)) && restates(sentence, p.text, skip, SAME_SOURCES_COVER);
+  });
+}
+function checkDetails(details, check, above, shown, question = '', table = '', parts = []) {
   const paragraphs = [];
   const problems = [];
   const written = sentencesOf(above);
   const offQuestion = offQuestionFor(question);
-  const skip = table ? linkingWordsOf(details) : null;
+  const skip = table || (parts || []).length ? linkingWordsOf(details) : null;
   for (const [k, item] of (Array.isArray(details) ? details : []).slice(0, DETAILED_MAX_PARAGRAPHS).entries()) {
     // a paragraph is {heading, text} (report style) or plain text
     const raw = item && typeof item === 'object' ? item.text : item;
@@ -320,6 +337,7 @@ function checkDetails(details, check, above, shown, question = '', table = '') {
       if (restates(s, [...written, ...kept].join(' '))) { problems.push(`detail ${k + 1}: left out (says again facts already written above): ${cutAt(s, 100)}`); continue; }
       if (shown.some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (copies a point shown below): ${cutAt(s, 100)}`); continue; }
       if (table && restates(s, table, skip)) { problems.push(`detail ${k + 1}: left out (says again what the main part below shows: the comparison table, trends, opportunities, risks or gaps): ${cutAt(s, 100)}`); continue; }
+      if (restatesOnePart(s, parts, skip)) { problems.push(`detail ${k + 1}: left out (says again one row or point of the main part below, with the same sources): ${cutAt(s, 100)}`); continue; }
       kept.push(s);
     }
     const own = kept.filter((s) => !isNoGap(s));
@@ -354,4 +372,4 @@ function checkDetails(details, check, above, shown, question = '', table = '') {
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, restates, saidAbove, linkingWordsOf, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };
+module.exports = { pointText, checkDetails, copies, restates, saidAbove, linkingWordsOf, restatesOnePart, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };

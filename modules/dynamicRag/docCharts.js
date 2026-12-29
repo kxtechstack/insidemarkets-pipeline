@@ -219,10 +219,12 @@ function chartsFromRows(rows, { question = '', title = '' } = {}) {
     : g[0].metric.charAt(0).toUpperCase() + g[0].metric.slice(1);
   const companies = [...new Set(g.map((r) => r.company))];
   const endYear = (r) => Math.max(...r.years);
-  const docsNamed = [...new Set(g.map((r) => r.doc))];
   const sources = [...new Set(g.map((r) => r.source))].sort((a, b) => a - b);
   const converted = g.some((r) => r.scale !== target);
-  const from = `From your documents (${docsNamed.join(', ')}), as reported.${converted ? ` Shown in ${target}.` : ''}`;
+  // 29 Dec (Govind: "Source : Your Documents is wrong"; Sneha: the source is
+  // already shown under the chart): the chart itself says nothing about where
+  // the numbers come from, only a unit change
+  const from = converted ? `Shown in ${target}.` : '';
   let chart;
   if (companies.length === 1) {
     const list = g.slice().sort((a, b) => endYear(a) - endYear(b));
@@ -302,7 +304,9 @@ async function docCharts(ctx) {
   const checked = checkRows(parsed.rows, docs, docPoints.map((p) => p.text).join('\n'));
   if (checked.dropped.length) out.notes.push(`document chart: ${checked.dropped.length} row(s) left out (${[...new Set(checked.dropped.map((d) => d.why))].join('; ')})`);
   const made = chartsFromRows(checked.rows, { question: ctx.question });
-  if (made.charts.length && made.left_out) made.charts[0].note += ` ${made.left_out} other number(s) not charted.`;
+  // 29 Dec (Sneha: nothing under the chart heading but a unit note): numbers
+  // left out of the chart are said in the notes (for us), not on the chart
+  if (made.charts.length && made.left_out) out.notes.push(`document chart: ${made.left_out} other number(s) not charted`);
   out.charts = made.charts;
   out.checked = checked;
   return out;

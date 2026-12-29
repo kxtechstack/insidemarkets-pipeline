@@ -166,7 +166,7 @@ const factsOf = (a) => (a.sections.find((x) => x.title === 'Facts') || { points:
   });
   await check('wiring: both detailed-answer checks get the table text', async () => {
     const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');
-    return (src.match(/summary, shown, question, tableTextOf\(sections\)\);/g) || []).length === 2 || 'not wired';
+    return (src.match(/summary, shown, question, tableTextOf\(sections\)(?:, mainPartsOf\(sections\))?\);/g) || []).length === 2 || 'not wired';
   });
   await check('must not change: news lists (search results) are never shortened', async () => {
     const secs = [{ title: 'News used in the answer', kind: 'list', items: [{ title: 'x', text: FACTS[0], sources: [1] }] }];
@@ -268,6 +268,54 @@ const factsOf = (a) => (a.sections.find((x) => x.title === 'Facts') || { points:
     const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
     const r = checkDetails([{ heading: 'Plant', text: 'Asian Paints commissioned Phase 1 of its Gujarat-Dahej VAE manufacturing facility [9].' }], pass1, 'Both are growing [1].', [], 'Compare Berger and Asian Paints', answerer.tableTextOf(cmpSecs));
     return (r.paragraphs.length === 1 && /Gujarat-Dahej/.test(r.paragraphs[0])) || r;
+  });
+  // 29 Dec 16:55 (Sneha, dashboard): a paragraph told ONE trend or ONE table
+  // row again, citing exactly its sources, in its own words
+  const T2 = [
+    ['Premium and functional finishes: Companies are shifting toward premium, durable, weather-protective, texture and application-specific paints. Berger Paints India, Shalimar Paints and Ultratech Texture Paints show this move.', [1, 2, 3, 4, 5, 6]],
+    ['Digital and AI customer tools: Paint companies are adding digital tools for shade selection, visualization and customer decisions. Asian Paints, JSW Paints and Shalimar Paints are expanding these tools.', [3, 20, 21]],
+  ];
+  const T2_DETAILS = [
+    { heading: 'Premium finishes shift', text: 'The clearest product direction is toward higher-value paints that offer durability, weather protection, textures and application-specific performance [1][2][3][4][5][6]. This suggests that buyers are being offered more than basic decorative coverage, with product choice increasingly linked to performance and finish quality [1][2][3][4][5][6].' },
+    { heading: 'Digital customer tools', text: 'Digital tools are becoming part of how paint companies support shade selection, visualization and customer decision-making [3][20][21]. This suggests that the industry is using digital interfaces to make premium and varied colour choices easier for customers to evaluate [3][20][21].' },
+  ];
+  const t2Secs = [{ title: 'Trends', kind: 'points', points: T2.map(([text, sources]) => ({ text, sources })) }];
+  const ROWS2 = [
+    { point: 'Products and premiumisation', cells: [{ text: 'Launched 108 luxury interiors line with Raseel Gujral Ansal, including paint finishes, wallpapers, thikri art and heritage colours.', sources: [3, 5] }, { text: 'Focuses on premiumisation, innovation, waterproofing, wood finishes, premium wall coatings, anti-damp emulsions and heat-resistant waterproofing.', sources: [6, 7] }] },
+    { point: 'Services and customer experience', cells: [{ text: 'Promotes WeatherCoat Longlife in Kerala and Berger Express Painting, alongside differentiated decorative paint offerings.', sources: [8] }, { text: 'Builds digital tools, 3-D visualization, Colour Warranty, home solutions and dealer and contractor training.', sources: [2, 7, 9] }] },
+  ];
+  const cmp2 = [{ kind: 'table', sides: ['Berger Paints India', 'Asian Paints'], rows: ROWS2 }];
+  const CMP2_DETAILS = [
+    { heading: 'Premium products and design', text: 'Berger has pushed into luxury interiors through its 108 line created with designer Raseel Gujral Ansal, spanning paint finishes, wallpapers, thikri art and heritage colours [3][5][6][7]. This suggests Berger is using design-led premiumisation to lift its decorative brand, while Asian Paints is linking premium products with technical performance categories [3][5][6][7].' },
+    { heading: 'Customer tools and service', text: 'Asian Paints is investing in digital customer tools, 3-D visualisation, Colour Warranty, home solutions, dealer and contractor training, and Eureka software for generating new product ideas [2][7][8][9][14][16].' },
+  ];
+  await check('29 Dec (Sneha, trends): a paragraph that tells ONE trend again with exactly its sources is left out (and its "This suggests ..." sentence with it); the Trends list stays whole', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails(T2_DETAILS, pass1, 'Trends point to premium paints [1].', [], 'what are the trends in indian paint industry', answerer.tableTextOf(t2Secs), answerer.mainPartsOf(t2Secs));
+    return (r.paragraphs.length === 0 && r.problems.filter((p) => /one row or point of the main part/.test(p)).length === 2) || r;
+  });
+  await check('29 Dec (Sneha, compare): a paragraph that tells ONE table row again with its sources is left out; a paragraph with a NEW name (Eureka) stays', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails(CMP2_DETAILS, pass1, 'Both are growing [1].', [], 'Compare Berger and Asian paints', answerer.tableTextOf(cmp2), answerer.mainPartsOf(cmp2));
+    return (r.paragraphs.length === 1 && /Eureka software/.test(r.paragraphs[0]) && !r.paragraphs.some((p) => /108 line/.test(p))) || r;
+  });
+  await check('mainPartsOf: each table row with all its cell sources, each main point with its own; never the code row, never Facts', async () => {
+    const parts = answerer.mainPartsOf([...cmp2, ...t2Secs, { title: 'Facts', kind: 'points', points: [{ text: 'a fact', sources: [9] }] }, { kind: 'table', sides: ['A', 'B'], rows: [{ point: 'items found', by_code: true, cells: [{ text: '3 items found', sources: [1] }] }] }]);
+    return (parts.length === 4 && JSON.stringify(parts[0].sources.sort((x, y) => x - y)) === '[3,5,6,7]' && /108 luxury/.test(parts[0].text) && JSON.stringify(parts[3].sources) === '[3,20,21]' && !parts.some((p) => /a fact|items found/.test(p.text))) || parts;
+  });
+  await check('must not change: a sentence with the same sources but a NEW figure, or mostly new wording, stays; one with a source the part does not have stays', async () => {
+    const { restatesOnePart } = require('../modules/dynamicRag/detailedAnswer');
+    const parts = answerer.mainPartsOf(t2Secs);
+    const newFigure = restatesOnePart('Digital tools for shade selection, visualization and customer decisions grew 40% among paint companies [3][20][21].', parts, null);
+    const otherSource = restatesOnePart('Paint companies are adding digital tools for shade selection, visualization and customer decisions [3][20][22].', parts, null);
+    const same = restatesOnePart('Paint companies are adding digital tools for shade selection, visualization and customer decisions [3][20][21].', parts, null);
+    const newWording = restatesOnePart('Customers now expect easier choices and quicker decisions when buying [3][20][21].', parts, null);
+    const noCite = restatesOnePart('Paint companies are adding digital tools for shade selection, visualization and customer decisions.', parts, null);
+    return (!newFigure && !otherSource && same && !noCite && !newWording) || { newFigure, otherSource, same, noCite, newWording };
+  });
+  await check('wiring: both detailed-answer checks get the main parts with their sources', async () => {
+    const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');
+    return (src.match(/question, tableTextOf\(sections\), mainPartsOf\(sections\)\);/g) || []).length === 2 || 'not wired';
   });
   await check('wiring: only under an answer the AI wrote (summary_by "ai"), after the news list is split', async () => {
     const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');

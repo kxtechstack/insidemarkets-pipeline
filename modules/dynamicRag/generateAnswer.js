@@ -1276,6 +1276,11 @@ const isMainPart = (x) => x.kind === 'table' || (x.kind === 'points' && MAIN_PAR
 const tableTextOf = (sections) => sections.filter(isMainPart).flatMap((x) => (x.kind === 'table'
   ? (x.rows || []).filter((r) => !r.by_code).map((r) => [r.point, ...(r.cells || []).map((c) => c.text)].join(' '))
   : (x.points || []).map((p) => [p.text, p.why, p.trend].filter(Boolean).join(' ')))).join(' ');
+// each main part on its own, with its sources (29 Dec: a detail sentence that
+// says ONE row or point again, with the same sources, is left out)
+const mainPartsOf = (sections) => sections.filter(isMainPart).flatMap((x) => (x.kind === 'table'
+  ? (x.rows || []).filter((r) => !r.by_code).map((r) => ({ text: [r.point, ...(r.cells || []).map((c) => c.text)].join(' '), sources: [...new Set((r.cells || []).flatMap((c) => c.sources || []))] }))
+  : (x.points || []).map((p) => ({ text: [p.text, p.why, p.trend].filter(Boolean).join(' '), sources: p.sources || [] }))));
 function withoutSaidPoints(sections, summary) {
   const { saidAbove } = require('./detailedAnswer');
   const above = [String(summary || '')];
@@ -1489,7 +1494,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         if (res.ok && detailed && Array.isArray(parsed.details)) {
           const ownName = understood && understood.client && understood.client.company_name;
           const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
-          const more = require('./detailedAnswer').checkDetails(parsed.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question, tableTextOf(sections));
+          const more = require('./detailedAnswer').checkDetails(parsed.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question, tableTextOf(sections), mainPartsOf(sections));
           check.problems.push(...more.problems);
           if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
         }
@@ -1503,7 +1508,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         if (detailed && Array.isArray(fallback.details)) {
           const ownName = understood && understood.client && understood.client.company_name;
           const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
-          const more = require('./detailedAnswer').checkDetails(fallback.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question, tableTextOf(sections));
+          const more = require('./detailedAnswer').checkDetails(fallback.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question, tableTextOf(sections), mainPartsOf(sections));
           check.problems.push(...more.problems);
           if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
         }
@@ -1684,4 +1689,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf };
+  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf, mainPartsOf };
