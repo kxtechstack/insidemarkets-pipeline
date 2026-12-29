@@ -292,12 +292,27 @@ const factsOf = (a) => (a.sections.find((x) => x.title === 'Facts') || { points:
   await check('29 Dec (Sneha, trends): a paragraph that tells ONE trend again with exactly its sources is left out (and its "This suggests ..." sentence with it); the Trends list stays whole', async () => {
     const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
     const r = checkDetails(T2_DETAILS, pass1, 'Trends point to premium paints [1].', [], 'what are the trends in indian paint industry', answerer.tableTextOf(t2Secs), answerer.mainPartsOf(t2Secs));
-    return (r.paragraphs.length === 0 && r.problems.filter((p) => /one row or point of the main part/.test(p)).length === 2) || r;
+    // (30 Dec: the paragraph is left out whole: its sentences tell the main part below again)
+    return (r.paragraphs.length === 0 && r.problems.filter((p) => /of its 2 sentences tell the main part below again/.test(p)).length === 2) || r;
   });
   await check('29 Dec (Sneha, compare): a paragraph that tells ONE table row again with its sources is left out; a paragraph with a NEW name (Eureka) stays', async () => {
     const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
     const r = checkDetails(CMP2_DETAILS, pass1, 'Both are growing [1].', [], 'Compare Berger and Asian paints', answerer.tableTextOf(cmp2), answerer.mainPartsOf(cmp2));
     return (r.paragraphs.length === 1 && /Eureka software/.test(r.paragraphs[0]) && !r.paragraphs.some((p) => /108 line/.test(p))) || r;
+  });
+  // 30 Dec (Sneha, n1 test: trend and risk answers kept 50-80 words, a
+  // paragraph lost its facts one sentence at a time and empty lines were left)
+  await check('30 Dec (n1): a paragraph where only ONE of three sentences tells a trend again is kept whole (a small repeat is fine), the sentence too', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const det = [{ heading: 'Digital customer tools', text: 'Digital tools are becoming part of how paint companies support shade selection, visualization and customer decision-making [3][20][21]. Asian Paints launched its Beautiful Homes app in 120 cities in November 2026 [3]. JSW Paints added an AI colour advisor to 4,000 dealer counters [20].' }];
+    const r = checkDetails(det, pass1, 'Trends point to premium paints [1].', [], 'what are the trends in indian paint industry', answerer.tableTextOf(t2Secs), answerer.mainPartsOf(t2Secs));
+    return (r.paragraphs.length === 1 && /Digital tools are becoming part/.test(r.paragraphs[0]) && /4,000 dealer counters/.test(r.paragraphs[0]) && r.problems.some((p) => /kept whole \(only 1 of its 3/.test(p))) || r;
+  });
+  await check('must not change (30 Dec): a paragraph where two of three sentences tell a trend again (other wording too) is left out whole', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const det = [{ heading: 'Premium finishes shift', text: `${T2_DETAILS[0].text} Ultratech opened a texture studio in Pune [4].` }];
+    const r = checkDetails(det, pass1, 'Trends point to premium paints [1].', [], 'what are the trends in indian paint industry', answerer.tableTextOf(t2Secs), answerer.mainPartsOf(t2Secs));
+    return (r.paragraphs.length === 0 && r.problems.some((p) => /2 of its 3 sentences/.test(p))) || r;
   });
   await check('mainPartsOf: each table row with all its cell sources, each main point with its own; never the code row, never Facts', async () => {
     const parts = answerer.mainPartsOf([...cmp2, ...t2Secs, { title: 'Facts', kind: 'points', points: [{ text: 'a fact', sources: [9] }] }, { kind: 'table', sides: ['A', 'B'], rows: [{ point: 'items found', by_code: true, cells: [{ text: '3 items found', sources: [1] }] }] }]);

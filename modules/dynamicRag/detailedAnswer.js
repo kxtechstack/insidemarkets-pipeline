@@ -317,6 +317,14 @@ function linkingWordsOf(details) {
 // trend, risk, idea or gap), with every figure and name of it there and half
 // of its wording, says that part again.
 const SAME_SOURCES_COVER = 0.5;
+// a detail paragraph is left out when at least this share of its sentences
+// tell the main part below again (30 Dec: 2 of 3, 1 of 1; 1 of 2 stays)
+const MAIN_REPEAT_SHARE = 0.6;
+// a sentence counts as telling the main part again when this share of its
+// words is there (other wording counts too: "Counterfeit products also suggest
+// a risk to brand trust" = the risk "Counterfeits can harm brand trust");
+// it only decides with the share above, a sentence alone is never left out
+const MAIN_REPEAT_COVER = 0.65;
 const citedIn = (t) => [...new Set([...String(t).matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))];
 function restatesOnePart(sentence, parts, skip) {
   const cited = citedIn(sentence);
@@ -351,14 +359,32 @@ function checkDetails(details, check, above, shown, question = '', table = '', p
     problems.push(...res.problems.map((x) => `detail ${k + 1}: ${x}`));
     if (!res.ok) { problems.push(`detail ${k + 1}: left out (did not pass the check)`); continue; }
     const kept = [];
+    // 30 Dec (Sneha, n1 test: "What can I expect in future of Paint industry"
+    // kept 55 words, 222 sentences were left out in 51 answers; a paragraph
+    // lost its facts one sentence at a time and a one-line "our intelligence
+    // suggests the direction is ..." was left): a sentence that tells the
+    // main part below again (table, trends, risks ...) is no longer left out
+    // alone. Only a paragraph that MOSTLY tells it again is left out
+    // (MAIN_REPEAT_SHARE of its sentences); a small repeat stays, with the
+    // paragraph whole. A sentence copied word for word stays left out.
+    const mainAgain = [];
     for (const s of sentencesOf(res.text)) {
       if ([...written, ...kept].some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (repeats a sentence above): ${cutAt(s, 100)}`); continue; }
       if (restates(s, [...written, ...kept].join(' '))) { problems.push(`detail ${k + 1}: left out (says again facts already written above): ${cutAt(s, 100)}`); continue; }
       if (shown.some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (copies a point shown below): ${cutAt(s, 100)}`); continue; }
-      if (table && restates(s, table, skip)) { problems.push(`detail ${k + 1}: left out (says again what the main part below shows: the comparison table, trends, opportunities, risks or gaps): ${cutAt(s, 100)}`); continue; }
-      if (restatesOnePart(s, parts, skip)) { problems.push(`detail ${k + 1}: left out (says again one row or point of the main part below, with the same sources): ${cutAt(s, 100)}`); continue; }
+      if (table && restates(s, table, skip, MAIN_REPEAT_COVER)) mainAgain.push({ s, why: 'says again what the main part below shows: the comparison table, trends, opportunities, risks or gaps' });
+      else if (restatesOnePart(s, parts, skip)) mainAgain.push({ s, why: 'says again one row or point of the main part below, with the same sources' });
+      // a reading that points back ("This suggests ...") right after a
+      // sentence that tells the main part again goes with that sentence
+      else if (kept.length && LEANS_BACK.test(s) && mainAgain.some((x) => x.s === kept[kept.length - 1])) mainAgain.push({ s, why: 'its reading of a sentence that says the main part below again' });
       kept.push(s);
     }
+    if (mainAgain.length && mainAgain.length >= MAIN_REPEAT_SHARE * kept.length) {
+      problems.push(...mainAgain.map((x) => `detail ${k + 1}: left out (${x.why}): ${cutAt(x.s, 100)}`));
+      problems.push(`detail ${k + 1}: left out (${mainAgain.length} of its ${kept.length} sentences tell the main part below again)`);
+      continue;
+    }
+    if (mainAgain.length) problems.push(`detail ${k + 1}: kept whole (only ${mainAgain.length} of its ${kept.length} sentences tell the main part below again)`);
     const own = kept.filter((s) => !isNoGap(s));
     if (own.length < kept.length) problems.push(`detail ${k + 1}: left out (a "nothing important was missing" sentence)`);
     kept.length = 0; kept.push(...own);
