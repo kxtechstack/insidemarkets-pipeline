@@ -1,0 +1,326 @@
+{
+ "about": "29 Dec (Sneha: test every kind of question before saying the chat is stable). Asian Paints (TEST). Run with: node scripts/checkBaseline.js run stable1 bank=stable, then: node scripts/checkBaseline.js quality stable1 bank=stable. 'tab' = the tab the main sources should come from (any = several; none = not in the data). 'status' = the expected status when it should not be answered normally.",
+ "questions": [
+  {
+   "kind": "trends / future",
+   "tab": "outlook",
+   "q": "What are the latest paint industry trends?"
+  },
+  {
+   "kind": "trends / future",
+   "tab": "outlook",
+   "q": "what are the trends in in indian paint industry"
+  },
+  {
+   "kind": "trends / future",
+   "tab": "outlook",
+   "q": "Future of industrial coatings in India"
+  },
+  {
+   "kind": "trends / future",
+   "tab": "outlook",
+   "q": "Will raw material costs keep rising?"
+  },
+  {
+   "kind": "risks",
+   "tab": "any",
+   "q": "what are the risks for asian paints"
+  },
+  {
+   "kind": "risks",
+   "tab": "any",
+   "q": "What should Asian Paints watch out for?"
+  },
+  {
+   "kind": "risks",
+   "tab": "any",
+   "q": "Any compliance risks for Asian Paints?"
+  },
+  {
+   "kind": "compare",
+   "tab": "any",
+   "q": "Compare Berger and Asian Paints"
+  },
+  {
+   "kind": "compare",
+   "tab": "any",
+   "q": "Compare Berger Paints and Birla Opus"
+  },
+  {
+   "kind": "compare",
+   "tab": "any",
+   "q": "How do Asian Paints and Kansai Nerolac compare on ESG?"
+  },
+  {
+   "kind": "compare",
+   "tab": "any",
+   "q": "Asian Paints vs JSW Dulux on new products"
+  },
+  {
+   "kind": "SWOT / strategy",
+   "tab": "any",
+   "q": "Give me a SWOT for Asian Paints"
+  },
+  {
+   "kind": "SWOT / strategy",
+   "tab": "any",
+   "q": "What are Asian Paints' strengths compared with competitors?"
+  },
+  {
+   "kind": "SWOT / strategy",
+   "tab": "any",
+   "q": "How can we be more technology efficient?"
+  },
+  {
+   "kind": "leads / opportunities",
+   "tab": "opportunities",
+   "q": "What are today's opportunities?"
+  },
+  {
+   "kind": "leads / opportunities",
+   "tab": "opportunities",
+   "q": "latest leads"
+  },
+  {
+   "kind": "leads / opportunities",
+   "tab": "opportunities",
+   "q": "Which new projects could need protective coatings?"
+  },
+  {
+   "kind": "leads / opportunities",
+   "tab": "opportunities",
+   "q": "who can I sell to"
+  },
+  {
+   "kind": "leads / opportunities",
+   "tab": "opportunities",
+   "q": "what opportuinities or leads i have for today"
+  },
+  {
+   "kind": "market (deals, funding, people)",
+   "tab": "market",
+   "q": "Any recent acquisitions in the coatings industry?"
+  },
+  {
+   "kind": "market (deals, funding, people)",
+   "tab": "market",
+   "q": "Latest leadership changes at paint companies"
+  },
+  {
+   "kind": "market (deals, funding, people)",
+   "tab": "market",
+   "q": "Which startups raised money recently?"
+  },
+  {
+   "kind": "market (deals, funding, people)",
+   "tab": "market",
+   "q": "latest inflation updates"
+  },
+  {
+   "kind": "policy / rules",
+   "tab": "policy",
+   "q": "What are the latest policy alerts?"
+  },
+  {
+   "kind": "policy / rules",
+   "tab": "policy",
+   "q": "Any new VOC regulations for paints?"
+  },
+  {
+   "kind": "policy / rules",
+   "tab": "policy",
+   "q": "Any GST notices to paint companies?"
+  },
+  {
+   "kind": "policy / rules",
+   "tab": "policy",
+   "q": "Rules on lead content in paints"
+  },
+  {
+   "kind": "competitor moves",
+   "tab": "competitor",
+   "q": "What is Berger Paints doing lately?"
+  },
+  {
+   "kind": "competitor moves",
+   "tab": "competitor",
+   "q": "Latest moves by Birla Opus"
+  },
+  {
+   "kind": "competitor moves",
+   "tab": "competitor",
+   "q": "Did any competitor cut prices?"
+  },
+  {
+   "kind": "competitor moves",
+   "tab": "competitor",
+   "q": "Which competitor launched new products recently?"
+  },
+  {
+   "kind": "ESG",
+   "tab": "sustainability",
+   "q": "What is Asian Paints' latest ESG score?"
+  },
+  {
+   "kind": "ESG",
+   "tab": "sustainability",
+   "q": "Which paint companies published sustainability reports?"
+  },
+  {
+   "kind": "ESG",
+   "tab": "sustainability",
+   "q": "Any pollution fines on coating companies?"
+  },
+  {
+   "kind": "documents (annual reports, uploads)",
+   "tab": "any",
+   "q": "revenue of Asian paints"
+  },
+  {
+   "kind": "documents (annual reports, uploads)",
+   "tab": "any",
+   "q": "What are Surventis 2030 targets?"
+  },
+  {
+   "kind": "documents (annual reports, uploads)",
+   "tab": "any",
+   "q": "What does the IBEF report say about paint demand?"
+  },
+  {
+   "kind": "documents (annual reports, uploads)",
+   "tab": "any",
+   "q": "What did the Berger Paints annual report say about risks?"
+  },
+  {
+   "kind": "SEC (US 10-K)",
+   "tab": "any",
+   "q": "top 5 paint companies by revenue"
+  },
+  {
+   "kind": "SEC (US 10-K)",
+   "tab": "any",
+   "q": "Give details about Sherwin-Williams"
+  },
+  {
+   "kind": "SEC (US 10-K)",
+   "tab": "any",
+   "q": "Compare PPG and Sherwin-Williams revenue"
+  },
+  {
+   "kind": "SEC (US 10-K)",
+   "tab": "any",
+   "q": "Give details about Estee Lauder Companies"
+  },
+  {
+   "kind": "SEC (US 10-K)",
+   "tab": "any",
+   "q": "top 10 pharma companies"
+  },
+  {
+   "kind": "dates",
+   "tab": "any",
+   "q": "Summarise this week's important news"
+  },
+  {
+   "kind": "dates",
+   "tab": "any",
+   "q": "What happened in the paint industry last month?"
+  },
+  {
+   "kind": "dates",
+   "tab": "any",
+   "q": "today's updates"
+  },
+  {
+   "kind": "dates",
+   "tab": "any",
+   "q": "What did Pidilite announce recently?"
+  },
+  {
+   "kind": "short / typo / vague",
+   "tab": "any",
+   "q": "asian paints"
+  },
+  {
+   "kind": "short / typo / vague",
+   "tab": "any",
+   "q": "berger"
+  },
+  {
+   "kind": "short / typo / vague",
+   "tab": "any",
+   "q": "whats new"
+  },
+  {
+   "kind": "short / typo / vague",
+   "tab": "any",
+   "q": "pls give me updates on paint industy"
+  },
+  {
+   "kind": "short / typo / vague",
+   "tab": "any",
+   "q": "help"
+  },
+  {
+   "kind": "other industries (not ours)",
+   "tab": "none",
+   "q": "Give me updates on fisheris industry",
+   "status": "nothing_found"
+  },
+  {
+   "kind": "other industries (not ours)",
+   "tab": "none",
+   "q": "TEll me about fintech industry",
+   "status": "nothing_found"
+  },
+  {
+   "kind": "other industries (not ours)",
+   "tab": "none",
+   "q": "What is the latest news on FMCG industry in India?",
+   "status": "nothing_found"
+  },
+  {
+   "kind": "other industries (not ours)",
+   "tab": "none",
+   "q": "Tesla's latest quarterly results",
+   "status": "nothing_found"
+  },
+  {
+   "kind": "other industries (not ours)",
+   "tab": "none",
+   "q": "News on the Indian banking sector",
+   "status": "nothing_found"
+  },
+  {
+   "kind": "other industries (not ours)",
+   "tab": "none",
+   "q": "Compare FMCG and Software industry?",
+   "status": "nothing_found"
+  },
+  {
+   "kind": "nearby industries (outside, with news)",
+   "tab": "any",
+   "q": "Any updates on the shipbuilding industry?"
+  },
+  {
+   "kind": "nearby industries (outside, with news)",
+   "tab": "any",
+   "q": "Any updates on the automobile industry?"
+  },
+  {
+   "kind": "nearby industries (outside, with news)",
+   "tab": "any",
+   "q": "Latest news on the cement industry in India"
+  },
+  {
+   "kind": "follow-on style",
+   "tab": "any",
+   "q": "What does lower-impact marine coatings mean for Asian Paints?"
+  },
+  {
+   "kind": "follow-on style",
+   "tab": "any",
+   "q": "Why is Birla Opus increasing competitive pressure on Asian Paints?"
+  }
+ ]
+}

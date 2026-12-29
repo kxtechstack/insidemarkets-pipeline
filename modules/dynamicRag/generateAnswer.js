@@ -47,7 +47,7 @@ const workflowTools = require('./runWorkflow');
 
 const MODULE_NAMES = { policy: 'Policy and Risk', market: 'Market Dynamics', outlook: 'Forward Outlook', competitor: 'Competitive Radar', sustainability: 'Sustainability Intelligence', custom: CUSTOM_MODULE_NAME, sec: SEC_MODULE_NAME, opportunities: OPP_MODULE_NAME };
 const SECTION_TITLES = {
-  extract_facts: 'Facts', summarise: 'Summary', compare: 'Comparison', cluster: 'Main groups of news',
+  extract_facts: 'Facts', summarise: 'Summary', compare: 'Comparison', cluster: 'Main groups',
   identify_patterns: 'Trends', identify_gaps: 'Gaps and unmet needs', discover_opportunities: 'Opportunities (ideas to test)',
   analyse_risks: 'Risks', retrieve_data: 'News found', structured_search: 'News found',
   // K: under an answer the AI wrote, the list is split in these two
@@ -1005,9 +1005,10 @@ const LIMIT_START_WORDS = 5;
 // 29 Dec (Govind: say "our intelligence", not "news"): the same lines written
 // with "intelligence" ("According to our intelligence,") are taken out too
 // (and with "documents": "According to the documents,", "The documents show that")
+// (29 Dec, dashboard: "Based on limited our intelligence, The Estée Lauder ...": "limited our" too)
 const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence|documents?)\b/i;
-const NEWS_LEAD = /^(?:(?:according to|based on|from|in)\s+(?:the\s+|our\s+)?(?:limited\s+)?(?:news|news items?|data|intelligence|documents?),?\s+|(?:the|this|these|our)\s+(?:news|intelligence|documents?)(?:\s+items?)?\s+(?:also\s+)?(?:shows?|says?|suggests?|indicates?|reports?|reveals?|states?|confirms?|highlights?|mentions?)\s+that\s+)/i;
-const LIMITED_NEWS = /,?\s*(?:and\s+)?based on (?:limited|few|a few) (?:news|intelligence|documents?)(?:\s+items?)?(?=[\s.,;\[]|$)/gi;
+const NEWS_LEAD = /^(?:(?:according to|based on|from|in)\s+(?:the\s+|our\s+)?(?:limited\s+)?(?:our\s+)?(?:news|news items?|data|intelligence|documents?),?\s+|(?:the|this|these|our)\s+(?:news|intelligence|documents?)(?:\s+items?)?\s+(?:also\s+)?(?:shows?|says?|suggests?|indicates?|reports?|reveals?|states?|confirms?|highlights?|mentions?)\s+that\s+)/i;
+const LIMITED_NEWS = /,?\s*(?:and\s+)?based on (?:limited|few|a few) (?:our )?(?:news|intelligence|documents?)(?:\s+items?)?(?=[\s.,;\[]|$)/gi;
 const SAME_POINT_SHARE = 0.7;
 // v84 (Sneha, "list the tariff updates"): the user's OWN words ask for a
 // list (not the goal the AI guessed): every news found is a Key Signal

@@ -312,6 +312,9 @@ function restatesOnePart(sentence, parts, skip) {
     return own.size > 0 && cited.every((n) => own.has(n)) && restates(sentence, p.text, skip, SAME_SOURCES_COVER);
   });
 }
+// a sentence about OUR INTELLIGENCE not having something (small grammar set)
+const NOT_IN_INTELLIGENCE = /^(?:our intelligence|the intelligence)\b[^.]*?\b(?:does not|doesn['’]t|do not|did not|has no|have no|is limited|lacks?|cannot|can not|gives no|shows no)\b/i;
+const onlyNotInIntelligence = (s) => NOT_IN_INTELLIGENCE.test(clean(s).trim());
 function checkDetails(details, check, above, shown, question = '', table = '', parts = []) {
   const paragraphs = [];
   const problems = [];
@@ -346,6 +349,13 @@ function checkDetails(details, check, above, shown, question = '', table = '', p
     if (own.length < kept.length) problems.push(`detail ${k + 1}: left out (a "nothing important was missing" sentence)`);
     kept.length = 0; kept.push(...own);
     if (!kept.length) continue;
+    // 29 Dec (Sneha, dashboard: "Quarterly coverage note: Our intelligence also
+    // notes a quarterly revenue figure covering Q3FY26, but does not provide the
+    // amount here"; compare: "Financials and margin pressure: Our intelligence
+    // does not show comparable Asian Paints quarterly financials here"): a
+    // paragraph that only says what our intelligence does not have tells the
+    // user nothing (the limits under the answer say it), so it is left out
+    if (kept.every(onlyNotInIntelligence)) { problems.push(`detail ${k + 1}: left out (only says what our intelligence does not have): ${cutAt(kept[0], 100)}`); continue; }
     // 15 Dec (TEST: "Capacity and channel push" showed only "This could
     // intensify competition ..."): a paragraph that starts by pointing back
     // has lost its first fact, so the whole paragraph is left out
@@ -374,4 +384,4 @@ function checkDetails(details, check, above, shown, question = '', table = '', p
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, restates, saidAbove, linkingWordsOf, restatesOnePart, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };
+module.exports = { pointText, checkDetails, onlyNotInIntelligence, copies, restates, saidAbove, linkingWordsOf, restatesOnePart, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };

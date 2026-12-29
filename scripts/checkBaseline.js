@@ -41,6 +41,15 @@ const BASE_URL = process.env.DR_TEST_URL || 'http://localhost:3000';
 const CLIENT_ID = process.env.DR_BASELINE_CLIENT_ID || '95ad0a1f-9048-4b60-80d7-db019b5d954b';   // Asian Paints (TEST)
 const USER_ID = process.env.DR_BASELINE_USER_ID || 'f303ad3e-b134-42a3-848e-c351069fcde3';
 const BANK = path.join(__dirname, 'baselineQuestionsAsianPaints.json');
+// 29 Dec (Sneha: test every kind of question before calling the chat stable):
+// "bank=stable" runs scripts/stableQuestions.json (default: the baseline bank)
+const BANKS = { baseline: BANK, stable: path.join(__dirname, 'stableQuestions.json') };
+const bankOf = (args) => {
+  const b = (args || []).find((a) => /^bank=/i.test(a));
+  const key = b ? b.slice(5).toLowerCase() : 'baseline';
+  if (!BANKS[key]) throw new Error(`no question bank "${key}" (use bank=baseline or bank=stable)`);
+  return BANKS[key];
+};
 const LOGS = path.join(__dirname, 'logs');
 // our AI account allows about 50 AI calls a minute; one full answer uses up to
 // about 10. 22 Dec (Sneha: a full run took 1.5 hours): 3 questions at a time
@@ -174,7 +183,7 @@ async function deleteChats(ids) {
 
 async function run(name, args) {
   if (!name) throw new Error('give a name for the run: node scripts/checkBaseline.js run before');
-  const bank = JSON.parse(fs.readFileSync(BANK, 'utf8')).questions;
+  const bank = JSON.parse(fs.readFileSync(bankOf(args), 'utf8')).questions;
   const want = wanted(args);
   fs.mkdirSync(LOGS, { recursive: true });
   const file = fileOf(name);
@@ -279,6 +288,76 @@ function compare(a, b) {
   console.log(`\nFull report: ${report}`);
 }
 
+// 29 Dec (Sneha: "every kind of question correct, relevant, no big
+// repetition, no news / documents words"): a quality look at ONE run, with
+// facts of the answer only (no AI judge). Every flag shows the words, so a
+// person decides. Report: scripts/logs/quality_<name>.txt
+const WORDS_NOT_WANTED = /\b(?:news(?:\s+items?)?|documents?|your data)\b/gi;
+const BROKEN_WORDING = /\b(?:limited our intelligence|our intelligence our|based on limited|the (?:provided|supplied) (?:figures|numbers|points|documents|information|sources))\b/gi;
+const isListLine = (l) => /^\s*(?:[-*•]|\d+[.)]|\|)/.test(l);
+const isHeading = (l) => /^\s*#{1,6}\s/.test(l) || /^\s*\*\*[^*]+\*\*\s*$/.test(l);
+const sentencesOf = (t) => String(t).split(/(?<=[.!?](?:\s*\[\d+\])*)\s+(?=[A-Z])/).map((x) => x.trim()).filter((x) => x.length > 25);
+const normal = (t) => String(t).toLowerCase().replace(/\[\d+\]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function qualityOf(f) {
+  const flags = [];
+  const okStatus = f.expect === 'nothing_found' ? f.status === 'nothing_found' : f.status === 'answered';
+  if (failedRun(f)) flags.push(`NOT FINISHED: ${f.status}`);
+  else if (!okStatus) flags.push(f.expect === 'nothing_found' ? `should say "does not cover" but status is ${f.status}` : `not answered (status ${f.status})`);
+  // the lists of sources at the end ("News used in the answer", "News found",
+  // "Other news found") are not on the dashboard screen: not looked at
+  const text = String(f.answer || '').split(/\n#{1,6}\s+(?:News used in the answer|News found|Other news found)\b/)[0];
+  const lines = text.split('\n');
+  for (const m of text.matchAll(WORDS_NOT_WANTED)) flags.push(`word "${m[0]}": …${text.slice(Math.max(0, m.index - 50), m.index + m[0].length + 40).replace(/\s+/g, ' ')}…`);
+  for (const m of text.matchAll(BROKEN_WORDING)) flags.push(`odd wording "${m[0]}": …${text.slice(Math.max(0, m.index - 40), m.index + m[0].length + 60).replace(/\s+/g, ' ')}…`);
+  if (f.status === 'answered') {
+    if (!/\[\d+\]/.test(text)) flags.push('no source numbers [n] in the answer');
+    if (text.length < 250) flags.push(`very short answer (${text.length} characters)`);
+  }
+  // a heading with nothing under it
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!isHeading(lines[i])) continue;
+    const next = lines.slice(i + 1).find((l) => l.trim());
+    if (!next || isHeading(next)) flags.push(`empty heading: ${lines[i].trim()}`);
+  }
+  // repetition: a paragraph sentence that says a list / table line again, and the same sentence twice
+  let restates = null;
+  try { ({ restates } = require('../modules/dynamicRag/detailedAnswer')); } catch (e) { /* not there */ }
+  const paraText = lines.filter((l) => l.trim() && !isListLine(l) && !isHeading(l)).join(' ');
+  const listText = lines.filter((l) => isListLine(l)).join(' ');
+  const seen = new Map();
+  for (const snt of sentencesOf(paraText)) {
+    if (restates && listText && restates(snt, listText, null, 0.6)) flags.push(`REPEAT of the list/table below: ${snt.slice(0, 160)}`);
+    const n = normal(snt);
+    if (seen.has(n)) flags.push(`SAME SENTENCE twice: ${snt.slice(0, 160)}`);
+    seen.set(n, true);
+  }
+  return flags;
+}
+function quality(name) {
+  if (!name) throw new Error('give the run name: node scripts/checkBaseline.js quality stable1');
+  const A = JSON.parse(fs.readFileSync(fileOf(name), 'utf8')).answers;
+  const keys = Object.keys(A).sort((x, y) => Number(x.slice(1)) - Number(y.slice(1)));
+  const L = [];
+  const rows = keys.map((k) => ({ k, f: A[k], flags: qualityOf(A[k]) }));
+  const bad = rows.filter((r) => r.flags.length);
+  L.push(`Quality of run "${name}": ${rows.length} questions, ${rows.length - bad.length} with no flag, ${bad.length} with flags`);
+  const kinds = [...new Set(rows.map((r) => r.f.kind))];
+  for (const kd of kinds) { const rs = rows.filter((r) => r.f.kind === kd); L.push(`  ${kd}: ${rs.filter((r) => !r.flags.length).length}/${rs.length} clean`); }
+  L.push('(A flag is a hint to look at, not always a mistake: a company or report NAME with "news" in it is fine.)');
+  for (const { k, f, flags } of rows) {
+    L.push('');
+    L.push(`${k} [${f.kind}] ${f.q}`);
+    L.push(`   ${f.status}${f.expect !== 'answered' ? ` (expected ${f.expect})` : ''} · ${f.sources.length} sources · ${Math.round((f.ms || 0) / 1000)} s`);
+    for (const fl of flags) L.push(`   ! ${fl}`);
+    L.push(`   ANSWER: ${String(f.answer || '').replace(/\n+/g, ' ¶ ').slice(0, 1500)}`);
+  }
+  fs.mkdirSync(LOGS, { recursive: true });
+  const report = path.join(LOGS, `quality_${String(name).replace(/[^\w-]/g, '_')}.txt`);
+  fs.writeFileSync(report, `${L.join('\n')}\n`, 'utf8');
+  console.log(L.slice(0, 2 + kinds.length).join('\n'));
+  console.log(`\nFull report: ${report}`);
+}
+
 // a short look at one run: status and sources per question
 function show(name) {
   const A = JSON.parse(fs.readFileSync(fileOf(name), 'utf8')).answers;
@@ -289,13 +368,13 @@ function show(name) {
   }
 }
 
-module.exports = { wanted, factsOf, parallelOf, failedStatus, failedRun, whyOf };
+module.exports = { wanted, factsOf, parallelOf, failedStatus, failedRun, whyOf, qualityOf, bankOf };
 
 if (require.main === module) {
   const [cmd, ...rest] = process.argv.slice(2);
-  const go = cmd === 'run' ? run(rest[0], rest.slice(1)) : cmd === 'compare' ? Promise.resolve(compare(rest[0], rest[1])) : cmd === 'show' ? Promise.resolve(show(rest[0])) : null;
+  const go = cmd === 'run' ? run(rest[0], rest.slice(1)) : cmd === 'compare' ? Promise.resolve(compare(rest[0], rest[1])) : cmd === 'show' ? Promise.resolve(show(rest[0])) : cmd === 'quality' ? Promise.resolve(quality(rest[0])) : null;
   if (!go) {
-    console.log('Use: node scripts/checkBaseline.js run <name> [q1-50] [p1-p4]   |   compare <before> <after>   |   show <name>');
+    console.log('Use: node scripts/checkBaseline.js run <name> [bank=stable] [q1-50] [p1-p4]   |   compare <before> <after>   |   show <name>   |   quality <name>');
     process.exit(1);
   }
   go.catch((e) => { console.error(`STOPPED: ${e.message}`); process.exit(1); });

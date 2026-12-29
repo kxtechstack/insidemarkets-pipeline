@@ -407,6 +407,20 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     const r = da.withoutNoGapLines(t);
     return (/30,769\.48/.test(r) && !/provided documents \[|supplied documents/.test(r) && /provided documents to SEBI/.test(r)) || r;
   });
+  await check('29 Dec (Sneha, dashboard): a paragraph that ONLY says what our intelligence does not have is left out (revenue "Quarterly coverage note", compare "Financials and margin pressure"); the other paragraphs stay', async () => {
+    const details = [
+      { heading: 'Decorative revenue share', text: 'Decorative and Home décor generated 30,830.4 crore and accounted for 86.8% of revenue [1].' },
+      { heading: 'Quarterly coverage note', text: 'Our intelligence also notes a quarterly revenue figure covering Q3FY26, but does not provide the amount here [2].' },
+      { heading: 'Financials and margin pressure', text: 'Our intelligence does not show comparable Asian Paints quarterly financials here, so direct quarterly financial comparison is limited [2].' },
+    ];
+    const r = da.checkDetails(details, (t) => ({ ok: true, problems: [], text: t }), 'Asian Paints revenue rose [1].', [], 'revenue of Asian paints');
+    return (r.paragraphs.length === 1 && /86\.8%/.test(r.paragraphs[0]) && r.problems.filter((p) => /only says what our intelligence does not have/.test(p)).length === 2) || r;
+  });
+  await check('must not change (29 Dec): a paragraph with a real fact AND an "our intelligence does not ..." sentence stays whole; a sentence that names our intelligence with a fact is not a gap line', async () => {
+    const details = [{ heading: 'Prices', text: 'Berger raised prices by 3-4% across products [1]. Our intelligence does not show the Asian Paints price change [2].' }];
+    const r = da.checkDetails(details, (t) => ({ ok: true, problems: [], text: t }), 'Prices rose [1].', [], 'prices');
+    return (r.paragraphs.length === 1 && /3-4%/.test(r.paragraphs[0]) && /does not show/.test(r.paragraphs[0]) && !da.onlyNotInIntelligence('Our intelligence shows Berger raised prices by 3-4% [1].') && da.onlyNotInIntelligence("Our intelligence doesn't give the amount [2].")) || r;
+  });
   await check('must not change (29 Dec): "Berger provided figures for FY27", "the company provided numbers to SEBI" (no "the" before provided) stay', async () => {
     const t = 'Berger provided figures for FY27 guidance [1]. The company provided numbers to SEBI in its filing [2].';
     const r = da.withoutNoGapLines(t);
