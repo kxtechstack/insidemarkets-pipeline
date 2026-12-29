@@ -1248,6 +1248,15 @@ function splitUsedList(sections, summary) {
     return [{ ...s, title: SECTION_TITLES.list_used, items: used }, { ...s, title: SECTION_TITLES.list_other, items: other }];
   });
 }
+// the AI's "does not cover" reason names the client, but the question is
+// not about the client: it names neither the client nor its own business
+// ("we", "our", "us" or the client's name in the question = about the client)
+function readsClientIn(reason, question, understood) {
+  const own = String((understood && understood.client && understood.client.company_name) || '').trim();
+  if (!own || (understood && understood.about_own_business)) return false;
+  const q = String(question || (understood && (understood.question_text || understood.question_typed)) || '');
+  return ownNameIn(reason, own) && !questionAboutUs(q, own);
+}
 async function generateAnswer(run, workflow, understood, request, options = {}) {
   const book = sourceBook(run);
   // 3 Dec: an SEC ranking (only when Step 9 made one) is numbered first and shown first
@@ -1380,6 +1389,18 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         // built from news about something else. No field (an older prompt)
         // or yes / partly = exactly as before.
         if (String(parsed.covers_question || '').trim().toLowerCase() === 'no') {
+          // 29 Dec (Govind slide 22, "Whats Surventis 2030 targets?": 8 right
+          // facts about Surventis, and the AI said "The news does not cover
+          // Surventis 2030 targets for Asian Paints ... the points are only
+          // about Surventis"): the AI read the client into a question about
+          // another company. A "no" whose reason names the client, when the
+          // question neither names the client nor asks about its own business,
+          // is that misreading: it is not taken (asked once more if a call is
+          // left, else code's own short answer from the points)
+          if (readsClientIn(text, question, u)) {
+            check.problems.push(`the AI said the news does not cover the question because it is not about ${c.company_name}, which the question does not ask: not taken (${cut(text, 200)})`);
+            continue;
+          }
           notCovered = true;
           check.not_covered = cut(text, 300);
           break;
@@ -1604,4 +1625,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer };
+  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn };

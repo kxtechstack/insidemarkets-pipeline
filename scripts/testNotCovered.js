@@ -75,6 +75,45 @@ const ask = (detailed) => answerer.generateAnswer(run(), wf, und, { request_id: 
       const a = await ask(detailed);
       return a.status === 'answered' || a.status;
     });
+
+    // 29 Dec (Govind slide 22, "Whats Surventis 2030 targets?": the AI said "The news does not
+    // cover Surventis 2030 targets for Asian Paints ... the points are only about Surventis")
+    const useSeq = (replies) => { asked = []; let k = 0; wt.useAi(async (messages, opts) => { asked.push({ messages, opts }); return JSON.stringify(replies[Math.min(k++, replies.length - 1)]); }); };
+    const askQ = (q, extra = {}) => answerer.generateAnswer(run(), wf, { ...und, question_text: q, ...extra }, { request_id: 'r', original_query: q }, { save: false, detailed });
+    const MISREAD = { covers_question: 'no', answer: 'The news does not cover Berger 2030 targets for Asian Paints in the Paints & Coatings industry; the points are only about Berger [2].' };
+    await check(`${tag} 29 Dec: a question about ANOTHER company, the AI says "no" only because the news is not about the client -> not taken, asked once more, the second answer is shown`, async () => {
+      useSeq([MISREAD, { covers_question: 'yes', answer: ANSWER }]);
+      const a = await askQ('Whats Berger 2030 targets?');
+      return (a.status === 'answered' && a.summary_by === 'ai' && /Rs 2,000 crore/.test(a.summary) && asked.length === 2 && !a.check.not_covered
+        && a.check.problems.some((x) => /not about Asian Paints, which the question does not ask: not taken/.test(x))) || { st: a.status, by: a.summary_by, n: asked.length, c: a.check };
+    });
+    await check(`${tag} 29 Dec: both tries misread the same way -> code's own short answer from the points, never "the news does not answer"`, async () => {
+      useSeq([MISREAD, MISREAD]);
+      const a = await askQ('Whats Berger 2030 targets?');
+      return (a.status !== 'nothing_found' && a.summary !== ANSWER_TEXT.nothing_answers && a.summary_by === 'code' && asked.length === 2 && a.sources.length > 0) || { st: a.status, s: a.summary, n: asked.length };
+    });
+    await check(`${tag} must not change (29 Dec): the question names the client -> "no" stays the honest message`, async () => {
+      useSeq([MISREAD]);
+      const a = await askQ('What are Asian Paints 2030 targets?');
+      return (a.status === 'nothing_found' && asked.length === 1) || { st: a.status, n: asked.length };
+    });
+    await check(`${tag} must not change (29 Dec): the question says "our" / "we" -> "no" stays the honest message`, async () => {
+      useSeq([MISREAD]);
+      const a1 = await askQ('What are our 2030 targets?');
+      useSeq([MISREAD]);
+      const a2 = await askQ('How do we compare on 2030 targets?');
+      return (a1.status === 'nothing_found' && a2.status === 'nothing_found') || [a1.status, a2.status];
+    });
+    await check(`${tag} must not change (29 Dec): about the client's own business (Step 5) -> "no" stays the honest message`, async () => {
+      useSeq([MISREAD]);
+      const a = await askQ('Whats the 2030 target situation?', { about_own_business: true });
+      return (a.status === 'nothing_found' && asked.length === 1) || { st: a.status, n: asked.length };
+    });
+    await check(`${tag} must not change (29 Dec): a "no" whose reason does not name the client -> the honest message, one call`, async () => {
+      useSeq([{ covers_question: 'no', answer: 'The points do not give any 2030 targets for Berger [2].' }]);
+      const a = await askQ('Whats Berger 2030 targets?');
+      return (a.status === 'nothing_found' && asked.length === 1) || { st: a.status, n: asked.length };
+    });
   }
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
