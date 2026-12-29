@@ -99,21 +99,42 @@ const factsOf = (a) => (a.sections.find((x) => x.title === 'Facts') || { points:
       return (a.summary_by === 'code' && factsOf(a).length === 6) || { by: a.summary_by, n: factsOf(a).length };
     });
   }
-  await check('29 Dec (Sneha): EVERY list of points is cleaned the same way: Summary, Trends, Opportunities -> only the new points stay', async () => {
+  await check('29 Dec (Sneha): Facts and Summary lists drop what the answer gives; the MAIN parts (Trends, Opportunities, Risks, Gaps) are never shortened', async () => {
     const secs = [
       { title: 'Summary', kind: 'points', points: [{ text: FACTS[0], sources: [1] }, { text: FACTS[4], sources: [1] }] },
       { title: 'Trends', kind: 'points', points: [{ text: `Emission cuts: ${FACTS[3]}`, sources: [1] }, { text: 'Supplier audits: over 90% of high-risk suppliers will be audited.', sources: [1] }] },
       { title: 'Opportunities (ideas to test)', kind: 'points', points: [{ text: 'Offer a low-carbon primer to coatings buyers chasing the 20% raw material cut.', why: 'Based on the raw material target.', sources: [1] }] },
+      { title: 'Risks', kind: 'points', points: [{ text: FACTS[1], sources: [1] }] },
+      { title: 'Gaps and unmet needs', kind: 'points', points: [{ text: FACTS[2], sources: [1] }] },
     ];
     const r = answerer.withoutSaidPoints(secs, ANSWER);
-    const t = (title) => (r.sections.find((x) => x.title === title) || { points: [] }).points.map((p) => p.text);
-    return (t('Summary').length === 1 && /70%/.test(t('Summary')[0]) && t('Trends').length === 1 && /Supplier audits/.test(t('Trends')[0]) && t('Opportunities (ideas to test)').length === 1
-      && JSON.stringify(r.out) === JSON.stringify([{ n: 1, title: 'Summary' }, { n: 1, title: 'Trends' }])) || r;
+    const n = (title) => (r.sections.find((x) => x.title === title) || { points: [] }).points.length;
+    return (n('Summary') === 1 && n('Trends') === 2 && n('Opportunities (ideas to test)') === 1 && n('Risks') === 1 && n('Gaps and unmet needs') === 1
+      && JSON.stringify(r.out) === JSON.stringify([{ n: 1, title: 'Summary' }])) || r;
   });
-  await check('a point said in an EARLIER list is not said again in a later one (Trends repeats a Summary point)', async () => {
+  await check('a list AFTER a main part does not repeat it (a Summary point that says a trend again is left out; the trend stays)', async () => {
+    const secs = [
+      { title: 'Trends', kind: 'points', points: [{ text: 'Retail push: Berger plans 2,500 exclusive outlets by March 2029.', sources: [1] }] },
+      { title: 'Summary', kind: 'points', points: [{ text: 'Berger plans 2,500 exclusive outlets by March 2029.', sources: [1] }, { text: 'Berger acquired 100% of Rocland Private Limited.', sources: [2] }] },
+    ];
+    const r = answerer.withoutSaidPoints(secs, 'Berger is expanding [1].');
+    return (r.sections[0].points.length === 1 && r.sections[1].points.length === 1 && /Rocland/.test(r.sections[1].points[0].text)) || r;
+  });
+  await check('29 Dec (Sneha): a trends answer keeps its Trends list; the detail sentence that says a trend again is left out instead', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const secs = [{ title: 'Trends', kind: 'points', points: [{ text: 'Input cost and price hikes: Rising input costs are pushing paintmakers to take selective or further price increases, while margin pressure remains a concern.', sources: [1] }] }];
+    const main = answerer.tableTextOf(secs);
+    const details = [
+      { heading: 'Input costs and pricing', text: 'Rising input costs are pushing paintmakers to take selective or further price increases, while margin pressure remains a concern [1].' },
+      { heading: 'Berger price move', text: 'Berger Paints took a 3-4% price hike in November across products [2].' },
+    ];
+    const r = checkDetails(details, (t) => ({ ok: true, problems: [], text: t }), 'Paint trends point to cost pressure [1].', [], 'What are the latest paint industry trends?', main);
+    return (/Input cost and price hikes/.test(main) && r.paragraphs.length === 1 && /3-4%/.test(r.paragraphs[0])) || { main, r };
+  });
+  await check('a point said in an EARLIER plain list is not said again in a later plain list (Facts repeats a Summary point)', async () => {
     const secs = [
       { title: 'Summary', kind: 'points', points: [{ text: 'Berger plans 2,500 exclusive outlets by March 2029 in eastern India.', sources: [1] }] },
-      { title: 'Trends', kind: 'points', points: [{ text: 'Retail push: Berger plans 2,500 exclusive outlets by March 2029.', sources: [1] }] },
+      { title: 'Facts', kind: 'points', points: [{ text: 'Berger plans 2,500 exclusive outlets by March 2029.', sources: [1] }] },
     ];
     const r = answerer.withoutSaidPoints(secs, 'Berger is expanding [1].');
     return (r.sections.length === 1 && r.sections[0].title === 'Summary' && r.sections[0].points.length === 1) || r;
@@ -126,6 +147,26 @@ const factsOf = (a) => (a.sections.find((x) => x.title === 'Facts') || { points:
     const tb = r.sections[0];
     return (tb.rows.length === 1 && tb.rows[0].cells.length === 2 && tb.differences.length === 1 && /retail/.test(tb.differences[0].text)
       && r.sections[1].points.length === 1 && /Rocland/.test(r.sections[1].points[0].text)) || r;
+  });
+  await check('29 Dec (compare answer): a detail sentence that says again what the comparison table shows is left out; a new one stays', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const table = 'Leadership Berger confirms Abhijit Roy as MD and CEO, giving leadership continuity. Its annual report highlights customer, supplier and partner relationships. Asian Paints reports competition from more choices and a risk of market share loss.';
+    const details = [
+      { heading: 'Leadership and strategy', text: 'Berger confirmed Abhijit Roy as MD and CEO, giving the company leadership continuity, and its annual report stresses customer, supplier and partner relationships [1][2].' },
+      { heading: 'Hindupur plant', text: 'Berger started an automated 36,000-tonne solvent-based paint plant at Hindupur [3].' },
+    ];
+    const r = checkDetails(details, (t) => ({ ok: true, problems: [], text: t }), 'Both are growing [1].', [], 'Compare Berger and Asian Paints', table);
+    const without = checkDetails(details, (t) => ({ ok: true, problems: [], text: t }), 'Both are growing [1].', [], 'Compare Berger and Asian Paints');
+    return (r.paragraphs.length === 1 && /Hindupur/.test(r.paragraphs[0]) && r.problems.some((x) => /says again what the main part below shows/.test(x)) && without.paragraphs.length === 2) || { r, without: without.paragraphs.length };
+  });
+  await check('tableTextOf: the cells of comparison tables (never the code row of news counts) and the points of main parts; never Facts', async () => {
+    const secs = [{ kind: 'table', rows: [{ point: 'Moves', cells: [{ text: 'Berger plans outlets.' }, { text: 'Asian Paints builds VAE.' }] }, { point: 'news items found in your data', by_code: true, cells: [{ text: '25 news items found' }] }] }, { title: 'Facts', kind: 'points', points: [{ text: 'a fact' }] }, { title: 'Trends', kind: 'points', points: [{ text: 'a trend' }] }, { title: 'Opportunities (ideas to test)', kind: 'points', points: [{ text: 'an idea' }] }];
+    const t = answerer.tableTextOf(secs);
+    return (/Berger plans outlets/.test(t) && /Asian Paints builds VAE/.test(t) && !/25 news/.test(t) && !/a fact/.test(t) && /a trend/.test(t) && /an idea/.test(t) && answerer.tableTextOf([{ title: 'Summary', kind: 'points', points: [{ text: 'x' }] }]) === '') || t;
+  });
+  await check('wiring: both detailed-answer checks get the table text', async () => {
+    const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');
+    return (src.match(/summary, shown, question, tableTextOf\(sections\)\);/g) || []).length === 2 || 'not wired';
   });
   await check('must not change: news lists (search results) are never shortened', async () => {
     const secs = [{ title: 'News used in the answer', kind: 'list', items: [{ title: 'x', text: FACTS[0], sources: [1] }] }];

@@ -263,7 +263,11 @@ const withoutOffQuestion = (text, question = '') => {
   const kept = all.filter((s, k) => k === 0 || !off.test(clean(s)));
   return { text: kept.join(' '), out: all.filter((s) => !kept.includes(s)) };
 };
-function checkDetails(details, check, above, shown, question = '') {
+// table: the text of the comparison table shown under the answer (29 Dec,
+// Sneha, "Compare Berger and Asian Paints": every paragraph said the table's
+// cells again in other words). A sentence whose figures, names and wording
+// are all in the table is left out; other lists are not used here.
+function checkDetails(details, check, above, shown, question = '', table = '') {
   const paragraphs = [];
   const problems = [];
   const written = sentencesOf(above);
@@ -288,6 +292,7 @@ function checkDetails(details, check, above, shown, question = '') {
       if ([...written, ...kept].some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (repeats a sentence above): ${cutAt(s, 100)}`); continue; }
       if (restates(s, [...written, ...kept].join(' '))) { problems.push(`detail ${k + 1}: left out (says again facts already written above): ${cutAt(s, 100)}`); continue; }
       if (shown.some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (copies a point shown below): ${cutAt(s, 100)}`); continue; }
+      if (table && restates(s, table)) { problems.push(`detail ${k + 1}: left out (says again what the main part below shows: the comparison table, trends, opportunities, risks or gaps): ${cutAt(s, 100)}`); continue; }
       kept.push(s);
     }
     const own = kept.filter((s) => !isNoGap(s));

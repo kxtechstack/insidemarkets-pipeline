@@ -1257,6 +1257,19 @@ function readsClientIn(reason, question, understood) {
   const q = String(question || (understood && (understood.question_text || understood.question_typed)) || '');
   return ownNameIn(reason, own) && !questionAboutUs(q, own);
 }
+// 29 Dec (Sneha: "when someone asks for a trend or a comparison, the main
+// thing is the trends and their points or the comparison table"): these
+// parts are the answer itself, with what the paragraphs do not have (dates,
+// source counts, trend or one-off, why, a side by side table). They are
+// never shortened; a paragraph sentence that says them again is left out.
+// Facts and Summary lists are plain points: those are shortened instead.
+const MAIN_PARTS = new Set([SECTION_TITLES.identify_patterns, SECTION_TITLES.discover_opportunities, SECTION_TITLES.analyse_risks, SECTION_TITLES.identify_gaps]);
+const isMainPart = (x) => x.kind === 'table' || (x.kind === 'points' && MAIN_PARTS.has(x.title));
+// the text of the main parts: the comparison table cells (not the code row of
+// news counts) and the points of the trends, opportunities, risks and gaps
+const tableTextOf = (sections) => sections.filter(isMainPart).flatMap((x) => (x.kind === 'table'
+  ? (x.rows || []).filter((r) => !r.by_code).map((r) => [r.point, ...(r.cells || []).map((c) => c.text)].join(' '))
+  : (x.points || []).map((p) => p.text))).join(' ');
 function withoutSaidPoints(sections, summary) {
   const { saidAbove } = require('./detailedAnswer');
   const above = [String(summary || '')];
@@ -1279,6 +1292,8 @@ function withoutSaidPoints(sections, summary) {
       return [{ ...x, differences: keep(x.differences, x.title || 'Comparison') }];
     }
     if (x.kind !== 'points' || (x.empty_headings || []).length || x.cut_headings) return [x];
+    // a main part (trends, opportunities, risks, gaps) is never shortened; the lists after it do not repeat it
+    if (isMainPart(x)) { for (const p of x.points || []) above.push(p.why ? `${p.text} ${p.why}` : p.text); return [x]; }
     const points = keep(x.points, x.title);
     return points.length ? [{ ...x, points }] : [];
   });
@@ -1468,7 +1483,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         if (res.ok && detailed && Array.isArray(parsed.details)) {
           const ownName = understood && understood.client && understood.client.company_name;
           const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
-          const more = require('./detailedAnswer').checkDetails(parsed.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question);
+          const more = require('./detailedAnswer').checkDetails(parsed.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question, tableTextOf(sections));
           check.problems.push(...more.problems);
           if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
         }
@@ -1482,7 +1497,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
         if (detailed && Array.isArray(fallback.details)) {
           const ownName = understood && understood.client && understood.client.company_name;
           const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
-          const more = require('./detailedAnswer').checkDetails(fallback.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question);
+          const more = require('./detailedAnswer').checkDetails(fallback.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question, tableTextOf(sections));
           check.problems.push(...more.problems);
           if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
         }
@@ -1663,4 +1678,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints };
+  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf };
