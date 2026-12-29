@@ -178,6 +178,55 @@ const factsOf = (a) => (a.sections.find((x) => x.title === 'Facts') || { points:
     const r = answerer.withoutSaidPoints(secs, ANSWER);
     return (r.out.length === 0 && r.sections[0].points.length === 1) || r;
   });
+  // 29 Dec (Sneha, dashboard "what are the risks for asian paints"): the
+  // paragraphs said every risk of the Risks list again, with its why line and
+  // linking words ("which suggests", "points to") added
+  const RISKS = [
+    ['Asian Paints faces competition-law scrutiny over alleged dealer agreements, exclusive supply arrangements and resale price maintenance.', 'Investigations and adverse findings could restrict dealer practices and create legal and operational consequences.'],
+    ['Asian Paints must prepare for emerging regulations, including Labour Codes and Data Privacy laws.', 'Failure to be ready could create compliance gaps and penalties.'],
+    ['Asian Paints faces heightened competition in decorative paints, including from Grasim/Opus, Berger and Kansai Nerolac.', 'Competitor actions can pressure market share, pricing and revenue.'],
+    ['Asian Paints faces counterfeit products in the market.', 'Counterfeits can harm brand trust, customer protection and sales.'],
+    ['Asian Paints faces shifting consumer preferences.', 'Changes in demand could reduce relevance of existing products and services.'],
+    ['Use of pigments, solvents, additives and other chemical substances in paint formulations could pose health, safety or environmental risks.', 'Poor handling during manufacturing, application or disposal could harm people and the environment.'],
+    ['Asian Paints faces supply chain disruptions.', 'Disruptions could affect production, input availability and customer supply.'],
+    ['Asian Paints faces raw material inflation and supply constraints.', 'Higher input costs and constrained supply could pressure margins and production.'],
+    ['Asian Paints tracks mixed progress against FY2030 ESG targets, including a gap in renewable electricity.', 'Falling short of stated sustainability goals could weaken credibility with stakeholders.'],
+    ['Asian Paints reported FY26 hazardous waste, effluent and emissions reductions below stated targets.', 'Missed environmental targets could harm ESG performance and stakeholder trust.'],
+  ];
+  const RISK_DETAILS = [
+    { heading: 'ESG credibility', text: 'Asian Paints tracks mixed progress against FY2030 ESG targets, including a gap in renewable electricity, which suggests a risk to credibility with stakeholders if stated sustainability goals are missed [7]. FY26 hazardous waste, effluent and emissions reductions were below stated targets, pointing to possible harm to ESG performance and stakeholder trust [8].' },
+    { heading: 'Regulatory and legal pressure', text: 'Asian Paints faces competition-law scrutiny over alleged dealer agreements, exclusive supply arrangements and resale price maintenance, which suggests possible limits on dealer practices and legal or operational consequences if investigations or adverse findings occur [1][2].' },
+    { heading: 'Market and competitive risks', text: 'Heightened competition in decorative paints from Grasim/Opus, Berger and Kansai Nerolac points to pressure on market share, pricing and revenue [5]. Counterfeit products also suggest a risk to brand trust, customer protection and sales [4]. Shifting consumer preferences point to the possibility that existing products and services could become less relevant if demand changes [4].' },
+    { heading: 'Operations and supply chain risks', text: 'Pigments, solvents, additives and other chemical substances used in paint formulations could pose health, safety or environmental risks if poorly handled during manufacturing, application or disposal [4]. Supply chain disruptions could affect production, input availability and customer supply [4]. Raw material inflation and supply constraints point to margin and production pressure if input costs rise or supply remains constrained [6].' },
+  ];
+  const riskSecs = [{ title: 'Risks', kind: 'points', points: RISKS.map(([text, why], i) => ({ text, why, sources: [i + 1] })) }];
+  const pass1 = (t) => ({ ok: true, problems: [], text: t });
+  await check('29 Dec (Sneha, risks of Asian Paints): the paragraphs that say the Risks list again (its why lines, with "which suggests" / "points to") are left out; the Risks list stays whole', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails(RISK_DETAILS, pass1, 'Asian Paints faces risks across legal, market, supply and ESG areas [1][4].', [], 'what are the risks for asian paints', answerer.tableTextOf(riskSecs));
+    const kept = answerer.withoutSaidPoints(riskSecs, 'x');
+    return (r.paragraphs.length === 0 && r.problems.filter((p) => /main part below/.test(p)).length >= 6 && kept.sections[0].points.length === RISKS.length) || r;
+  });
+  await check('tableTextOf: a main-part point gives its why line too', async () => {
+    const t = answerer.tableTextOf(riskSecs);
+    return (/restrict dealer practices/.test(t) && /weaken credibility with stakeholders/.test(t)) || t;
+  });
+  await check('must not change: a paragraph with NEW facts next to the risks (a name, a figure or other wording) stays', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const more = [...RISK_DETAILS, { heading: 'Pricing moves', text: 'JSW Paints cut emulsion prices by 8% in Kerala to win dealers from larger brands [9]. Dealers in the north reported slower offtake during the long monsoon [10].' }];
+    const r = checkDetails(more, pass1, 'Asian Paints faces risks [1].', [], 'what are the risks for asian paints', answerer.tableTextOf(riskSecs));
+    return (r.paragraphs.length === 1 && /JSW Paints cut emulsion prices by 8%/.test(r.paragraphs[0]) && /slower offtake/.test(r.paragraphs[0])) || r;
+  });
+  await check('must not change: with no main part (no table text) the linking words are not used and the paragraphs stay', async () => {
+    const { checkDetails } = require('../modules/dynamicRag/detailedAnswer');
+    const r = checkDetails(RISK_DETAILS, pass1, 'Asian Paints faces risks [1].', [], 'what are the risks for asian paints');
+    return (r.paragraphs.length === RISK_DETAILS.length) || r;
+  });
+  await check('linkingWordsOf: words used in 3+ sentences of the paragraphs (and a quarter of them); a word used in fewer is not one', async () => {
+    const { linkingWordsOf } = require('../modules/dynamicRag/detailedAnswer');
+    const w = linkingWordsOf(RISK_DETAILS);
+    return (w.has('sugge') || w.has('point')) && !w.has('count') && !w.has('pigme') && linkingWordsOf([]).size === 0 || [...w];
+  });
   await check('wiring: only under an answer the AI wrote (summary_by "ai"), after the news list is split', async () => {
     const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');
     return /if \(summaryBy === 'ai'\) sections = splitUsedList\(sections, summary\);\s*\/\/[\s\S]{0,700}?if \(summaryBy === 'ai'\) \{\s*const left = withoutSaidPoints\(sections, summary\);/.test(src) || 'not wired';

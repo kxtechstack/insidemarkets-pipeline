@@ -80,7 +80,10 @@ const stem = (w) => w.toLowerCase().replace(/['’]s$/, '').slice(0, 5);
 const stemsOf = (t) => (noCites(t).match(/\p{L}{4,}/gu) || []).map(stem);
 // capitalised words after the first word of the sentence (the first word is capitalised anyway)
 const namesOf = (t) => (noCites(t).trim().split(/\s+/).slice(1).join(' ').match(/\p{Lu}[\p{L}&'’-]*/gu) || []).map(stem);
-function restates(sentence, aboveText) {
+// skip: words this answer's own paragraphs use in many sentences (its linking
+// words, such as "suggests" or "points to"); they are not counted (only for
+// the main-part check)
+function restates(sentence, aboveText, skip = null) {
   const above = String(aboveText || '');
   if (!above) return false;
   const nums = numsOf(sentence);
@@ -88,7 +91,7 @@ function restates(sentence, aboveText) {
   if (!nums.every((n) => aboveNums.has(n))) return false;
   const aboveStems = new Set(stemsOf(above));
   if (!namesOf(sentence).every((n) => aboveStems.has(n) || n.length < 4)) return false;
-  const words = stemsOf(sentence);
+  const words = stemsOf(sentence).filter((w) => !(skip && skip.has(w)));
   if (!words.length) return false;
   const cover = words.filter((w) => aboveStems.has(w)).length / words.length;
   // the same figures (at least 2 amounts, not only years) with the same names
@@ -263,6 +266,19 @@ const withoutOffQuestion = (text, question = '') => {
   const kept = all.filter((s, k) => k === 0 || !off.test(clean(s)));
   return { text: kept.join(' '), out: all.filter((s) => !kept.includes(s)) };
 };
+// 29 Dec (Sneha, dashboard "what are the risks for asian paints": the
+// paragraphs said every risk of the Risks list again, with "which suggests",
+// "points to", "possible" added, so the wording check missed them): the words
+// the answer's paragraphs use in at least 3 sentences (and a quarter of them)
+// are its linking words. Found from the answer itself, no word list.
+function linkingWordsOf(details) {
+  const texts = (Array.isArray(details) ? details : []).map((d) => (d && typeof d === 'object' ? d.text : d)).filter((t) => typeof t === 'string');
+  const sentences = texts.flatMap((t) => sentencesOf(t));
+  const need = Math.max(3, Math.ceil(sentences.length / 4));
+  const count = new Map();
+  for (const x of sentences) for (const w of new Set(stemsOf(x))) count.set(w, (count.get(w) || 0) + 1);
+  return new Set([...count].filter(([, n]) => n >= need).map(([w]) => w));
+}
 // table: the text of the comparison table shown under the answer (29 Dec,
 // Sneha, "Compare Berger and Asian Paints": every paragraph said the table's
 // cells again in other words). A sentence whose figures, names and wording
@@ -272,6 +288,7 @@ function checkDetails(details, check, above, shown, question = '', table = '') {
   const problems = [];
   const written = sentencesOf(above);
   const offQuestion = offQuestionFor(question);
+  const skip = table ? linkingWordsOf(details) : null;
   for (const [k, item] of (Array.isArray(details) ? details : []).slice(0, DETAILED_MAX_PARAGRAPHS).entries()) {
     // a paragraph is {heading, text} (report style) or plain text
     const raw = item && typeof item === 'object' ? item.text : item;
@@ -292,7 +309,7 @@ function checkDetails(details, check, above, shown, question = '', table = '') {
       if ([...written, ...kept].some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (repeats a sentence above): ${cutAt(s, 100)}`); continue; }
       if (restates(s, [...written, ...kept].join(' '))) { problems.push(`detail ${k + 1}: left out (says again facts already written above): ${cutAt(s, 100)}`); continue; }
       if (shown.some((w) => copies(s, w))) { problems.push(`detail ${k + 1}: left out (copies a point shown below): ${cutAt(s, 100)}`); continue; }
-      if (table && restates(s, table)) { problems.push(`detail ${k + 1}: left out (says again what the main part below shows: the comparison table, trends, opportunities, risks or gaps): ${cutAt(s, 100)}`); continue; }
+      if (table && restates(s, table, skip)) { problems.push(`detail ${k + 1}: left out (says again what the main part below shows: the comparison table, trends, opportunities, risks or gaps): ${cutAt(s, 100)}`); continue; }
       kept.push(s);
     }
     const own = kept.filter((s) => !isNoGap(s));
@@ -327,4 +344,4 @@ function checkDetails(details, check, above, shown, question = '', table = '') {
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, restates, saidAbove, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };
+module.exports = { pointText, checkDetails, copies, restates, saidAbove, linkingWordsOf, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };

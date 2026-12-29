@@ -1267,9 +1267,10 @@ const MAIN_PARTS = new Set([SECTION_TITLES.identify_patterns, SECTION_TITLES.dis
 const isMainPart = (x) => x.kind === 'table' || (x.kind === 'points' && MAIN_PARTS.has(x.title));
 // the text of the main parts: the comparison table cells (not the code row of
 // news counts) and the points of the trends, opportunities, risks and gaps
+// (29 Dec: with each point's why line, which the paragraphs also said again)
 const tableTextOf = (sections) => sections.filter(isMainPart).flatMap((x) => (x.kind === 'table'
   ? (x.rows || []).filter((r) => !r.by_code).map((r) => [r.point, ...(r.cells || []).map((c) => c.text)].join(' '))
-  : (x.points || []).map((p) => p.text))).join(' ');
+  : (x.points || []).map((p) => (p.why ? `${p.text} ${p.why}` : p.text)))).join(' ');
 function withoutSaidPoints(sections, summary) {
   const { saidAbove } = require('./detailedAnswer');
   const above = [String(summary || '')];
