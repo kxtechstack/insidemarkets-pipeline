@@ -402,6 +402,11 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     const r = da.withoutNoGapLines(t);
     return (/30,769\.48/.test(r) && !/provided figures|supplied numbers|provided sources/.test(r)) || r;
   });
+  await check('29 Dec (Sneha: only "our intelligence"): "in the provided documents" / "the supplied documents" (inside wording) is taken out; a company that "provided documents to SEBI" stays', async () => {
+    const t = 'Asian Paints reported revenue of 30,769.48 crore in 2025-26 [1]. No margin figure is given in the provided documents [2]. The supplied documents do not name the buyer [3]. Berger provided documents to SEBI in its filing [4].';
+    const r = da.withoutNoGapLines(t);
+    return (/30,769\.48/.test(r) && !/provided documents \[|supplied documents/.test(r) && /provided documents to SEBI/.test(r)) || r;
+  });
   await check('must not change (29 Dec): "Berger provided figures for FY27", "the company provided numbers to SEBI" (no "the" before provided) stay', async () => {
     const t = 'Berger provided figures for FY27 guidance [1]. The company provided numbers to SEBI in its filing [2].';
     const r = da.withoutNoGapLines(t);

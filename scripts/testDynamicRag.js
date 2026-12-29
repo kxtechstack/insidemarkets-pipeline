@@ -8006,6 +8006,13 @@ async function testStep10() {
     const k = answerer.checkSummary('Market intelligence firms track the ban [1].', book, pts, 'q');
     return (r.ok && !/intelligence/i.test(r.text) && /^The UAE bans parabens in cosmetics \[1\]\./.test(r.text) && r.problems.some((p) => /says only that the news is limited/.test(p)) && /^Market intelligence firms track the ban \[1\]\./.test(k.text)) || { t: r.text, p: r.problems, k: k.text };
   });
+  await check('29 Dec (Sneha: only "our intelligence"): "According to the documents," / "The documents show that" / "based on limited documents" are taken out too; a sentence ABOUT documents (a filing) stays', async () => {
+    const book = answerer.sourceBook({ sources: { 'x:1': { title: 'UAE bans parabens in cosmetics', text: 'The UAE bans parabens in cosmetics. Companies filed documents with the regulator.', date: '2026-08-27', module: 'policy' } } });
+    const pts = [{ code: 'P1', kind: 'fact', text: 'The UAE bans parabens in cosmetics', sources: book.nums(['x:1']) }, { code: 'P2', kind: 'fact', text: 'Companies filed documents with the regulator', sources: book.nums(['x:1']) }];
+    const r = answerer.checkSummary('According to the documents, the UAE bans parabens in cosmetics [1]. The documents show that the UAE bans parabens in cosmetics, based on limited documents [1].', book, pts, 'q');
+    const k = answerer.checkSummary('Companies filed documents with the regulator [1].', book, pts, 'q');
+    return (r.ok && !/documents/i.test(r.text) && /^The UAE bans parabens in cosmetics \[1\]\./.test(r.text) && /^Companies filed documents with the regulator \[1\]\./.test(k.text)) || { t: r.text, p: r.problems, k: k.text };
+  });
   await check('v78 fix 2: a sentence of the short answer that copies a line of what was not found ("No news found for ...") is taken out; the line stays in the list under the answer', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: FACTS, dynamic_rag_answer_v1: (t) => J({ answer: `The UAE bans parabens in cosmetics ${nums(t, 'UAE bans parabens')}. No news found for "zz nothing here at all" ${nums(t, 'UAE bans parabens')}.` }) };
     const tasks = [search('T1'), search('T2', { query: 'zz nothing here at all', modules: ['policy'], countries: ['Atlantis'] }),

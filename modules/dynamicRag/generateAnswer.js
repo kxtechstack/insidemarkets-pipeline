@@ -1004,9 +1004,10 @@ const LIMIT_START_WORDS = 5;
 // start are taken out of it (small grammar sets).
 // 29 Dec (Govind: say "our intelligence", not "news"): the same lines written
 // with "intelligence" ("According to our intelligence,") are taken out too
-const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence)\b/i;
-const NEWS_LEAD = /^(?:(?:according to|based on|from|in)\s+(?:the\s+|our\s+)?(?:limited\s+)?(?:news|news items?|data|intelligence),?\s+|(?:the|this|these|our)\s+(?:news|intelligence)(?:\s+items?)?\s+(?:also\s+)?(?:shows?|says?|suggests?|indicates?|reports?|reveals?|states?|confirms?|highlights?|mentions?)\s+that\s+)/i;
-const LIMITED_NEWS = /,?\s*(?:and\s+)?based on (?:limited|few|a few) (?:news|intelligence)(?:\s+items?)?(?=[\s.,;\[]|$)/gi;
+// (and with "documents": "According to the documents,", "The documents show that")
+const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence|documents?)\b/i;
+const NEWS_LEAD = /^(?:(?:according to|based on|from|in)\s+(?:the\s+|our\s+)?(?:limited\s+)?(?:news|news items?|data|intelligence|documents?),?\s+|(?:the|this|these|our)\s+(?:news|intelligence|documents?)(?:\s+items?)?\s+(?:also\s+)?(?:shows?|says?|suggests?|indicates?|reports?|reveals?|states?|confirms?|highlights?|mentions?)\s+that\s+)/i;
+const LIMITED_NEWS = /,?\s*(?:and\s+)?based on (?:limited|few|a few) (?:news|intelligence|documents?)(?:\s+items?)?(?=[\s.,;\[]|$)/gi;
 const SAME_POINT_SHARE = 0.7;
 // v84 (Sneha, "list the tariff updates"): the user's OWN words ask for a
 // list (not the goal the AI guessed): every news found is a Key Signal
