@@ -1257,6 +1257,16 @@ function readsClientIn(reason, question, understood) {
   const q = String(question || (understood && (understood.question_text || understood.question_typed)) || '');
   return ownNameIn(reason, own) && !questionAboutUs(q, own);
 }
+function withoutSaidFacts(sections, summary) {
+  const { saidAbove } = require('./detailedAnswer');
+  let out = 0;
+  const kept = sections.flatMap((x) => {
+    if (x.kind !== 'points' || x.title !== SECTION_TITLES.extract_facts || (x.empty_headings || []).length || x.cut_headings) return [x];
+    const points = x.points.filter((p) => { const said = saidAbove(p.text, summary); if (said) out += 1; return !said; });
+    return points.length ? [{ ...x, points }] : [];
+  });
+  return { sections: kept, out };
+}
 async function generateAnswer(run, workflow, understood, request, options = {}) {
   const book = sourceBook(run);
   // 3 Dec: an SEC ranking (only when Step 9 made one) is numbered first and shown first
@@ -1470,6 +1480,13 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     check.problems.push('the AI said the news found does not cover the question: the honest message is shown');
   }
   if (summaryBy === 'ai') sections = splitUsedList(sections, summary);
+  // 29 Dec (Govind slide 22, "Repetitive Information"): under an answer the
+  // AI wrote, the Facts list keeps only the facts the answer has not already
+  // given (same figures, names and wording); all of them given -> no Facts list
+  if (summaryBy === 'ai') {
+    const left = withoutSaidFacts(sections, summary);
+    if (left.out) { sections = left.sections; check.problems.push(`Facts list: ${left.out} fact(s) left out, the answer above already gives them`); }
+  }
   // 15 Dec (Sneha): a chart from the numbers in the client's OWN documents
   // (docCharts.js; off unless DR_DOC_CHARTS=on). Added after the SEC charts,
   // only when there is room; the SEC charts are never changed. 1 AI call,
@@ -1625,4 +1642,4 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
-  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn };
+  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidFacts };

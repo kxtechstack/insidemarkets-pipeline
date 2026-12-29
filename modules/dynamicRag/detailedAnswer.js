@@ -97,6 +97,25 @@ function restates(sentence, aboveText) {
   return words.length >= 6 && cover >= 0.8;
 }
 
+// 29 Dec (Govind slide 22, "Repetitive Information": the Facts list under
+// the answer said again every target the answer had just given, number for
+// number): a short fact is already said above when it has at least one
+// figure that is not a year, every figure and every name of it is above, and
+// most of its wording too. A fact with no figure is never counted as said.
+function saidAbove(fact, aboveText) {
+  const above = String(aboveText || '');
+  if (!above) return false;
+  const nums = numsOf(fact);
+  if (!nums.some((n) => !isYear(n))) return false;
+  const aboveNums = new Set(numsOf(above));
+  if (!nums.every((n) => aboveNums.has(n))) return false;
+  const aboveStems = new Set(stemsOf(above));
+  if (!namesOf(fact).every((n) => aboveStems.has(n) || n.length < 4)) return false;
+  const words = stemsOf(fact);
+  if (words.length < 3) return false;
+  return words.filter((w) => aboveStems.has(w)).length / words.length >= 0.6;
+}
+
 // 15 Dec (TEST): "Nothing important for the question was reported as
 // missing [1][3]." says nothing: taken out (small grammar pattern)
 const NO_GAP = /^nothing(?:\s+(?:important|significant|major|key|else|relevant))?\b.*\b(?:missing|not\s+found|left\s+out)\b/i;
@@ -296,4 +315,4 @@ function checkDetails(details, check, above, shown, question = '') {
   return { paragraphs, problems };
 }
 
-module.exports = { pointText, checkDetails, copies, restates, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };
+module.exports = { pointText, checkDetails, copies, restates, saidAbove, sentencesOf, headingOf, withoutNoGapLines, withoutOffQuestion, offQuestionFor };
