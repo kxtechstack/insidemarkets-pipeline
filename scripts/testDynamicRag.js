@@ -7814,12 +7814,23 @@ async function testStep10() {
     const p = await answerFor([search('T1'), job('T2', 'identify_patterns', { evidence: ['T1.output'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])], { aiOpts: { aiCalls: 1 } });
     return (/^On rules, United Arab Emirates: Parabens ban; Saudi Arabia: Halal rules \[\d\]\[\d\]\.$/.test(c.a.summary) && /^More Gulf rules \[1\]\[2\]\.$/.test(p.a.summary)) || [c.a.summary, p.a.summary];
   });
-  await check('A comparison table ends with the row made by code: "news items found in your data" for each side; code\'s own short answer never uses that row; the short answer may use the numbers', async () => {
+  await check('29 Dec (Govind, "ee count venda"): by default a comparison table has NO "items found" row (COMPARE_COUNT_ROW off); the rows of the AI stay and the short answer still uses them', async () => {
+    replies = { dynamic_rag_job_compare_v1: (t) => J({ rows: [{ point: 'rules', cells: { A: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] }, B: { text: 'Halal rules', sources: [code(t, 'Saudi Arabia sets halal')] } } }], differences: [] }), dynamic_rag_answer_v1: 'x' };
+    const { a } = await answerFor([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Saudi Arabia'] }),
+      job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Saudi Arabia', ref: 'T2.output' }] }, ['T1', 'T2']), job('T4', 'validate_evidence', { findings: ['T3.output'] }, ['T3'])], { aiOpts: { aiCalls: 1 } });
+    const t = a.sections.find((x) => x.kind === 'table');
+    return (require('../modules/dynamicRag/chatConfig').COMPARE_COUNT_ROW === false && t && t.rows.length === 1 && t.rows[0].point === 'rules' && !t.rows.some((r) => r.by_code) && !/items? found/.test(a.answer_text) && /^On rules,/.test(a.summary)) || { rows: t && t.rows, summary: a.summary };
+  });
+  await check('must not change (COMPARE_COUNT_ROW turned on): a comparison table ends with the row made by code: "items found in our intelligence" for each side; code\'s own short answer never uses that row', async () => {
+    const cfgMod = require('../modules/dynamicRag/chatConfig');
+    const before = cfgMod.COMPARE_COUNT_ROW;
+    cfgMod.COMPARE_COUNT_ROW = true;
     replies = { dynamic_rag_job_compare_v1: (t) => J({ rows: [{ point: 'rules', cells: { A: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] }, B: { text: 'Halal rules', sources: [code(t, 'Saudi Arabia sets halal')] } } }], differences: [] }), dynamic_rag_answer_v1: 'x' };
     const { a } = await answerFor([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Saudi Arabia'] }),
       job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Saudi Arabia', ref: 'T2.output' }] }, ['T1', 'T2']), job('T4', 'validate_evidence', { findings: ['T3.output'] }, ['T3'])], { aiOpts: { aiCalls: 1 } });
     const t = a.sections.find((x) => x.kind === 'table');
     const last = t && t.rows[t.rows.length - 1];
+    cfgMod.COMPARE_COUNT_ROW = before;
     return (last && last.point === 'items found in our intelligence' && last.by_code && last.cells.every((c) => /^\d+ items? found$/.test(c.text) && c.sources.length) &&
       t.rows[0].point === 'rules' && /^On rules,/.test(a.summary)) || { rows: t && t.rows, summary: a.summary };
   });
@@ -7987,6 +7998,13 @@ async function testStep10() {
     const r = answerer.checkSummary('The news shows that the UAE bans parabens in cosmetics [1]. Yes, the UAE bans parabens in cosmetics, based on limited news [1]. According to the news, the UAE bans parabens in cosmetics [1]. This answer is based on limited news [1].', book, pts, 'q');
     const c = answerer.codeSummary([{ title: 'Trends', kind: 'points', points: [{ text: 'Gulf rules tighten', kind: 'interpretation', sources: [1] }] }], false, true, false);
     return (r.ok && !/news/i.test(r.text) && /^The UAE bans parabens in cosmetics \[1\]\./.test(r.text) && r.problems.some((p) => /says only that the news is limited/.test(p)) && c === 'Gulf rules tighten [1].') || { t: r.text, p: r.problems, c };
+  });
+  await check('29 Dec (Govind: "our intelligence", not "news"): the same lines with "intelligence" are taken out too ("Our intelligence shows that", "According to our intelligence,", "based on limited intelligence", "This answer is based on limited intelligence"); must not change: "intelligence" inside the topic stays', async () => {
+    const book = answerer.sourceBook({ sources: { 'x:1': { title: 'UAE bans parabens in cosmetics', text: 'The UAE bans parabens in cosmetics. Market intelligence firms track the ban.', date: '2026-08-27', module: 'policy' } } });
+    const pts = [{ code: 'P1', kind: 'fact', text: 'The UAE bans parabens in cosmetics', sources: book.nums(['x:1']) }, { code: 'P2', kind: 'fact', text: 'Market intelligence firms track the ban', sources: book.nums(['x:1']) }];
+    const r = answerer.checkSummary('Our intelligence shows that the UAE bans parabens in cosmetics [1]. Yes, the UAE bans parabens in cosmetics, based on limited intelligence [1]. According to our intelligence, the UAE bans parabens in cosmetics [1]. This answer is based on limited intelligence [1].', book, pts, 'q');
+    const k = answerer.checkSummary('Market intelligence firms track the ban [1].', book, pts, 'q');
+    return (r.ok && !/intelligence/i.test(r.text) && /^The UAE bans parabens in cosmetics \[1\]\./.test(r.text) && r.problems.some((p) => /says only that the news is limited/.test(p)) && /^Market intelligence firms track the ban \[1\]\./.test(k.text)) || { t: r.text, p: r.problems, k: k.text };
   });
   await check('v78 fix 2: a sentence of the short answer that copies a line of what was not found ("No news found for ...") is taken out; the line stays in the list under the answer', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: FACTS, dynamic_rag_answer_v1: (t) => J({ answer: `The UAE bans parabens in cosmetics ${nums(t, 'UAE bans parabens')}. No news found for "zz nothing here at all" ${nums(t, 'UAE bans parabens')}.` }) };

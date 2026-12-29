@@ -465,6 +465,10 @@ module.exports = {
   // 4 Dec: two compare sides that found mostly the same news (this share of
   // the smaller side or more) get no "news items found" row
   COMPARE_SAME_NEWS_SHARE: 0.5,
+  // 29 Dec (Govind, Slack: "ee count venda" on the "items found" row): the
+  // last row of a comparison table, how many items each side found, is not
+  // added (true = added again, as before)
+  COMPARE_COUNT_ROW: false,
   // 5 Dec (Sneha, "What did L'Oréal do with NVIDIA?"): a comparison table is
   // shown only when at least this share of its rows have news on two sides
   // (else it is left out when other parts answer; said in the limits)

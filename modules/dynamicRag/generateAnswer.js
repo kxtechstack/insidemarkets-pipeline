@@ -466,7 +466,8 @@ function buildSections(run, workflow, book) {
       const rows = o.rows.map((row) => ({ point: row.point, cells: sides.map((s) => { const c = row.cells[s] || { text: '', sources: [] }; return { text: c.text, sources: book.nums(c.sources) }; }) }));
       // the row made by code: how many news items each side's search found
       // (26 Nov: "which competitor is the busiest?" — the AI cannot count)
-      if (Array.isArray(o.found) && o.found.length && rows.length) {
+      // (29 Dec, Govind: not shown any more, COMPARE_COUNT_ROW)
+      if (require('./chatConfig').COMPARE_COUNT_ROW && Array.isArray(o.found) && o.found.length && rows.length) {
         const byLabel = new Map(o.found.map((f) => [f.label, f]));
         rows.push({ point: ANSWER_TEXT.compare_count_point, by_code: true, cells: sides.map((s) => {
           const f = byLabel.get(s);
@@ -1001,9 +1002,11 @@ const LIMIT_START_WORDS = 5;
 // (the evidence line below says it); "based on limited news" inside a
 // sentence, "According to the news," and "The news shows that ..." at its
 // start are taken out of it (small grammar sets).
-const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+news\b/i;
-const NEWS_LEAD = /^(?:(?:according to|based on|from|in)\s+(?:the\s+)?(?:limited\s+)?(?:news|news items?|data),?\s+|(?:the|this|these)\s+news(?:\s+items?)?\s+(?:also\s+)?(?:shows?|says?|suggests?|indicates?|reports?|reveals?|states?|confirms?|highlights?|mentions?)\s+that\s+)/i;
-const LIMITED_NEWS = /,?\s*(?:and\s+)?based on (?:limited|few|a few) news(?:\s+items?)?(?=[\s.,;\[]|$)/gi;
+// 29 Dec (Govind: say "our intelligence", not "news"): the same lines written
+// with "intelligence" ("According to our intelligence,") are taken out too
+const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence)\b/i;
+const NEWS_LEAD = /^(?:(?:according to|based on|from|in)\s+(?:the\s+|our\s+)?(?:limited\s+)?(?:news|news items?|data|intelligence),?\s+|(?:the|this|these|our)\s+(?:news|intelligence)(?:\s+items?)?\s+(?:also\s+)?(?:shows?|says?|suggests?|indicates?|reports?|reveals?|states?|confirms?|highlights?|mentions?)\s+that\s+)/i;
+const LIMITED_NEWS = /,?\s*(?:and\s+)?based on (?:limited|few|a few) (?:news|intelligence)(?:\s+items?)?(?=[\s.,;\[]|$)/gi;
 const SAME_POINT_SHARE = 0.7;
 // v84 (Sneha, "list the tariff updates"): the user's OWN words ask for a
 // list (not the goal the AI guessed): every news found is a Key Signal
