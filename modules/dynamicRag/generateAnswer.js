@@ -1007,6 +1007,10 @@ const LIMIT_START_WORDS = 5;
 // (and with "documents": "According to the documents,", "The documents show that")
 // (29 Dec, dashboard: "Based on limited our intelligence, The Estée Lauder ...": "limited our" too)
 const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence|documents?)\b/i;
+// 30 Dec: "client profile" wording (see the sentence cleanup in checkSummary)
+const CLIENT_PROFILE_WORDS = /\bclient(?:'s|’s)?\s+profile\b/i;
+const CLIENT_PROFILE_LEAD = /^(?:according to|based on|per|as per|from|in)\s+(?:the\s+|our\s+|your\s+)?client(?:'s|’s)?\s+profile,?\s+/i;
+const CLIENT_PROFILE_CLAUSE = /,?\s*(?:which is\s+|who is\s+|that is\s+)?(?:identified|listed|named|described|mentioned|marked|flagged|noted|shown)\s+(?:in|by|from)\s+(?:the\s+|our\s+|your\s+)?client(?:'s|’s)?\s+profile(?:\s+as\s+[^,.;\[]+?)?(?=\s*[,.;\[]|$)/gi;
 const NEWS_LEAD = /^(?:(?:according to|based on|from|in)\s+(?:the\s+|our\s+)?(?:limited\s+)?(?:our\s+)?(?:news|news items?|data|intelligence|documents?),?\s+|(?:the|this|these|our)\s+(?:news|intelligence|documents?)(?:\s+items?)?\s+(?:also\s+)?(?:shows?|says?|suggests?|indicates?|reports?|reveals?|states?|confirms?|highlights?|mentions?)\s+that\s+)/i;
 // (30 Dec, s2 test: "..., according to limited news in our intelligence [1]")
 const LIMITED_NEWS = /,?\s*(?:and\s+)?(?:based on|according to) (?:limited|few|a few) (?:our )?(?:news|intelligence|documents?)(?:\s+items?)?(?:\s+in\s+our\s+intelligence)?(?=[\s.,;\[]|$)/gi;
@@ -1093,6 +1097,13 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
       if (/\b(?:is|are|was|were)\s*(?:and\b|[,.;]|$)/i.test(sentence.replace(/\s*\[\d+\]/g, ''))) { problems.push(`taken out (broken after "based on limited news" was cut): ${cut(sentence, 120)}`); continue; }
     }
     if (NEWS_LEAD.test(sentence)) sentence = sentence.replace(NEWS_LEAD, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+    // 30 Dec (Sneha, "Any policy updates today?": "JSW Dulux Limited,
+    // identified in the client profile as a paints and coatings competitor,
+    // concerning ..."): "client profile" is our own word for the setup, not
+    // something a user should read; the words about it are taken out
+    if (CLIENT_PROFILE_WORDS.test(sentence)) {
+      sentence = sentence.replace(CLIENT_PROFILE_LEAD, '').replace(CLIENT_PROFILE_CLAUSE, '').replace(/\s+,/g, ',').replace(/,\s*,/g, ',').replace(/,(\s*[.;])/g, '$1').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+    }
     // 27 Nov (Sneha, Indonesia entry, fix 2): the AI copied a line of what
     // was not found into the answer, cut and with sources that are not its
     // own ("No news found for "Indonesia cosmetics market attractiveness
@@ -1196,6 +1207,17 @@ const KEY_DIFFERENCES_TITLE = ANSWER_TEXT.key_differences_title || 'Key differen
 function tidySections(sections) {
   const out = (sections || []).map((x) => (x && x.kind === 'points' ? { ...x, points: (x.points || []).slice() } : x));
   const plainPoints = (x) => x && x.kind === 'points' && !isMainPart(x) && !(x.empty_headings || []).length && !(x.cut_headings || []).length && !(x.points || []).some((p) => p.heading);
+  // 30 Dec (Sneha, SWOT for Asian Paints showed under "Summary"): a section
+  // whose sub-headings are the parts of a framework (SWOT, PESTLE, Five
+  // Forces) is called by that framework's name
+  const { FRAMEWORKS } = require('./capabilityRegistry');
+  out.forEach((x, i) => {
+    if (!x || x.kind !== 'points' || isMainPart(x)) return;
+    const heads = new Set([...(x.points || []).map((p) => p.heading), ...(x.empty_headings || []), ...(x.cut_headings || [])].filter(Boolean).map((h) => String(h).toLowerCase()));
+    if (heads.size < 2) return;
+    const f = FRAMEWORKS.find((fw) => [...heads].filter((h) => fw.headings.some((fh) => fh.toLowerCase() === h)).length >= 2);
+    if (f && x.title !== f.name) out[i] = { ...x, title: f.name };
+  });
   const removed = new Set();
   out.forEach((x, i) => {
     if (!plainPoints(x) || x.points.length !== 1) return;

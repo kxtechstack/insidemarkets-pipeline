@@ -372,6 +372,31 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     const a = await ask({ detailed: true });
     return (a.body.startsWith('Berger Paints India is pushing') && !/nothing yet for/.test(a.body)) || a.body.slice(0, 200);
   });
+  {
+    const G = require('../modules/dynamicRag/generateAnswer');
+    const book = G.sourceBook({ sources: { 'x:1': { title: 'GST authorities cut JSW Dulux tax demands', text: 'Two state GST authorities issued revised orders to JSW Dulux Limited on input tax credit claims.', date: '2026-12-29', module: 'policy' } } });
+    const P = [{ code: 'P1', kind: 'fact', text: 'GST authorities cut JSW Dulux tax demands', sources: book.nums(['x:1']) }];
+    await check('30 Dec: "client profile" words never reach the user ("..., identified in the client profile as a competitor, ..." and "According to the client profile, ...")', async () => {
+      const a = G.checkSummary('Two state GST authorities issued revised orders affecting JSW Dulux Limited, identified in the client profile as a paints and coatings competitor, concerning input tax credit claims [1].', book, P, 'q');
+      const b = G.checkSummary('According to the client profile, JSW Dulux Limited is a competitor that got revised GST orders [1].', book, P, 'q');
+      return (a.text === 'Two state GST authorities issued revised orders affecting JSW Dulux Limited, concerning input tax credit claims [1].' && b.text === 'JSW Dulux Limited is a competitor that got revised GST orders [1].') || { a: a.text, b: b.text };
+    });
+    await check('must not change (30 Dec): a sentence without those words stays word for word', async () => {
+      const t = 'Two state GST authorities issued revised orders affecting JSW Dulux Limited, concerning input tax credit claims [1].';
+      return G.checkSummary(t, book, P, 'q').text === t || 'changed';
+    });
+    const conf = { label: 'Good evidence' };
+    await check('30 Dec: a section whose sub-headings are SWOT (or PESTLE ...) parts is called "SWOT", not "Summary"', async () => {
+      const sw = [{ title: 'Summary', kind: 'points', points: [{ text: 'Strong brand', heading: 'Strengths', kind: 'fact', sources: [1] }, { text: 'Rising competition', heading: 'Threats', kind: 'fact', sources: [1] }] }];
+      const pe = [{ title: 'Facts', kind: 'points', points: [{ text: 'New rule', heading: 'Legal', kind: 'fact', sources: [1] }, { text: 'Rates up', heading: 'Economic', kind: 'fact', sources: [1] }] }];
+      const a = G.renderAnswer('Top [1].', sw, conf, [], []); const b = G.renderAnswer('Top [1].', pe, conf, [], []);
+      return (/### SWOT\n/.test(a) && !/### Summary/.test(a) && /### PESTLE\n/.test(b)) || { a, b };
+    });
+    await check('must not change (30 Dec): a Summary without framework sub-headings keeps its name', async () => {
+      const x = [{ title: 'Summary', kind: 'points', points: [{ text: 'A', kind: 'fact', sources: [1] }, { text: 'B', kind: 'fact', sources: [2] }] }];
+      return /### Summary\n/.test(G.renderAnswer('Top [1].', x, conf, [], [])) || 'renamed';
+    });
+  }
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],
