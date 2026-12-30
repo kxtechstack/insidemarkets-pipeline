@@ -7288,6 +7288,33 @@ async function testStep9Ai() {
       && by['Asian Paints dealer network'] && re['a row about the same point as another row (joined)'] === 2
       && places.length === 2 && places.map((r) => r.point).join('|') === 'Halal rules|Import controls') || { rows: j.map((r) => r.point), re, places: places.map((r) => r.point) };
   });
+  // 31 Dec (Sneha, "What gaps exist in the Indian paint market?": the gaps were Find Opportunities leads)
+  {
+    const it = (id, module) => ({ source_id: id, module, title: id, text: id });
+    const ctxG = { results: {
+      T1: { status: 'done', output: { items: [it('o1', 'opportunities'), it('m1', 'market'), it('o2', 'opportunities'), it('p1', 'policy'), it('d1', 'custom')] } },
+      T2: { status: 'done', output: { patterns: [
+        { name: 'Order wins', description: 'Contractors won orders', kind: 'trend', source_count: 2, sources: ['o1', 'o2'] },
+        { name: 'Premium demand', description: 'Buyers want premium', kind: 'trend', source_count: 2, sources: ['m1', 'o1'] },
+      ] } } },
+    sources: new Map([['o1', { module: 'opportunities' }], ['o2', { module: 'opportunities' }], ['m1', { module: 'market' }], ['p1', { module: 'policy' }], ['d1', { module: 'custom' }]]),
+    understood: { question_text: 'What gaps exist in the market?' } };
+    await check('31 Dec: the gaps job is not given Find Opportunities leads (items, or a point resting ONLY on leads); market, policy and document items and mixed points stay', async () => {
+      const g = runner.gather(['T1.output', 'T2.output'], ctxG, { skipModules: ['opportunities'] });
+      const ids = g.items.map((x) => x.source_id).sort().join();
+      return (ids === 'd1,m1,p1' && g.findings.length === 1 && /Premium demand/.test(g.findings[0].text)) || { ids, f: g.findings.map((x) => x.text) };
+    });
+    await check('must not change (31 Dec): every other job gets everything, leads included (opportunities job: ideas to test from leads)', async () => {
+      const g = runner.gather(['T1.output', 'T2.output'], ctxG);
+      return (g.items.length === 5 && g.findings.length === 2) || { n: g.items.length, f: g.findings.length };
+    });
+    await check('31 Dec (wiring): identifyGaps leaves out the opportunities module; discoverOpportunities does not', async () => {
+      const src = require('fs').readFileSync(require('path').join(__dirname, '../modules/dynamicRag/runWorkflow.js'), 'utf8');
+      const gaps = src.slice(src.indexOf('async function identifyGaps'), src.indexOf('async function discoverOpportunities'));
+      const opps = src.slice(src.indexOf('async function discoverOpportunities'), src.indexOf('async function analyseRisks'));
+      return (/gather\(inputs\.inputs, ctx, \{ skipModules: \['opportunities'\] \}\)/.test(gaps) && /gather\(inputs\.inputs, ctx\);/.test(opps)) || 'wiring changed';
+    });
+  }
   await check('Compare (31 Dec, Sneha): "Company profile" and "Berger Paints company profile" (a SHORTER form of "Berger Paints India") are one row; both Berger texts kept with their sources; Asian Paints keeps its own text', async () => {
     const C = (t, s) => ({ text: t, sources: s });
     const E = { text: '', sources: [] };

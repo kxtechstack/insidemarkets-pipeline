@@ -2854,15 +2854,21 @@ const newsMaxFor = (understood) => (isDeepQuestion(understood) ? DEEP_NEWS_MAX_T
 
 // The inputs of a job -> news items + earlier findings (nothing missing
 // silently: refs that did not finish are listed).
-function gather(refs, ctx) {
+function gather(refs, ctx, opts = {}) {
   const lists = [];
   const findings = [];
   const missing = [];
+  // opts.skipModules: items of these modules are not given to this job, nor a
+  // point that rests ONLY on such items (31 Dec, gaps: see identifyGaps)
+  const skip = new Set(opts.skipModules || []);
+  const skipped = (it) => skip.has(it && it.module);
+  const onlySkipped = (f) => skip.size > 0 && (f.sources || []).length > 0
+    && (f.sources || []).every((sid) => skip.has(((ctx && ctx.sources && ctx.sources.get(sid)) || {}).module));
   for (const ref of [].concat(refs || [])) {
     const r = resultOf(ref, ctx);
     if (!r) { missing.push(String(ref).split('.')[0]); continue; }
-    if (Array.isArray(r.output.items)) lists.push(r.output.items);
-    else findings.push(...findingsOf(r));
+    if (Array.isArray(r.output.items)) lists.push(skip.size ? r.output.items.filter((it) => !skipped(it)) : r.output.items);
+    else findings.push(...findingsOf(r).filter((f) => !onlySkipped(f)));
   }
   // 3 Dec: a framework question (SWOT / PESTLE / Five Forces) gives the AI
   // more 10-K text pieces (no SEC item = exactly as before)
@@ -3771,7 +3777,12 @@ async function identifyPatterns(inputs, ctx) {
 // ── DI – 10 / 11 / 12. gaps, opportunities, risks ────────────────────────
 async function identifyGaps(inputs, ctx) {
   const reasons = {};
-  const g = gather(inputs.inputs, ctx);
+  // 31 Dec (Sneha, "What gaps exist in the Indian paint market?": 16 of 19
+  // sources were Find Opportunities leads, and the gaps were contract wins of
+  // single companies): a lead (a possible customer winning an order) is not a
+  // market gap, so the gaps job reads the other news and documents only. The
+  // leads still go to the opportunities job (ideas to test), as before.
+  const g = gather(inputs.inputs, ctx, { skipModules: ['opportunities'] });
   if (nothingToWorkOn(g)) return finishAi({ findings: [] }, reasons, [NO_EVIDENCE], g);
   const n = numbered(g.items, g.findings);
   const p = await askAi('identify_gaps', { evidence: n.text }, ctx, needsList('gaps'), 800);
@@ -4083,6 +4094,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
+  gather, identifyGaps,
   wholeShortPeriod, SHORT_PERIOD_DAYS,
   companyInData, namesYearOf, newestDayInstead,
   runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, meaningNewsAbout, askAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
