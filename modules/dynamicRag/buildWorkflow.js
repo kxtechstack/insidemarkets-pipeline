@@ -338,7 +338,7 @@ function sidesLeftOut(understood, sides) {
   if (sides[0].countries) all = understood.places || [];
   else if (sides[0].date_from) all = ((understood.time && understood.time.ranges) || []).map((r) => r.text);
   else if (sides[0].companies && sides[0].label !== 'Competitors') {
-    all = companyNames(understood);
+    all = companySideNames(understood);
     // the competitors compared with each other: the rest of the list
     if (!all.length && understood.all_competitors) all = (understood.client && understood.client.competitors) || [];
   }
@@ -346,6 +346,28 @@ function sidesLeftOut(understood, sides) {
 }
 
 const companyNames = (understood) => (understood.companies || []).map((c) => (c.matched && c.matched.name) || c.name);
+
+// The companies as comparison SIDES: a name whose words all sit inside
+// another name of the list is that company, not a side of its own (30 Dec,
+// Sneha's dashboard: "What does JSW Dulux's Dulux Velvet Touch Eterna launch
+// mean for Asian Paints?" gave "JSW Dulux" and "Dulux" (from the product
+// name) as two sides, Step 8 refused them as the same thing and the user got
+// "could not put together a safe way"). The longer name is kept. Same test
+// as Step 8's "are the same thing"; "JSW Paints" and "JSW Dulux" stay two.
+function companySideNames(understood) {
+  const names = companyNames(understood).filter(Boolean);
+  const wordsOf = (t) => plain(t).split(' ').filter(Boolean);
+  return names.filter((a, i) => {
+    const wa = wordsOf(a);
+    if (!wa.length) return false;
+    return !names.some((b, j) => {
+      if (j === i) return false;
+      const wb = wordsOf(b);
+      if (plain(b) === plain(a)) return j < i;   // the same name twice: the first stays
+      return wa.length < wb.length && wa.every((x) => wb.includes(x));
+    });
+  });
+}
 
 // Every kind of sides the question could compare, in the fixed order used
 // only to break a tie: companies, "that company vs us", places, "us vs
@@ -368,7 +390,7 @@ function ownNamedInQuestion(understood) {
 
 function sideOptions(understood) {
   const places = understood.places || [];
-  const companies = companyNames(understood);
+  const companies = companySideNames(understood);
   const own = understood.client && understood.client.company_name;
   const ownTyped = Boolean(understood.about_own_business) && ownNamedInQuestion(understood);
   const options = [];

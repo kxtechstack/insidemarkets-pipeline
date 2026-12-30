@@ -3719,6 +3719,27 @@ async function testStep7() {
     const s = w.codeSides(und({ time: { ranges: [{ text: '2023', from: '2023-01-01', to: '2023-12-31' }, { text: '2025', from: '2025-01-01', to: '2025-12-31' }], from: '2023-01-01', to: '2025-12-31' } }));
     return (s && s.map((x) => `${x.label}:${x.date_from}`).join('|') === '2023:2023-01-01|2025:2025-01-01') || s;
   });
+  // 30 Dec (Sneha's dashboard: "What does JSW Dulux's Dulux Velvet Touch Eterna launch mean for Asian Paints?" -> "could not put together a safe way")
+  const DULUX_Q = "What does JSW Dulux's Dulux Velvet Touch Eterna launch mean for Asian Paints?";
+  const duluxU = (extra = {}) => und({ question_text: DULUX_Q, primary_goal: 'competitor_analysis', secondary_goals: [], companies: [{ name: 'JSW Dulux', matched: null }, { name: 'Dulux', matched: null }, { name: 'Asian Paints', matched: null }], ...extra });
+  await check('30 Dec: a company name inside another ("Dulux" in "JSW Dulux", from a product name) is that company, not a side: the sides are JSW Dulux and Asian Paints', async () => {
+    const s = w.codeSides(duluxU());
+    return (s && s.map((x) => x.label).join('|') === 'JSW Dulux|Asian Paints') || s;
+  });
+  await check('30 Dec: the same question, the whole list of jobs written by code passes Step 8 (no "are the same thing")', async () => {
+    const u = duluxU({ client: { company_name: 'Asian Paints', industry: 'Paints', competitors: ['Berger Paints', 'JSW Dulux'] }, industries: [], topics: [] });
+    const p = planFor(u);
+    const wf = w.buildWorkflowByCode({ preprocessed_query: DULUX_Q }, u, p, 11);
+    const v = require('../modules/dynamicRag/validateWorkflow').validateWorkflow(wf, u, p);
+    const sides = wf.tasks.filter((t) => t.inputs && t.inputs.sides).map((t) => t.inputs.sides.map((x) => x.label).join('|'));
+    return (v.status === 'approved' && !v.problems.some((x) => /same thing/.test(x)) && sides.every((x) => !/(^|\|)Dulux(\||$)/.test(x))) || { st: v.status, pr: v.problems, sides };
+  });
+  await check('Must not change (30 Dec): "JSW Paints" and "JSW Dulux" stay two sides; three different companies stay three; the same name twice is one', async () => {
+    const two = w.codeSides(und({ companies: [{ name: 'JSW Paints', matched: null }, { name: 'JSW Dulux', matched: null }] }));
+    const three = w.codeSides(und({ companies: [{ name: 'Berger Paints', matched: null }, { name: 'Asian Paints', matched: null }, { name: 'Kansai Nerolac', matched: null }] }));
+    const twice = w.codeSides(und({ companies: [{ name: 'Berger Paints', matched: null }, { name: 'berger paints', matched: null }, { name: 'Asian Paints', matched: null }] }));
+    return (two && two.map((x) => x.label).join('|') === 'JSW Paints|JSW Dulux' && three && three.length === 3 && twice && twice.map((x) => x.label).join('|') === 'Berger Paints|Asian Paints') || { two, three, twice };
+  });
   await check('Code: "online vs offline" = no fixed sides (the AI names them)', async () => (w.codeSides(und({ places: ['GCC'] })) === null));
   await check('Code: 2 companies AND 2 places -> the companies are compared (places are the scope)', async () => {
     const s = w.codeSides(und({ places: ['United Arab Emirates', 'Saudi Arabia'], companies: [{ name: 'Lancôme', matched: null }, { name: 'Dior', matched: null }] }));
