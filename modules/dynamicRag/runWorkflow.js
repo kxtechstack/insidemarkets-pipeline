@@ -3857,6 +3857,11 @@ async function validateEvidence(inputs, ctx) {
       continue;
     }
     const points = findingsOf(r);
+    // 31 Dec (Sneha, SWOT for JSW with 19 sources said "Some evidence: the answer
+    // rests on a few sources"): a summary under headings (SWOT, PESTLE, Five
+    // Forces) gives one news story per point, so a point with ONE real source
+    // counts as supported there, as in a list answer. Other answers: as before.
+    const underHeadings = r.capability === 'summarise' && (o.findings || []).some((f) => f && f.heading);
     if (!points.length) limitations.push(`${id} (${r.capability}) found nothing${o.note ? `: ${cut(o.note, 160)}` : ''}`);
     for (const pt of points) {
       const real = (pt.sources || []).filter((s) => ctx.sources.has(s));
@@ -3882,7 +3887,7 @@ async function validateEvidence(inputs, ctx) {
         return !(time && time.from && d < time.from) && !(until && d > until);
       };
       if (!real.some(inside)) { count(reasons, 'every source is outside the dates asked'); continue; }
-      (real.length >= 2 ? supported : weak).push({ task_id: id, text: cut(pt.text, 200), sources: real });
+      (real.length >= 2 || underHeadings ? supported : weak).push({ task_id: id, text: cut(pt.text, 200), sources: real });
     }
     for (const h of o.empty_headings || []) limitations.push(`no news found for ${h}`);
     if ((o.quiet_headings || []).length) limitations.push(`no risks found in our intelligence for: ${o.quiet_headings.join(', ')}`);

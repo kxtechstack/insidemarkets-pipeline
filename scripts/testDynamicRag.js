@@ -7087,6 +7087,23 @@ async function testStep9Ai() {
     const out = await go([search('T1'), job('T2', 'extract_facts', { evidence: ['T1.output'], what_to_find: ['a', 'b'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
     return out.results.T3.output.status === 'sufficient' || out.results.T3.output;
   });
+  // 31 Dec (Sneha, SWOT for JSW: 19 sources, 20 points, 9 with 2+ sources -> "Some evidence: rests on a few sources")
+  {
+    const T = ['UAE bans parabens', 'Kuwait labelling', 'Saudi Arabia sets halal', 'Lancôme opens', 'Estée Lauder launches', 'Refill packaging'];
+    const onePer = (t, withHeadings) => J({ points: T.map((x, k) => ({ ...(withHeadings ? { heading: k < 3 ? 'Strengths' : 'Threats' } : {}), text: `Point number ${k + 1} about ${x}`, sources: [code(t, x)] })) });
+    await check('31 Dec: a SWOT where each point rests on ONE different news story -> "sufficient" (one story per point is normal under headings)', async () => {
+      replies = { [P('summarise')]: (t) => onePer(t, true) };
+      const out = await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'SWOT', headings: ['Strengths', 'Weaknesses', 'Opportunities', 'Threats'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
+      const o = out.results.T3.output;
+      return (o.status === 'sufficient' && o.counts.weak === 0 && o.limitations.some((l) => /no news found for .*Weaknesses/.test(l))) || o;
+    });
+    await check('must not change (31 Dec): the same one-source points WITHOUT headings stay "partial"', async () => {
+      replies = { [P('summarise')]: (t) => onePer(t, false) };
+      const out = await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'rules' }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
+      const o = out.results.T3.output;
+      return (o.status === 'partial' && o.counts.supported === 0) || o;
+    });
+  }
   // 25 Nov, from the first real AI report
   const q1 = { ...understood, time: { from: '2025-01-01', to: '2025-03-31', ranges: [{ text: 'Q1 2025', kind: 'quarter', from: '2025-01-01', to: '2025-03-31' }] } };
   await check('Reported later: news written after a period that is over, naming it ("Q1 2025" / "first quarter of 2025"), up to 60 days after -> kept (noted); other later news, or 3 months later -> not', async () => {
