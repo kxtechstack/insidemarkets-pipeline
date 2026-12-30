@@ -3771,6 +3771,35 @@ async function testStep7() {
       return (four.includes('identify_gaps') && four.filter((j) => j === 'identify_patterns').length === 1 && four.includes('discover_opportunities')
         && !three.includes('identify_gaps') && three.includes('discover_opportunities')) || { four, three };
     });
+    // 31 Dec, 2nd: the gaps job ran, but its result fed the ideas job, so it was never shown
+    const shownOf = (q, goal, reqs, sec = []) => {
+      const u = und({ question_text: q, primary_goal: goal, secondary_goals: sec, places: ['India'], industries: ['paint'], companies: [], topics: [] });
+      const p = planner.finishPlan({ requirements: reqs.map(([g, analysis], i) => ({ requirement_id: `IR${i + 1}`, goal: g, information_needed: ['x'], analysis, priority: i ? 'optional' : 'essential', depends_on: [] })), output_sections: [] }, u);
+      const wf = w.finishWorkflow(p, u, q, reqs.map((_, i) => ({ for: [`IR${i + 1}`], words: `india paint ${i}`, side: null })), 11, []);
+      const cap = (ref) => (wf.tasks.find((t) => t.task_id === ref.split('.')[0]) || {}).capability;
+      const ve = wf.tasks.find((t) => t.capability === 'validate_evidence');
+      return { shown: ve.inputs.findings.map(cap).join(), jobs: wf.tasks.map((t) => t.capability).join(), v: require('../modules/dynamicRag/validateWorkflow').validateWorkflow(wf, u, p).status };
+    };
+    await check('31 Dec: "What gaps exist in the Indian paint market?" -> the gaps result is SHOWN (first), then the ideas; the same jobs run (no extra AI call); Step 8 approves', async () => {
+      const r = shownOf('What gaps exist in the Indian paint market?', 'opportunities', [['opportunities', ['discover_opportunities']]]);
+      return (r.shown === 'identify_gaps,discover_opportunities' && r.jobs === 'retrieve_data,identify_gaps,discover_opportunities,validate_evidence' && r.v === 'approved') || r;
+    });
+    await check('must not change (31 Dec): a part that ends in a SUMMARY stays a summary ("Should we enter Kenya? What are the risks and opportunities?"); "latest opportunities", "trends and opportunities", risks, trends show what they showed', async () => {
+      const k = shownOf('Should we enter Kenya? What are the risks and opportunities?', 'market_entry', [['market_entry', ['identify_patterns', 'analyse_risks', 'identify_gaps', 'discover_opportunities', 'summarise']]]);
+      const o = shownOf('latest opportunities for us in India', 'opportunities', [['opportunities', ['identify_patterns', 'identify_gaps', 'discover_opportunities']]]);
+      const to = shownOf('latest trends and opportunities in Indian paints', 'trends', [['trends', ['identify_patterns']], ['opportunities', ['identify_patterns', 'identify_gaps', 'discover_opportunities']]], ['opportunities']);
+      const r = shownOf('What are the risks for Asian Paints?', 'risks', [['risks', ['analyse_risks']]]);
+      const t = shownOf('latest trends in Indian paints', 'trends', [['trends', ['identify_patterns']]]);
+      return (k.shown === 'summarise' && o.shown === 'discover_opportunities' && to.shown === 'identify_patterns,discover_opportunities' && r.shown === 'analyse_risks' && t.shown === 'identify_patterns') || { k: k.shown, o: o.shown, to: to.shown, r: r.shown, t: t.shown };
+    });
+    await check('must not change (31 Dec): "Compare the risks and opportunities of Asian Paints and Berger Paints" -> the comparison only (a compare plan has no risks or ideas job to name)', async () => {
+      const u = und({ question_text: 'Compare the risks and opportunities of Asian Paints and Berger Paints', primary_goal: 'comparison', secondary_goals: [], companies: [{ name: 'Asian Paints', matched: null }, { name: 'Berger Paints', matched: null }] });
+      const p = planner.finishPlan({ requirements: [{ requirement_id: 'IR1', goal: 'comparison', information_needed: ['risks', 'opportunities'], analysis: ['compare'], priority: 'essential', depends_on: [] }], output_sections: [] }, u);
+      const wf = w.finishWorkflow(p, u, u.question_text, [{ for: ['IR1'], words: 'asian paints', side: 'Asian Paints' }, { for: ['IR1'], words: 'berger paints', side: 'Berger Paints' }], 11, []);
+      const cap = (ref) => (wf.tasks.find((t) => t.task_id === ref.split('.')[0]) || {}).capability;
+      const shown = wf.tasks.find((t) => t.capability === 'validate_evidence').inputs.findings.map(cap).join();
+      return (shown === 'compare' && !(p.requirements[0].named_jobs || []).length) || { shown, named: p.requirements[0].named_jobs };
+    });
     await check('31 Dec: the job names come from the jobs list (gaps, risks, opportunities, patterns); a SWOT, a trends or a CEO question names none', async () => {
       const n = (q) => planner.jobsNamedIn(q).join();
       return (n('What gaps exist?') === 'identify_gaps' && n('risks and opportunities in Kenya') === 'discover_opportunities,analyse_risks' && n('Give me a SWOT for Asian Paints') === '' && n('latest trends in paints') === '' && n('Who is the CEO of Berger?') === '')

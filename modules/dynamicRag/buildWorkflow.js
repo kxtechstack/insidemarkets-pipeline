@@ -1935,8 +1935,19 @@ function assemble(plan, understood, question, searches, notes) {
     const leaves = ids.filter((x) => !used.has(x));
     const last = local[local.length - 1];
     const unusedSearches = E.map((r) => r.replace('.output', '')).filter((x) => !used.has(x));
+    // 31 Dec (Sneha, "What gaps exist in the Indian paint market?" showed only the
+    // ideas: the gaps result fed the ideas job, so it counted as an in-between
+    // step and was never shown): a job the QUESTION names (named_jobs) is one of
+    // the part's results, shown first, when the part does not end in a summary
+    // (a summary already tells it: "Should we enter Kenya? What are the risks
+    // and opportunities?" stays a summary, as before)
+    const capOf = (tid) => (tasks.find((x) => x.task_id === tid) || {}).capability;
+    const namedShown = (part.named_jobs || []).length && capOf(last) !== 'summarise'
+      ? ids.filter((x) => x !== last && (part.named_jobs || []).includes(capOf(x)))
+      : [];
+    if (namedShown.length) notes.push(`${id}: the question names ${namedShown.map(capOf).join(', ')}, so its result is shown too (not only used by ${capOf(last)})`);
     finals[id] = local.length
-      ? uniq([last, ...leaves.filter((x) => x !== last), ...unusedSearches]).map((x) => `${x}.output`)
+      ? uniq([...namedShown, last, ...leaves.filter((x) => x !== last), ...unusedSearches]).map((x) => `${x}.output`)
       : E;
   }
 

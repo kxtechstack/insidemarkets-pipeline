@@ -435,6 +435,19 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     // the heading still says it; the bottom list does not say it again; another limit is still shown (must not change)
     return (under && !(a.limits || []).some((l) => /Nothing found in our intelligence for Economic/.test(l)) && (a.limits || []).some((l) => /Kenya/.test(l))) || { under, limits: a.limits, len: all.length };
   });
+  await check('31 Dec: when the evidence check reads the gaps result AND the ideas, the answer shows "Gaps and unmet needs" first, then "Opportunities (ideas to test)", and still adds its detail paragraphs', async () => {
+    useFake({ answer: ANSWER, details: [D1, D2] });
+    const run = listRun();
+    run.results.g1 = { capability: 'identify_gaps', status: 'done', output: { findings: [{ text: 'Premium zero VOC interiors are still rare in mid-priced ranges', kind: 'interpretation', sources: ['n2'] }] } };
+    run.results.o1 = { capability: 'discover_opportunities', status: 'done', output: { findings: [{ text: 'Test a mid-priced zero VOC range', why: 'Premium zero VOC interiors are still rare', kind: 'hypothesis', sources: ['n2'] }] } };
+    run.results.v1 = { capability: 'validate_evidence', status: 'done', output: { status: 'sufficient', limitations: [] } };
+    const wf2 = { tasks: [...wf.tasks, { id: 'g1', capability: 'identify_gaps' }, { id: 'o1', capability: 'discover_opportunities' }, { id: 'v1', capability: 'validate_evidence', inputs: { findings: ['g1.output', 'o1.output'] } }] };
+    const a = await answerer.generateAnswer(run, wf2, und, { request_id: 'r', original_query: und.question_text }, { save: false, detailed: true });
+    const titles = (a.sections || []).map((x) => x.title);
+    const gi = titles.indexOf('Gaps and unmet needs');
+    const oi = titles.indexOf('Opportunities (ideas to test)');
+    return (gi >= 0 && oi > gi && asked.length >= 2) || { titles, asked: asked.length };
+  });
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],
