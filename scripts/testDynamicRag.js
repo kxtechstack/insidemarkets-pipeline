@@ -7288,6 +7288,28 @@ async function testStep9Ai() {
       && by['Asian Paints dealer network'] && re['a row about the same point as another row (joined)'] === 2
       && places.length === 2 && places.map((r) => r.point).join('|') === 'Halal rules|Import controls') || { rows: j.map((r) => r.point), re, places: places.map((r) => r.point) };
   });
+  await check('Compare (31 Dec, Sneha): "Company profile" and "Berger Paints company profile" (a SHORTER form of "Berger Paints India") are one row; both Berger texts kept with their sources; Asian Paints keeps its own text', async () => {
+    const C = (t, s) => ({ text: t, sources: s });
+    const E = { text: '', sources: [] };
+    const re = {};
+    const j = runner.joinSameRows([
+      { point: 'Company profile', cells: { 'Asian Paints': C('Asian Paints has 13 plants.', [1]), 'Berger Paints India': C('Berger has a five-year summary.', [2]) } },
+      { point: 'Berger Paints company profile', cells: { 'Asian Paints': E, 'Berger Paints India': C('Berger says strong partner relationships.', [3]) } },
+      { point: 'Berger Paints dealer network', cells: { 'Asian Paints': E, 'Berger Paints India': C('Berger is adding dealers.', [4]) } },
+    ], ['Asian Paints', 'Berger Paints India'], re);
+    const by = Object.fromEntries(j.map((r) => [r.point, r]));
+    const b = by['Company profile'] && by['Company profile'].cells['Berger Paints India'];
+    return (j.length === 2 && b && /five-year summary/.test(b.text) && /partner relationships/.test(b.text) && b.sources.join() === '2,3'
+      && by['Company profile'].cells['Asian Paints'].text === 'Asian Paints has 13 plants.' && Boolean(by['Berger Paints dealer network'])) || j;
+  });
+  await check('Compare must not change (31 Dec): a row named after ONE side does not add its OTHER side text to a filled cell ("Berger revenue" with an Asian Paints cell)', async () => {
+    const C = (t, s) => ({ text: t, sources: s });
+    const j = runner.joinSameRows([
+      { point: 'Revenue', cells: { 'Asian Paints': C('FY26 revenue 30,769 crore', [1]), 'Berger Paints India': C('FY26 revenue 10,420 crore', [4]) } },
+      { point: 'Berger Paints revenue', cells: { 'Asian Paints': C('Berger is second largest', [3]), 'Berger Paints India': C('FY26 revenue 10,420 crore', [4]) } },
+    ], ['Asian Paints', 'Berger Paints India']);
+    return (j.length === 1 && j[0].cells['Asian Paints'].text === 'FY26 revenue 30,769 crore' && j[0].cells['Berger Paints India'].text === 'FY26 revenue 10,420 crore') || j;
+  });
   await check('Compare (11 Dec, Govind, run through the job): the AI\'s rows "rules" (UAE only) and "Kuwait rules" (Kuwait only) come out as ONE row "rules" with both sides filled', async () => {
     replies = { [P('compare')]: (t) => J({ rows: [
       { point: 'rules', cells: { A: { text: 'Parabens ban', sources: [code(t, 'UAE bans parabens')] }, B: { text: '', sources: [] } } },

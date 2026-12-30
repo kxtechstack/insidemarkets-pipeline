@@ -3651,12 +3651,20 @@ function rowKey(point, nameParts) {
   for (let k = 0; k < 4; k++) x = x.replace(/^(?:in|for|of|by|at|on|from|between|and|vs|versus|the|s)\s+|\s+(?:in|for|of|by|at|on|from|between|and|vs|versus|the|s)$/, '').trim();
   return x;
 }
+// 31 Dec (Sneha, "Compare Asian Paints and Berger Paints": a row "Company profile"
+// AND a row "Berger Paints company profile" with Asian Paints "not covered"): a
+// side name is also taken out in its shorter forms ("Berger Paints" for "Berger
+// Paints India"), not only whole or as its first word
+const sideNameParts = (l) => {
+  const core = companyCore(l);
+  const words = core.split(' ').filter(Boolean);
+  const first = words[0];
+  const shorter = words.slice(0, -1).map((_, k) => words.slice(0, k + 1).join(' ')).filter((x) => x.includes(' '));
+  return [plain(l), core, ...shorter, ...(first && first.length >= 3 ? [first] : [])].filter((x) => x && x.length >= 2);
+};
 function joinSameRows(rows, sideLabels, reasons = {}) {
-  const parts = [...new Set(sideLabels.flatMap((l) => {
-    const core = companyCore(l);
-    const first = core.split(' ')[0];
-    return [plain(l), core, ...(first && first.length >= 3 ? [first] : [])];
-  }).filter((x) => x && x.length >= 2))].sort((a, b) => b.length - a.length);
+  const parts = [...new Set(sideLabels.flatMap(sideNameParts))].sort((a, b) => b.length - a.length);
+  const namesSide = (point, l) => rowKey(point, sideNameParts(l).sort((a, b) => b.length - a.length)) !== rowKey(point, []);
   const out = [];
   const byKey = new Map();
   for (const row of rows) {
@@ -3673,7 +3681,13 @@ function joinSameRows(rows, sideLabels, reasons = {}) {
     have.joined = true;
     for (const l of sideLabels) {
       const c = row.cells[l];
-      if (c && c.text && !(have.cells[l] && have.cells[l].text)) have.cells[l] = c;
+      if (c && c.text && !(have.cells[l] && have.cells[l].text)) { have.cells[l] = c; continue; }
+      // both rows have text for the side the second row is NAMED after: both are
+      // kept (nothing that side said is lost); other sides keep the first text
+      const h = have.cells[l];
+      if (c && c.text && h && h.text && namesSide(row.point, l) && !h.text.includes(c.text)) {
+        have.cells[l] = { ...h, text: `${h.text.replace(/\s+$/, '')} ${c.text}`, sources: [...new Set([...(h.sources || []), ...(c.sources || [])])] };
+      }
     }
     if (have.named && !named) { have.point = row.point; have.named = false; }
   }
