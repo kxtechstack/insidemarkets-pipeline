@@ -3740,6 +3740,43 @@ async function testStep7() {
     const twice = w.codeSides(und({ companies: [{ name: 'Berger Paints', matched: null }, { name: 'berger paints', matched: null }, { name: 'Asian Paints', matched: null }] }));
     return (two && two.map((x) => x.label).join('|') === 'JSW Paints|JSW Dulux' && three && three.length === 3 && twice && twice.map((x) => x.label).join('|') === 'Berger Paints|Asian Paints') || { two, three, twice };
   });
+  // 31 Dec (Sneha, "What gaps exist in the Indian paint market?": the AI plan had only the ideas job, no gaps job)
+  {
+    const gU = (q) => und({ question_text: q, primary_goal: 'opportunities', secondary_goals: [], places: ['India'], industries: ['paint'], companies: [], topics: [] });
+    const aiPlan = (analysis) => ({ requirements: [{ requirement_id: 'IR1', goal: 'opportunities', information_needed: ['market gaps in Indian paints'], analysis, priority: 'essential', depends_on: [] }], output_sections: [] });
+    const jobsOf = (u, analysis, budget = 11) => {
+      const p = planner.finishPlan(aiPlan(analysis), u);
+      const wf = w.finishWorkflow(p, u, u.question_text, [{ for: ['IR1'], words: 'india paint market', side: null }], budget, []);
+      return { p, wf, jobs: wf.tasks.map((t) => t.capability) };
+    };
+    await check('31 Dec: "What gaps exist in the Indian paint market?" with an AI plan of ONLY the ideas job -> the gaps job is planned (the question names it), and the plan passes Step 8', async () => {
+      const u = gU('What gaps exist in the Indian paint market?');
+      const { p, wf, jobs } = jobsOf(u, ['discover_opportunities']);
+      const v = require('../modules/dynamicRag/validateWorkflow').validateWorkflow(wf, u, p);
+      return (jobs.includes('identify_gaps') && jobs.includes('discover_opportunities') && (p.requirements[0].named_jobs || []).includes('identify_gaps') && v.status === 'approved') || { jobs, named: p.requirements[0].named_jobs, v: v.status, problems: v.problems };
+    });
+    await check('must not change (31 Dec): "What are the latest opportunities for us in India?" with the same AI plan -> no gaps job added (the question does not name gaps)', async () => {
+      const { jobs } = jobsOf(gU('What are the latest opportunities for us in India?'), ['discover_opportunities']);
+      return !jobs.includes('identify_gaps') || jobs;
+    });
+    await check('31 Dec: a job the question names is the LAST taken out for the limits: "trends and gaps", 4 AI calls -> the extra trends job goes, gaps stays; 3 calls -> exactly as before (gaps goes, ideas stay)', async () => {
+      const u = und({ question_text: 'Latest trends and gaps in the Indian paint market', primary_goal: 'trends', secondary_goals: ['opportunities'], places: ['India'], industries: ['paint'], companies: [], topics: [] });
+      const plan2 = { requirements: [
+        { requirement_id: 'IR1', goal: 'trends', information_needed: ['paint trends'], analysis: ['identify_patterns'], priority: 'essential', depends_on: [] },
+        { requirement_id: 'IR2', goal: 'opportunities', information_needed: ['market gaps'], analysis: ['identify_patterns', 'identify_gaps', 'discover_opportunities'], priority: 'optional', depends_on: [] }], output_sections: [] };
+      const run = (b) => w.finishWorkflow(planner.finishPlan(JSON.parse(JSON.stringify(plan2)), u), u, u.question_text,
+        [{ for: ['IR1'], words: 'india paint trends', side: null }, { for: ['IR2'], words: 'india paint gaps', side: null }], b, []).tasks.map((t) => t.capability);
+      const four = run(4);
+      const three = run(3);
+      return (four.includes('identify_gaps') && four.filter((j) => j === 'identify_patterns').length === 1 && four.includes('discover_opportunities')
+        && !three.includes('identify_gaps') && three.includes('discover_opportunities')) || { four, three };
+    });
+    await check('31 Dec: the job names come from the jobs list (gaps, risks, opportunities, patterns); a SWOT, a trends or a CEO question names none', async () => {
+      const n = (q) => planner.jobsNamedIn(q).join();
+      return (n('What gaps exist?') === 'identify_gaps' && n('risks and opportunities in Kenya') === 'discover_opportunities,analyse_risks' && n('Give me a SWOT for Asian Paints') === '' && n('latest trends in paints') === '' && n('Who is the CEO of Berger?') === '')
+        || [n('What gaps exist?'), n('risks and opportunities in Kenya'), n('Give me a SWOT for Asian Paints')];
+    });
+  }
   // 30 Dec (Sneha, PESTLE for the Indian paint industry: 4 of 6 parts said "Nothing found")
   {
     const fwU = (q, extra) => und({ question_text: q, primary_goal: 'framework', secondary_goals: [], places: [], companies: [], industries: [], topics: [], ...extra });

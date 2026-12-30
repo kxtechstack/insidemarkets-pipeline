@@ -65,6 +65,18 @@ const ANALYSIS_JOBS = CAPABILITIES
 // job is only allowed when one of the user's goals usually needs it.
 const HELPER_JOBS = ['extract_facts', 'summarise', 'cluster'];
 
+// The thing an analysis job finds, from its own id ("identify_gaps" -> "gap",
+// "analyse_risks" -> "risk"); helpers and one-word jobs (compare) name nothing.
+const singularWord = (w) => w.replace(/ies$/, 'y').replace(/([^s])s$/, '$1');
+const JOB_THINGS = ANALYSIS_JOBS.filter((j) => !HELPER_JOBS.includes(j) && j.includes('_'))
+  .map((j) => ({ job: j, thing: singularWord(j.split('_').slice(1).join(' ')) }));
+/** Analysis jobs the question names by the thing they find (whole words, any case, singular or plural). */
+function jobsNamedIn(question) {
+  const words = new Set(String(question || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/).filter(Boolean).map(singularWord));
+  return JOB_THINGS.filter((x) => words.has(x.thing)).map((x) => x.job);
+}
+
 /** Analysis jobs allowed for this question: helpers + the jobs the user's goals use. */
 function allowedJobsFor(goals) {
   const allowed = new Set(HELPER_JOBS.filter((j) => ANALYSIS_JOBS.includes(j)));
@@ -466,6 +478,21 @@ function finishPlan(plan, understood) {
     }
   }
 
+  // 31 Dec (Sneha, "What gaps exist in the Indian paint market?" ran no gaps job:
+  // an opportunities question must have the ideas job, the gaps job was left out
+  // by the AI): a job the QUESTION names by the thing it finds ("gaps" for
+  // identify_gaps, "risks" for analyse_risks) is planned when its goal usually
+  // has it, and kept (named_jobs: never taken out for the limits).
+  for (const job of jobsNamedIn(understood.question_text)) {
+    const r = requirements.find((x) => x.analysis.includes(job)) || requirements.find((x) => (GOAL_GUIDE[x.goal] || []).includes(job));
+    if (!r) continue;
+    if (!r.analysis.includes(job)) {
+      r.analysis = [...r.analysis, job];
+      notes.push(`${r.requirement_id}: the question names "${job}", added by code`);
+    }
+    r.named_jobs = [...new Set([...(r.named_jobs || []), job])];
+  }
+
   // A framework part looks for the headings of EVERY framework the question
   // names: "a SWOT and a PESTLE" planned only SWOT points, and a PESTLE
   // planned as "market attractiveness; regulation; ..." had no PESTLE
@@ -684,6 +711,7 @@ async function planTasks(cleaned, understoodIn) {
 
 module.exports = {
   planTasks,
+  jobsNamedIn,
   // parts, exported for the test file
   ANALYSIS_JOBS,
   allowedJobsFor,

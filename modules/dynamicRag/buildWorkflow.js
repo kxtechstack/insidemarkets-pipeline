@@ -2048,16 +2048,21 @@ function finishWorkflow(plan, understood, question, aiSearches, aiBudget, remove
   for (const level of ['helper', 'supporting']) {
     while (over() && guard++ < 120) {
       let cut = false;
-      for (const r of byPriority()) {
-        if (level === 'supporting' && r.requirement_id === mainId) continue;
-        const job = [...r.analysis].reverse().find((j) => GOAL_KEY_JOB[r.goal] !== j &&
-          (level === 'helper' ? HELPER_JOBS.includes(j) : !HELPER_JOBS.includes(j)));
-        if (job) {
-          r.analysis = r.analysis.filter((j) => j !== job);
-          removed.push({ what: 'analysis', value: `${job} (${r.requirement_id})`, why: `over the limits (jobs / searches / AI calls): ${level} job taken out` });
-          cut = true;
-          break;
+      // 31 Dec: a job the question names (named_jobs, "gaps") is taken out only
+      // when no other job can be: every other part's jobs are tried first
+      for (const namedToo of [false, true]) {
+        for (const r of byPriority()) {
+          if (level === 'supporting' && r.requirement_id === mainId) continue;
+          const job = [...r.analysis].reverse().find((j) => GOAL_KEY_JOB[r.goal] !== j && (namedToo || !(r.named_jobs || []).includes(j)) &&
+            (level === 'helper' ? HELPER_JOBS.includes(j) : !HELPER_JOBS.includes(j)));
+          if (job) {
+            r.analysis = r.analysis.filter((j) => j !== job);
+            removed.push({ what: 'analysis', value: `${job} (${r.requirement_id})`, why: `over the limits (jobs / searches / AI calls): ${level} job taken out` });
+            cut = true;
+            break;
+          }
         }
+        if (cut) break;
       }
       if (!cut) break;
       built = build();
@@ -2071,7 +2076,7 @@ function finishWorkflow(plan, understood, question, aiSearches, aiBudget, remove
       const t = built.tasks.find((x) => x.task_id === tid);
       if (!t || !HELPER_JOBS.includes(t.capability)) continue;
       const r = working.requirements.find((x) => (t.for_requirements || []).includes(x.requirement_id) &&
-        x.analysis.includes(t.capability) && GOAL_KEY_JOB[x.goal] !== t.capability);
+        x.analysis.includes(t.capability) && GOAL_KEY_JOB[x.goal] !== t.capability && !(x.named_jobs || []).includes(t.capability));
       if (!r) continue;
       r.analysis = r.analysis.filter((j) => j !== t.capability);
       removed.push({ what: 'analysis', value: `${t.capability} (${r.requirement_id})`, why: 'its result would not fit in the evidence check (at most 8 results): helper job taken out' });
