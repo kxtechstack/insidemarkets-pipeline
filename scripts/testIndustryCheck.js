@@ -489,7 +489,7 @@ const ctxFor = (u, store) => { rw.useStore(store); return { clientId: CLIENT, un
   await check('wiring (28 Dec, Sneha: it stood under "Not found or not done"): the note is a line under the short answer, never in the shown notes; only when an answer is written', async () => {
     const src = require('fs').readFileSync(require.resolve('../modules/dynamicRag/generateAnswer'), 'utf8');
     // (30 Dec: the "nothing yet for today" line is taken out of the shown notes too; the outside note still never goes in)
-    return (/const outside = nothing \? null : outsideIndustryNote\(run, workflow, understood\);[\s\S]{0,1500}const shownLimits = movedLine \? notInternal\.filter\(\(l\) => l !== movedLine\) : notInternal;/.test(src)
+    return (/const outside = nothing \? null : outsideIndustryNote\(run, workflow, understood\);[\s\S]{0,1500}const shownLimits = notInternal\.filter\(\(l\) => l !== movedLine && !saidUnderHeading\.has\(l\)\);/.test(src)
       && /renderAnswer\(withNote\(summary\), sections/.test(src) && /renderAnswer\(withNote\(screenSummary\), screenSections/.test(src)
       && /\? renderAnswer\(summary, \[\], confidence, shownLimits, \[\]\)/.test(src)) || 'not wired';
   });

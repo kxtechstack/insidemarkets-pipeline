@@ -424,6 +424,17 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
       return a === 'Our intelligence does not show a revised amount for Odisha yet [1].' || a;
     });
   }
+  await check('30 Dec: an empty framework heading says "Nothing found" under itself only, not again under "Not found or not done:"', async () => {
+    useFake({ answer: ANSWER, details: [] });
+    const run = listRun();
+    run.results.s2 = { capability: 'summarise', status: 'done', output: { findings: [{ heading: 'Political', text: 'Berger is considering a 2-3% price increase in January.', sources: ['n3'] }], empty_headings: ['Economic'] } };
+    run.results.v1 = { capability: 'validate_evidence', status: 'done', output: { status: 'partial', limitations: ['no news found for Economic', 'no news found for Kenya (comparison side)'] } };
+    const a = await answerer.generateAnswer(run, { tasks: [...wf.tasks, { id: 's2', capability: 'summarise' }, { id: 'v1', capability: 'validate_evidence', inputs: { findings: ['s1.output', 's2.output'] } }] }, und, { request_id: 'r', original_query: und.question_text }, { save: false, detailed: true });
+    const all = JSON.stringify(a);
+    const under = (a.sections || []).some((x) => (x.empty_headings || []).includes('Economic'));
+    // the heading still says it; the bottom list does not say it again; another limit is still shown (must not change)
+    return (under && !(a.limits || []).some((l) => /Nothing found in our intelligence for Economic/.test(l)) && (a.limits || []).some((l) => /Kenya/.test(l))) || { under, limits: a.limits, len: all.length };
+  });
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],

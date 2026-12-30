@@ -3740,6 +3740,28 @@ async function testStep7() {
     const twice = w.codeSides(und({ companies: [{ name: 'Berger Paints', matched: null }, { name: 'berger paints', matched: null }, { name: 'Asian Paints', matched: null }] }));
     return (two && two.map((x) => x.label).join('|') === 'JSW Paints|JSW Dulux' && three && three.length === 3 && twice && twice.map((x) => x.label).join('|') === 'Berger Paints|Asian Paints') || { two, three, twice };
   });
+  // 30 Dec (Sneha, PESTLE for the Indian paint industry: 4 of 6 parts said "Nothing found")
+  {
+    const fwU = (q, extra) => und({ question_text: q, primary_goal: 'framework', secondary_goals: [], places: [], companies: [], industries: [], topics: [], ...extra });
+    const searchesOf = (u) => w.buildWorkflowByCode({ preprocessed_query: u.question_text }, u, planFor(u), 11).tasks.filter((t) => t.capability === 'retrieve_data' || t.capability === 'structured_search');
+    await check('30 Dec: a PESTLE question gets ONE search for each of its 6 parts (subject + part name), and the plan passes Step 8', async () => {
+      const u = fwU('Do a PESTLE analysis for the Indian paint industry', { places: ['India'], industries: ['paint'] });
+      const s = searchesOf(u).map((t) => t.inputs.query);
+      const wf = w.buildWorkflowByCode({ preprocessed_query: u.question_text }, u, planFor(u), 11);
+      const v = require('../modules/dynamicRag/validateWorkflow').validateWorkflow(wf, u, planFor(u));
+      return (s.length === 6 && ['political', 'economic', 'social', 'technological', 'legal', 'environmental'].every((h) => s.some((q) => q.endsWith(h) && /paint/.test(q))) && v.status === 'approved') || { s, v: v.status, p: v.problems };
+    });
+    await check('30 Dec: a SWOT gets 4 searches and Five Forces 5, each about the subject', async () => {
+      const a = searchesOf(fwU('Give me a SWOT for Asian Paints', { companies: [{ name: 'Asian Paints', matched: null }] })).map((t) => t.inputs.query);
+      const b = searchesOf(fwU("Porter's five forces for the Indian paint industry", { places: ['India'], industries: ['paint'] })).map((t) => t.inputs.query);
+      return (a.length === 4 && a.every((q) => /asian paints/.test(q)) && /threats$/.test(a[3]) && b.length === 5 && b.some((q) => /buyer power$/.test(q))) || { a, b };
+    });
+    await check('must not change (30 Dec): a comparison question gets exactly the same searches as before (one per side)', async () => {
+      const u = und({ question_text: 'Compare Berger and Asian Paints', primary_goal: 'comparison', secondary_goals: [], companies: [{ name: 'Berger Paints', matched: null }, { name: 'Asian Paints', matched: null }] });
+      const s = searchesOf(u);
+      return (s.length === 2 && s.every((t) => (t.inputs.companies || []).length === 1)) || s.map((t) => t.inputs);
+    });
+  }
   await check('Code: "online vs offline" = no fixed sides (the AI names them)', async () => (w.codeSides(und({ places: ['GCC'] })) === null));
   await check('Code: 2 companies AND 2 places -> the companies are compared (places are the scope)', async () => {
     const s = w.codeSides(und({ places: ['United Arab Emirates', 'Saudi Arabia'], companies: [{ name: 'Lancôme', matched: null }, { name: 'Dior', matched: null }] }));
@@ -4197,7 +4219,8 @@ async function testStep7() {
     p.requirements[0].information_needed = ['Strengths of Test Co', 'Threats to Test Co'];
     const c = w.checkAiSearches(JSON.stringify({ searches: [{ for: ['IR1'], words: 'strengths and weaknesses' }] }), p, u);
     const wf = { ...w.finishWorkflow(p, u, 'SWOT of Test Co', c.searches, 11, c.removed, c.side_names), ai_budget: 11, removed_by_check: c.removed, attempts: 1 };
-    return filters(wf).join() === 'Test Co/-' || filters(wf);
+    // 30 Dec: a SWOT now gets one search per part (4), each still on our company
+    return (filters(wf).length === 4 && filters(wf).every((x) => x === 'Test Co/-')) || filters(wf);
   });
 
   // ---- big7 log 17 Nov (2nd run) ----
@@ -5117,9 +5140,10 @@ async function testStep7() {
     });
   }
   for (const [q, topics, ai, want] of [
-    ['pestel for cosmetics in the EU', ['PESTEL for cosmetics'], 'EU political environment', 'EU political environment cosmetics'],
-    ['porters 5 forces on uae salons', ["Porter's 5 Forces"], 'UAE salon competitive rivalry', 'UAE salon competitive rivalry'],
-    ['SWOT analysis of our haircare line', ['SWOT analysis'], 'haircare line strengths and weaknesses', 'haircare line strengths and weaknesses'],
+    // 30 Dec: a framework now gets one search per part; the first one is checked
+    ['pestel for cosmetics in the EU', ['PESTEL for cosmetics'], 'EU political environment', 'european union cosmetics political'],
+    ['porters 5 forces on uae salons', ["Porter's 5 Forces"], 'UAE salon competitive rivalry', 'uae salon competitive rivalry'],
+    ['SWOT analysis of our haircare line', ['SWOT analysis'], 'haircare line strengths and weaknesses', 'haircare line strengths'],
     ["Market dynamics signals about men's grooming this year", ["men's grooming"], 'men', "men's grooming"],
     // must NOT change
     ['Risks for beauty brands from influencer rules', ['influencer rules'], 'market risks', 'market risks influencer rules'],
@@ -5128,6 +5152,7 @@ async function testStep7() {
       const u = und({ primary_goal: /swot|pestel|forces/i.test(q) ? 'framework' : (/Risks/.test(q) ? 'risks' : 'list'), places: /EU/.test(q) ? ['European Union'] : (/uae/.test(q) ? ['United Arab Emirates'] : []), topics, industries: [] });
       const wf = wfOf(u, q, [{ for: ['IR1'], words: ai, side: null }]);
       const got = wf.tasks.filter((t) => t.inputs.query).map((t) => t.inputs.query);
+      if (/swot|pestel|forces/i.test(q)) return (got[0] === want && !got.some((g) => /swot|pestel|porter/i.test(g))) || got;
       return got.join() === want || got;
     });
   }
@@ -5141,7 +5166,7 @@ async function testStep7() {
     const c = w.checkAiSearches(JSON.stringify({ searches: ai }), p, { ...u, question_text: 'SWOT analysis of Test Co' });
     const wf = { ...w.finishWorkflow(p, u, 'SWOT analysis of Test Co', c.searches, 11, c.removed || [], c.side_names), ai_budget: 11, removed_by_check: [], attempts: 1 };
     const f = wf.tasks.filter((t) => t.capability === 'retrieve_data').map((t) => (t.inputs.companies || []).join('/'));
-    return (f.length === 3 && f.every((x) => x === 'Test Co')) || f;
+    return (f.length === 4 && f.every((x) => x === 'Test Co')) || f; // 30 Dec: one per SWOT part
   });
   await check('Own SWOT: "Is Pakistan a good market for our fragrances?" (a fact about the market) -> market searches are NOT kept to our company (must not change)', async () => {
     const u = und({ primary_goal: 'fact_lookup', secondary_goals: [], industries: [], topics: ['fragrances'], places: ['Pakistan'], companies: [OWNC], about_own_business: true });

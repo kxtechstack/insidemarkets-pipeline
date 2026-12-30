@@ -1030,6 +1030,23 @@ const replaceIn = (searches, oldOnes, merged) => {
  * Makes sure every part has its searches, and every comparison its sides.
  * @returns list of searches [{ for, words, side, sideFilter, added_by_code? }]
  */
+// 30 Dec: the subject a framework part's searches are about: the companies
+// and places of the question and what is left of its topic ("Indian paint
+// industry"); when nothing is found, the words of the AI's own first search
+function frameworkSearchBase(understood, aiSearches, headings) {
+  const subj = questionSubjects(understood).map((x) => x.text);
+  const named = [...companyNames(understood), ...subj];
+  const tidy = (t) => cleanSearchWords(String(t || '').toLowerCase()).replace(/\s+/g, ' ').trim();
+  if (named.length) return tidy(uniq([...companyNames(understood), ...(understood.places || []), ...subj].map((x) => String(x || '').trim()).filter(Boolean)).join(' '));
+  // No company or subject from Step 5 ("porters 5 forces on uae salons"):
+  // the subject is in the AI's own search, so keep its words but drop the
+  // framework part names in it ("UAE salon competitive rivalry" -> "uae salon")
+  const partStems = new Set((headings || []).flatMap((h) => plain(String(h).replace(/^[^:]+:\s*/, '')).split(' ')).filter((w) => w.length >= 4).map((w) => w.slice(0, 6)));
+  const fromAi = ((aiSearches || [])[0] && aiSearches[0].words) || '';
+  const kept = plain(fromAi).split(' ').filter((w) => w && !partStems.has(w.slice(0, 6)) && !JOIN_WORDS.has(singular(w)) && !/^(and|or|of|the|for|in|on)$/.test(w)).join(' ');
+  return tidy(kept || (understood.places || []).join(' '));
+}
+
 function completeSearches(aiSearches, plan, understood, notes) {
   let searches = (aiSearches || []).map((s) => ({ ...s, for: [...s.for] }));
   const sides = codeSides(understood);
@@ -1249,9 +1266,32 @@ function completeSearches(aiSearches, plan, understood, notes) {
       searches.push({ for: [id], words: wordsFromNeeds(part), side: null, added_by_code: true });
       notes.push(`${id}: no search from the AI, one search made from its information needed (added by code)`);
     }
+    // 30 Dec (Sneha, "Do a PESTLE analysis for the Indian paint industry":
+    // Economic, Social, Technological and Environmental all said "Nothing
+    // found"; the 3 searches found policy news only): a framework part
+    // (SWOT, PESTLE, Five Forces) gets ONE search for each of its parts, the
+    // question's subject + the part's name ("indian paint industry
+    // economic"), in place of the AI's searches for that part. The part
+    // names are the framework's own headings; no word list. When the
+    // headings are more than the search limit (two frameworks), as before.
+    const fh = part.goal === 'framework' ? frameworkHeadings(understood.question_text || '') : { headings: null };
+    const frameworkPart = Boolean(fh.headings && fh.headings.length >= 2 && fh.headings.length <= RUN_LIMITS.max_search_tasks);
+    if (frameworkPart) {
+      const base = frameworkSearchBase(understood, mine(), fh.headings);
+      if (base) {
+        const own = mine().filter((s) => !s.side && s.for.length === 1);
+        for (const x of own) searches.splice(searches.indexOf(x), 1);
+        for (const h of fh.headings) {
+          const partName = String(h).replace(/^[^:]+:\s*/, '').toLowerCase();
+          searches.push({ for: [id], words: `${base} ${partName}`, side: null, added_by_code: true, framework_part: h });
+        }
+        notes.push(`${id}: one search for each part of the framework (${fh.headings.join(', ')}), in place of ${own.length} search(es) from the AI`);
+      }
+    }
     // at most a few searches per part: the extra ones (only for this part,
     // no side) are joined into the last kept one, so nothing asked for is lost
-    const free = mine().filter((s) => !s.side && s.for.length === 1);
+    // (not the framework parts' own searches: one each, by design)
+    const free = mine().filter((s) => !s.side && s.for.length === 1 && !s.framework_part);
     const room = Math.max(1, MAX_SEARCHES_PER_PART - mine().filter((s) => s.side || s.for.length > 1).length);
     if (free.length > room) {
       const join = free.slice(room - 1);
@@ -2206,6 +2246,8 @@ module.exports = {
   impactAsked,
   headingsFor,
   frameworkHeadings,
+  frameworkSearchBase,
+  completeSearches,
   listTopicWords,
   ownNamedInQuestion,
   withoutOwnWords,

@@ -1717,7 +1717,11 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // "Not found or not done:"
   const movedTo = Object.values(run.results || {}).map((r) => r && r.output && r.output.moved_to_newest).find(Boolean);
   const movedLine = !nothing && movedTo ? ANSWER_TEXT.moved_to_newest.replace('{asked}', dayText(movedTo.asked)).replace('{newest}', dayText(movedTo.newest)) : null;
-  const shownLimits = movedLine ? notInternal.filter((l) => l !== movedLine) : notInternal;
+  // 30 Dec (Sneha, PESTLE: "Nothing found in our intelligence for Economic"
+  // stood under the Economic heading AND again under "Not found or not done:"):
+  // a heading that already says it on screen is not listed again
+  const saidUnderHeading = new Set(sections.flatMap((x) => x.empty_headings || []).map((h) => `Nothing found in our intelligence for ${String(h).replace(/^[\w ]{1,20}: /, '')}`));
+  const shownLimits = notInternal.filter((l) => l !== movedLine && !saidUnderHeading.has(l));
   const withNote = (s) => `${movedLine ? `_${movedLine}_\n\n` : ''}${outside ? `${s}\n\n_${outside}_` : s}`;
   const answerText = nothing
     ? renderAnswer(summary, [], confidence, shownLimits, [])
