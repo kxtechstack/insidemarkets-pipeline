@@ -127,7 +127,8 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
 
   console.log('\n2b. Report style (a heading over each detail paragraph)');
   await check('{heading, text}: each detail paragraph gets its small title (####) above it, the answer on top has none', async () => {
-    useFake({ answer: ANSWER, details: [{ heading: 'The 108 Collection', text: D1 }, { heading: 'Zero VOC interior paints', text: D2 }] });
+    // (30 Dec: each paragraph has 2 sentences; a heading over one sentence is taken off)
+    useFake({ answer: ANSWER, details: [{ heading: 'The 108 Collection', text: D1 }, { heading: 'Zero VOC interior paints', text: `${D2} The ranges are sold through the existing dealer network [2].` }] });
     const a = await ask({ detailed: true });
     const paras = a.summary.split('\n\n');
     return (paras.length === 5 && !/^####/.test(paras[0]) && paras[1] === '#### The 108 Collection' && /Hindupur/.test(paras[2]) && paras[3] === '#### Zero VOC interior paints'
@@ -273,19 +274,63 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
   });
   await check('a paragraph whose heading was left out goes first, not under the heading of the section above it', async () => {
     const res = da.checkDetails([
-      { heading: 'Hike sizes', text: 'Across the sector, aggregate hikes were around 13% [1].' },
+      { heading: 'Hike sizes', text: 'Across the sector, aggregate hikes were around 13% [1]. Most firms took them in two steps [1].' },
       { heading: 'A heading that is far too long to be shown above its paragraph here', text: 'Berger’s 3-4% increase ran from late October to the first week of November [2].' },
-      { heading: 'Cost reasons', text: 'JSW Dulux said operating costs rose faster than sales [8].' },
+      { heading: 'Cost reasons', text: 'JSW Dulux said operating costs rose faster than sales [8]. It named freight and packaging as the main costs [8].' },
     ], ok, 'Competitors are pushing prices up [1].', []);
     const p = res.paragraphs;
     return (p.length === 3 && /^Berger’s 3-4%/.test(p[0]) && /^#### Hike sizes/.test(p[1]) && /^#### Cost reasons/.test(p[2])) || res;
   });
   await check('must not change: all paragraphs with headings (or none with headings) keep their order', async () => {
-    const a = da.checkDetails([{ heading: 'One', text: 'Berger raised prices [1].' }, { heading: 'Two', text: 'Birla Opus raised prices [2].' }], ok, 'x [1].', []);
+    const a = da.checkDetails([{ heading: 'One', text: 'Berger raised prices [1]. The rise was 3% [1].' }, { heading: 'Two', text: 'Birla Opus raised prices [2]. The rise was 2% [2].' }], ok, 'x [1].', []);
     const b = da.checkDetails(['Berger raised prices [1].', 'Birla Opus raised prices [2].'], ok, 'x [1].', []);
     return (/^#### One/.test(a.paragraphs[0]) && /^#### Two/.test(a.paragraphs[1]) && /^Berger/.test(b.paragraphs[0]) && /^Birla/.test(b.paragraphs[1])) || { a, b };
   });
 
+  // 30 Dec (Sneha, answer layout): general rules for every answer
+  await check('30 Dec: a heading with only ONE sentence under it is taken off; the sentence stays and goes right under the direct answer (not under another heading)', async () => {
+    const res = da.checkDetails([
+      { heading: 'Price moves', text: 'Berger raised prices by 3% in November [1]. Birla Opus followed with 2% [2].' },
+      { heading: 'Dealer tranches', text: 'JSW Dulux gave dealers the most detailed tranche timing [3].' },
+    ], ok, 'Competitors raised prices [1].', []);
+    const p = res.paragraphs;
+    return (p.length === 2 && /^JSW Dulux gave dealers/.test(p[0]) && /^#### Price moves/.test(p[1]) && !p.join(' ').includes('Dealer tranches')
+      && res.problems.some((x) => /heading taken off \(only one sentence/.test(x))) || res;
+  });
+  await check('must not change (30 Dec): headings over 2 or more sentences stay, in their order, word for word', async () => {
+    const det = [
+      { heading: 'Price moves', text: 'Berger raised prices by 3% in November [1]. Birla Opus followed with 2% [2].' },
+      { heading: 'Cost reasons', text: 'JSW Dulux said operating costs rose faster than sales [3]. It named freight and packaging [3].' },
+    ];
+    const res = da.checkDetails(det, ok, 'Competitors raised prices [1].', []);
+    return (res.paragraphs.length === 2 && res.paragraphs[0] === `#### Price moves\n\n${det[0].text}` && res.paragraphs[1] === `#### Cost reasons\n\n${det[1].text}`) || res;
+  });
+  {
+    const R = require('../modules/dynamicRag/generateAnswer');
+    const conf = { label: 'Good evidence' };
+    const pts = (title, texts, extra = {}) => ({ title, kind: 'points', points: texts.map((t, i) => ({ text: t, kind: 'fact', sources: [i + 1] })), ...extra });
+    const table = { title: 'Comparison', kind: 'table', sides: ['A Co', 'B Co'], rows: [{ point: 'Launches', cells: [{ text: 'New range', sources: [1] }, { text: 'Two shades', sources: [2] }] }], differences: [{ text: 'A Co is pushing design-led finishes', kind: 'interpretation', sources: [1] }], empty_sides: [] };
+    await check('30 Dec: lines under a table get the small heading "Key differences"; a table without them has no such heading', async () => {
+      const a = R.renderAnswer('Top [1].', [table], conf, [], []);
+      const b = R.renderAnswer('Top [1].', [{ ...table, differences: [] }], conf, [], []);
+      return (/\*\*Key differences\*\*\n\n- A Co is pushing design-led finishes/.test(a) && !/Key differences/.test(b)) || { a, b };
+    });
+    await check('30 Dec: a side section with ONE point left goes into another side section; alone it is called "More details"; no point is lost', async () => {
+      const a = R.renderAnswer('Top [1].', [table, pts('Facts', ['Fact one', 'Fact two']), pts('Summary', ['Lone point'])], conf, [], []);
+      const b = R.renderAnswer('Top [1].', [table, pts('Summary', ['Lone point'])], conf, [], []);
+      return (!/### Summary/.test(a) && /### Facts[\s\S]*- Fact one[\s\S]*- Fact two[\s\S]*- Lone point/.test(a)
+        && !/### Summary/.test(b) && /### More details\n- Lone point/.test(b)) || { a, b };
+    });
+    await check('must not change (30 Dec): side sections with 2+ points, main parts (Trends, Risks ...) with one point, and sections with sub-headings stay exactly as before', async () => {
+      const secs = [
+        pts('Facts', ['Fact one', 'Fact two']), pts('Summary', ['S one', 'S two']),
+        pts('Trends', ['Only trend']),
+        { title: 'SWOT', kind: 'points', points: [{ text: 'Strong brand', heading: 'Strengths', kind: 'fact', sources: [1] }] },
+      ];
+      const a = R.renderAnswer('Top [1].', secs, conf, [], []);
+      return (/### Facts\n- Fact one[^\n]*\n- Fact two/.test(a) && /### Summary\n- S one[^\n]*\n- S two/.test(a) && /### Trends\n- Only trend/.test(a) && /### SWOT[\s\S]*\*\*Strengths\*\*/.test(a) && !/More details/.test(a)) || a;
+    });
+  }
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],

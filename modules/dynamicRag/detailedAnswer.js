@@ -415,6 +415,15 @@ function checkDetails(details, check, above, shown, question = '', table = '', p
   // section above it. Paragraphs without a heading go first, right under the
   // direct answer; the sections with headings follow (each order kept).
   const headed = (p) => p.startsWith('#### ');
+  // 30 Dec (Sneha, answer layout): a heading with only ONE sentence under it
+  // looked like thin content. The heading is taken off; the sentence stays and
+  // goes with the paragraphs without a heading, right under the direct answer
+  // (not under another heading: the 21 Dec rule above).
+  for (let i = 0; i < paragraphs.length; i += 1) {
+    if (!headed(paragraphs[i])) continue;
+    const body = paragraphs[i].replace(/^#### [^\n]*\n\n/, '');
+    if (sentencesOf(body).length === 1) { paragraphs[i] = body; problems.push(`detail paragraph: heading taken off (only one sentence under it): ${cutAt(body, 80)}`); }
+  }
   if (paragraphs.some(headed) && paragraphs.some((p) => !headed(p))) {
     const plain = paragraphs.filter((p) => !headed(p));
     const titled = paragraphs.filter(headed);

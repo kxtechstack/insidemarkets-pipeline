@@ -1181,7 +1181,28 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
 // date), never as an outside web link; the screen opens the signal in its
 // tab. withSources = false gives the answer without the Sources block (the
 // screen draws its own clickable list from answer_details.sources).
+// 30 Dec (Sneha, answer layout): a section that is not a main part
+// (Summary, Facts, Main groups ...) and has only ONE point left after the
+// repeats were taken out showed as a heading with one random point. Its point
+// goes into another such section of the answer (one without sub-headings);
+// when there is none, the section is called "More details". Only the
+// grouping changes: no point is taken out, main parts and tables stay as they are.
+const MORE_DETAILS_TITLE = ANSWER_TEXT.more_details_title || 'More details';
+const KEY_DIFFERENCES_TITLE = ANSWER_TEXT.key_differences_title || 'Key differences';
+function tidySections(sections) {
+  const out = (sections || []).map((x) => (x && x.kind === 'points' ? { ...x, points: (x.points || []).slice() } : x));
+  const plainPoints = (x) => x && x.kind === 'points' && !isMainPart(x) && !(x.empty_headings || []).length && !(x.cut_headings || []).length && !(x.points || []).some((p) => p.heading);
+  const removed = new Set();
+  out.forEach((x, i) => {
+    if (!plainPoints(x) || x.points.length !== 1) return;
+    const j = out.findIndex((y, k) => k !== i && !removed.has(k) && plainPoints(y));
+    if (j >= 0) { out[j].points.push(x.points[0]); removed.add(i); } else out[i] = { ...x, title: MORE_DETAILS_TITLE };
+  });
+  return out.filter((x, i) => !removed.has(i));
+}
+
 function renderAnswer(summary, sections, confidence, limits, sources, withSources = true) {
+  sections = tidySections(sections);
   const L = [summary, ''];
   const kindTag = (k) => (KIND_WORDS[k] ? ` _(${KIND_WORDS[k]})_` : '');
   for (const s of sections) {
@@ -1203,6 +1224,9 @@ function renderAnswer(summary, sections, confidence, limits, sources, withSource
     if (s.kind === 'table') {
       L.push(`| | ${s.sides.join(' | ')} |`, `|---|${s.sides.map(() => '---').join('|')}|`);
       for (const row of s.rows) L.push(`| ${row.point} | ${row.cells.map((c) => (c.text ? `${c.text.replace(/\|/g, '/')} ${cites(c.sources)}` : ANSWER_TEXT.no_news_cell)).join(' | ')} |`);
+      // 30 Dec (Sneha, answer layout): the lines under a table had no heading and
+      // read as loose text; they get a small heading of their own
+      if ((s.differences || []).length) L.push('', `**${KEY_DIFFERENCES_TITLE}**`, '');
       for (const d of s.differences) L.push(`- ${d.text}${kindTag(d.kind)} ${cites(d.sources)}`);
       // 3 Dec: the notes of an SEC ranking (how the group was made, limits)
       for (const n of s.notes || []) L.push(`- ${n}`);
