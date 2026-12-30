@@ -2862,13 +2862,22 @@ function gather(refs, ctx, opts = {}) {
   // point that rests ONLY on such items (31 Dec, gaps: see identifyGaps)
   const skip = new Set(opts.skipModules || []);
   const skipped = (it) => skip.has(it && it.module);
-  const onlySkipped = (f) => skip.size > 0 && (f.sources || []).length > 0
-    && (f.sources || []).every((sid) => skip.has(((ctx && ctx.sources && ctx.sources.get(sid)) || {}).module));
+  const isSkippedSource = (sid) => skip.has(((ctx && ctx.sources && ctx.sources.get(sid)) || {}).module);
+  // 31 Dec (2nd run: an "EV coatings gap" came from a trend resting on 1 market
+  // source and 3 leads): a point resting MOSTLY (half or more) on such items is
+  // left out too, and a point kept loses those sources, so the job cannot cite them
+  const withoutSkipped = (f) => {
+    const src = f.sources || [];
+    if (!skip.size || !src.length) return f;
+    const keep = src.filter((sid) => !isSkippedSource(sid));
+    if (keep.length * 2 <= src.length) return null;
+    return keep.length === src.length ? f : { ...f, sources: keep };
+  };
   for (const ref of [].concat(refs || [])) {
     const r = resultOf(ref, ctx);
     if (!r) { missing.push(String(ref).split('.')[0]); continue; }
     if (Array.isArray(r.output.items)) lists.push(skip.size ? r.output.items.filter((it) => !skipped(it)) : r.output.items);
-    else findings.push(...findingsOf(r).filter((f) => !onlySkipped(f)));
+    else findings.push(...findingsOf(r).map(withoutSkipped).filter(Boolean));
   }
   // 3 Dec: a framework question (SWOT / PESTLE / Five Forces) gives the AI
   // more 10-K text pieces (no SEC item = exactly as before)

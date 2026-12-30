@@ -7295,18 +7295,21 @@ async function testStep9Ai() {
       T1: { status: 'done', output: { items: [it('o1', 'opportunities'), it('m1', 'market'), it('o2', 'opportunities'), it('p1', 'policy'), it('d1', 'custom')] } },
       T2: { status: 'done', output: { patterns: [
         { name: 'Order wins', description: 'Contractors won orders', kind: 'trend', source_count: 2, sources: ['o1', 'o2'] },
-        { name: 'Premium demand', description: 'Buyers want premium', kind: 'trend', source_count: 2, sources: ['m1', 'o1'] },
+        { name: 'Premium demand', description: 'Buyers want premium', kind: 'trend', source_count: 3, sources: ['m1', 'p1', 'o1'] },
+        { name: 'EV plants', description: 'EV makers build plants', kind: 'trend', source_count: 4, sources: ['m1', 'o1', 'o2', 'o1'] },
+        { name: 'Half and half', description: 'One market one lead', kind: 'trend', source_count: 2, sources: ['m1', 'o2'] },
       ] } } },
     sources: new Map([['o1', { module: 'opportunities' }], ['o2', { module: 'opportunities' }], ['m1', { module: 'market' }], ['p1', { module: 'policy' }], ['d1', { module: 'custom' }]]),
     understood: { question_text: 'What gaps exist in the market?' } };
-    await check('31 Dec: the gaps job is not given Find Opportunities leads (items, or a point resting ONLY on leads); market, policy and document items and mixed points stay', async () => {
+    await check('31 Dec: the gaps job is not given Find Opportunities leads (items, or a point resting MOSTLY on leads); market, policy and document items stay; a kept point loses its lead sources', async () => {
       const g = runner.gather(['T1.output', 'T2.output'], ctxG, { skipModules: ['opportunities'] });
       const ids = g.items.map((x) => x.source_id).sort().join();
-      return (ids === 'd1,m1,p1' && g.findings.length === 1 && /Premium demand/.test(g.findings[0].text)) || { ids, f: g.findings.map((x) => x.text) };
+      // 31 Dec 2nd run: a point resting MOSTLY (half or more) on leads is left out; a kept point loses its lead sources
+      return (ids === 'd1,m1,p1' && g.findings.length === 1 && /Premium demand/.test(g.findings[0].text) && g.findings[0].sources.join() === 'm1,p1') || { ids, f: g.findings.map((x) => [x.text, x.sources]) };
     });
     await check('must not change (31 Dec): every other job gets everything, leads included (opportunities job: ideas to test from leads)', async () => {
       const g = runner.gather(['T1.output', 'T2.output'], ctxG);
-      return (g.items.length === 5 && g.findings.length === 2) || { n: g.items.length, f: g.findings.length };
+      return (g.items.length === 5 && g.findings.length === 4 && g.findings[1].sources.join() === 'm1,p1,o1') || { n: g.items.length, f: g.findings.length };
     });
     await check('31 Dec (wiring): identifyGaps leaves out the opportunities module; discoverOpportunities does not', async () => {
       const src = require('fs').readFileSync(require('path').join(__dirname, '../modules/dynamicRag/runWorkflow.js'), 'utf8');
