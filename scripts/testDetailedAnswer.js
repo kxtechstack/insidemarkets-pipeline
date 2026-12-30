@@ -448,6 +448,40 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     const oi = titles.indexOf('Opportunities (ideas to test)');
     return (gi >= 0 && oi > gi && asked.length >= 2) || { titles, asked: asked.length };
   });
+  // 31 Dec (Sneha, gaps answer: "Our intelligence points to ..." on every gap line; ideas "Based on <a gap not shown>")
+  const gapsRun = (gapTexts, ideaWhys, withGaps = true) => {
+    const run = listRun();
+    if (withGaps) run.results.g1 = { capability: 'identify_gaps', status: 'done', output: { findings: gapTexts.map((t) => ({ text: t, kind: 'interpretation', sources: ['n2'] })) } };
+    run.results.o1 = { capability: 'discover_opportunities', status: 'done', output: { findings: ideaWhys.map((w, k) => ({ text: `Idea number ${k + 1} to test`, why: w, kind: 'hypothesis', sources: ['n3'] })) } };
+    run.results.v1 = { capability: 'validate_evidence', status: 'done', output: { status: 'sufficient', limitations: [] } };
+    const f = withGaps ? ['g1.output', 'o1.output'] : ['o1.output'];
+    return answerer.generateAnswer(run, { tasks: [...wf.tasks, { id: 'g1', capability: 'identify_gaps' }, { id: 'o1', capability: 'discover_opportunities' }, { id: 'v1', capability: 'validate_evidence', inputs: { findings: f } }] }, und, { request_id: 'r', original_query: und.question_text }, { save: false, detailed: true });
+  };
+  const partOf = (a, title) => (a.sections || []).find((x) => x.title === title) || { points: [] };
+  await check('31 Dec: a point does not start with "Our intelligence points to / suggests / shows that"; the rest starts with a capital; a point with those words later, or "Our intelligence has ...", is not changed', async () => {
+    useFake({ answer: ANSWER, details: [] });
+    const a = await gapsRun(['Our intelligence points to unmet demand for premium zero VOC paints.', 'Our intelligence suggests a gap in counterfeit control.', 'Rural demand improved, our intelligence points to more.', 'Our intelligence has nothing on rural tinting.'], ['Based on rural demand; dealers expand']);
+    const t = partOf(a, 'Gaps and unmet needs').points.map((p) => p.text);
+    return (t[0] === 'Unmet demand for premium zero VOC paints.' && t[1] === 'A gap in counterfeit control.' && t[2] === 'Rural demand improved, our intelligence points to more.' && t[3] === 'Our intelligence has nothing on rural tinting.') || t;
+  });
+  await check('31 Dec: with a gaps part shown, an idea "Based on <gap not shown>; <rest>" keeps only the rest; a gap that IS shown, no rest, or no gap named stays as it is', async () => {
+    useFake({ answer: ANSWER, details: [] });
+    const a = await gapsRun(['Unmet demand for premium decorative paints.', 'A gap in reliable painting service execution.'], [
+      'Based on Infrastructure coatings demand gap; contractors show repeated project wins',
+      'Based on Premium decorative demand gap; launches show the shift',
+      'Based on Service execution quality gap; a consumer panel penalty shows it',
+      'Based on Infrastructure coatings demand gap',
+      'Based on rising EV demand; plants expand']);
+    const w = partOf(a, 'Opportunities (ideas to test)').points.map((p) => p.why);
+    return (w[0] === 'Contractors show repeated project wins' && /^Based on Premium decorative demand gap;/.test(w[1]) && /^Based on Service execution quality gap;/.test(w[2])
+      && w[3] === 'Based on Infrastructure coatings demand gap' && w[4] === 'Based on rising EV demand; plants expand') || w;
+  });
+  await check('must not change (31 Dec): with NO gaps part shown ("latest opportunities"), every idea reason stays as it is', async () => {
+    useFake({ answer: ANSWER, details: [] });
+    const a = await gapsRun([], ['Based on Infrastructure coatings demand gap; contractors show repeated project wins'], false);
+    const w = partOf(a, 'Opportunities (ideas to test)').points.map((p) => p.why);
+    return w[0] === 'Based on Infrastructure coatings demand gap; contractors show repeated project wins' || w;
+  });
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],

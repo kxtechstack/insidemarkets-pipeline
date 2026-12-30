@@ -73,6 +73,44 @@ const whyText = (t) => {
   const m = s.match(/^(?:and|plus|also|as well as|along with)\s+(.{3,})$/i);
   return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : s;
 };
+// 31 Dec (Sneha, gaps answer: all 6 gap lines began "Our intelligence points to ..." /
+// "Our intelligence suggests ..."): a point does not start by saying where it
+// comes from (the part's title says what it is); the rest of the point stays,
+// starting with a capital. A point that does not start that way is not changed.
+const OWN_SOURCE_LEAD = /^\s*our intelligence\s+(?:points to|suggests|shows|indicates|highlights|finds|notes)(?:\s+that)?\s+(?=\S)/i;
+const pointText = (t) => {
+  const s = String(t == null ? '' : t);
+  const m = s.match(OWN_SOURCE_LEAD);
+  if (!m) return t;
+  const rest = s.slice(m[0].length);
+  return rest.length >= 3 ? rest.charAt(0).toUpperCase() + rest.slice(1) : t;
+};
+// 31 Dec (same answer: ideas said "Based on Infrastructure coatings demand gap; ..."
+// while no shown gap was about that): when a gaps part is shown, an idea's
+// "Based on <name> gap; <the rest>" keeps the gap only when MORE than half of the
+// gap name's words are in one shown gap; else only the rest is kept. No gaps
+// part shown, no rest, or no gap named: the reason stays as it is.
+const GAP_NAME_SKIP = new Set(['and', 'or', 'the', 'of', 'for', 'in', 'on', 'to', 'a', 'an', 'gap', 'gaps']);
+const wordsOfText = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !GAP_NAME_SKIP.has(w)).map((w) => w.replace(/ies$/, 'y').replace(/([^s])s$/, '$1'));
+function ideasWithShownGaps(sections) {
+  const gaps = (sections || []).find((x) => x.kind === 'points' && x.title === SECTION_TITLES.identify_gaps && (x.points || []).length);
+  const ideas = (sections || []).find((x) => x.kind === 'points' && x.title === SECTION_TITLES.discover_opportunities);
+  if (!gaps || !ideas) return sections;
+  const gapWords = gaps.points.map((p) => new Set(wordsOfText(p.text)));
+  const shown = (name) => {
+    const w = wordsOfText(name);
+    return w.length > 0 && gapWords.some((g) => w.filter((x) => g.has(x)).length * 2 > w.length);
+  };
+  for (const p of ideas.points || []) {
+    const m = String(p.why || '').match(/^based on\s+(.+?)\s*;\s*(\S.*)$/i);
+    if (!m) continue;
+    const names = m[1].split(/\s+and\s+|\s*,\s*/).filter((x) => /\bgaps?$/i.test(x.trim()));
+    if (!names.length || names.some(shown)) continue;
+    p.why = m[2].charAt(0).toUpperCase() + m[2].slice(1);
+  }
+  return sections;
+}
 // 25 Dec: an answer reply the JSON readers could not read: the "answer" text
 // itself. Real line breaks inside it (headings) broke the readers even when
 // the reply was whole. Cut off before it closed: up to its last whole
@@ -437,7 +475,7 @@ function buildSections(run, workflow, book) {
     }
     if (Array.isArray(o.findings)) {
       const points = o.findings.map((f) => ({
-        text: f.text, kind: f.kind, heading: f.heading || null, level: f.level || null,
+        text: pointText(f.text), kind: f.kind, heading: f.heading || null, level: f.level || null,
         why: whyText(f.why || f.why_it_matters), sources: book.nums(f.sources),
       })).filter((p) => p.sources.length);
       if (points.length || (o.empty_headings || []).length || (o.cut_headings || []).length) {
@@ -447,7 +485,7 @@ function buildSections(run, workflow, book) {
     }
     if (Array.isArray(o.patterns)) {
       const points = o.patterns.map((p) => ({
-        text: `${p.name}: ${p.description}`, kind: 'interpretation',
+        text: `${p.name}: ${pointText(p.description)}`, kind: 'interpretation',
         // 29 Nov: a point resting only on the client's documents has no date
         // ("one-off event," was shown); no date -> no comma
         trend: p.kind === 'trend' ? `trend, ${p.source_count} sources, ${p.first_date} to ${p.last_date}` : (p.first_date ? `one-off event, ${p.first_date}` : 'one-off event'),
@@ -553,9 +591,9 @@ function buildSections(run, workflow, book) {
     const seen = new Set();
     const items = lists.flatMap((x) => x.items).filter((it) => { const k = it.sources.join(); if (seen.has(k)) return false; seen.add(k); return true; });
     const merged = { title: lists[0].title, kind: 'list', from: lists.some((x) => x.from === 'retrieve_data') ? 'retrieve_data' : lists[0].from, items };
-    return [merged, ...sections.filter((x) => x.kind !== 'list')];
+    return ideasWithShownGaps([merged, ...sections.filter((x) => x.kind !== 'list')]);
   }
-  return sections;
+  return ideasWithShownGaps(sections);
 }
 
 // 26 Nov (DI tab): the searches found news NAMING the company asked, but no
@@ -1783,4 +1821,5 @@ async function saveAnswer(request, status, content, payload) {
 
 module.exports = {
   listOnlyAnswer, frameworkOf,
+  pointText, ideasWithShownGaps,
   comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf, mainPartsOf };
