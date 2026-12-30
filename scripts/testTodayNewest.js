@@ -53,6 +53,39 @@ const search = async (inputs) => {
     const out = await rw.newestDayInstead(search, { query: 'x' }, {});
     return (calls.length === 1 && !out.moved_to_newest) || { out, calls };
   });
+  // 30 Dec (Sneha, dashboard: "What are today's opportunities?" -> "one clear
+  // opportunity" while the tab had 3 that day; the searches by meaning never
+  // picked the third): a short period also takes the other news of its days
+  const DAY = [
+    { source_id: 'opportunities:a', title: 'Metro EPC contracts won', date: '2026-12-29' },
+    { source_id: 'opportunities:b', title: 'Electric scooter maker enters market', date: '2026-12-29' },
+    { source_id: 'opportunities:c', title: 'Substation order from the grid company', date: '2026-12-29' },
+  ];
+  const byMeaning = async () => ({ items: [DAY[0]], note: 'by meaning' });
+  let dateCalls = [];
+  const byDate = async (inputs) => { dateCalls.push(inputs); return { items: DAY.filter((n) => n.date >= inputs.date_from && n.date <= (inputs.date_to || inputs.date_from)) }; };
+  await check('30 Dec: a one-day search found 1 of the 3 news of that day by meaning -> the other 2 of that day are added (by date), the one found by meaning stays first', async () => {
+    dateCalls = [];
+    const out = await rw.wholeShortPeriod(byMeaning, byDate, { date_from: '2026-12-29', date_to: '2026-12-29', modules: ['opportunities'] }, {});
+    return (out.items.map((i) => i.source_id).join(',') === 'opportunities:a,opportunities:b,opportunities:c' && /2 more news of those dates added/.test(out.note) && dateCalls.length === 1) || { out, dateCalls };
+  });
+  await check('30 Dec: a 3-day period ("last 3 days") is short too', async () => {
+    const out = await rw.wholeShortPeriod(byMeaning, byDate, { date_from: '2026-12-27', date_to: '2026-12-29' }, {});
+    return out.items.length === 3 || out;
+  });
+  await check('must not change (30 Dec): a longer period ("this week", 7 days) and no dates -> read by meaning only, exactly as before', async () => {
+    dateCalls = [];
+    const week = await rw.wholeShortPeriod(byMeaning, byDate, { date_from: '2026-12-23', date_to: '2026-12-29' }, {});
+    const none = await rw.wholeShortPeriod(byMeaning, byDate, { query: 'opportunities' }, {});
+    return (week.items.length === 1 && none.items.length === 1 && week.note === 'by meaning' && dateCalls.length === 0) || { week, none, dateCalls };
+  });
+  await check('must not change (30 Dec): a search already full (20 news) reads nothing more; a read by date that fails keeps the search as it was', async () => {
+    dateCalls = [];
+    const full = Array.from({ length: 20 }, (_, i) => ({ source_id: `x:${i}`, date: '2026-12-29' }));
+    const a = await rw.wholeShortPeriod(async () => ({ items: full }), byDate, { date_from: '2026-12-29' }, {});
+    const b = await rw.wholeShortPeriod(byMeaning, async () => { throw new Error('db down'); }, { date_from: '2026-12-29' }, {});
+    return (a.items.length === 20 && dateCalls.length === 0 && b.items.length === 1 && b.note === 'by meaning') || { a: a.items.length, b, dateCalls };
+  });
   await check('must not change: the newest day is empty too -> the first result (the dates message) is kept', async () => {
     const s3 = async (inputs) => ({ items: [], newest_in_data: '2026-12-22' });
     const out = await rw.newestDayInstead(s3, { date_from: '2026-12-23', date_to: '2026-12-23' }, {});

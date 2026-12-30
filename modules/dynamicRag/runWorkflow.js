@@ -1422,8 +1422,39 @@ function startSecRanking(understood, ctx) {
   return require('./secInChat').rankingForQuestion({ understood, askAI });
 }
 
+// 30 Dec (Sneha, dashboard: "What are today's opportunities?" said "one
+// clear opportunity" while the Find Opportunities tab had 3 that day; the 3
+// searches by meaning ("business opportunities", "market opportunity
+// signals" ...) never picked SPML Infra's Power Grid order): a search kept to
+// a short period (at most SHORT_PERIOD_DAYS days) also takes the other news
+// of those days, read by date with the same filters as a structured search,
+// up to the usual number per search. The news found by meaning stays first;
+// a longer period is exactly as before. No AI call is added.
+const SHORT_PERIOD_DAYS = 3;
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+async function wholeShortPeriod(byMeaning, byDate, inputs, ctx) {
+  const out = await byMeaning(inputs, ctx);
+  const from = inputs && inputs.date_from;
+  const to = (inputs && inputs.date_to) || from;
+  if (!out || !from || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return out;
+  const span = daysBetween(from, to);
+  if (!(span >= 0 && span < SHORT_PERIOD_DAYS)) return out;
+  const cap = Math.min(Number(inputs.max_items) || RUN_LIMITS.search_max_signals, RUN_LIMITS.search_max_signals);
+  const have = out.items || [];
+  if (have.length >= cap) return out;
+  let more;
+  try { more = await byDate({ ...inputs, max_items: cap }, ctx); } catch (e) { return out; }
+  const seen = new Set(have.map((it) => it.source_id));
+  const added = ((more && more.items) || []).filter((it) => it && it.source_id && !seen.has(it.source_id)).slice(0, cap - have.length);
+  if (!added.length) return out;
+  const note = `short period (${from}${to !== from ? ` to ${to}` : ''}): ${added.length} more news of those dates added (read by date)`;
+  return { ...out, items: [...have, ...added], note: [out.note, note].filter(Boolean).join('; ') };
+}
+
+const withWholeShortPeriod = (inputs, ctx) => wholeShortPeriod(retrieveNews, structuredSearch, inputs, ctx);
+
 async function retrieveData(inputs, ctx) {
-  return withPinned(await withIndustryCheck(await withSecSources(await withCustomSources(await newestDayInstead(retrieveNews, inputs, ctx), inputs, ctx), inputs, ctx), ctx, inputs), ctx);
+  return withPinned(await withIndustryCheck(await withSecSources(await withCustomSources(await newestDayInstead(withWholeShortPeriod, inputs, ctx), inputs, ctx), inputs, ctx), ctx, inputs), ctx);
 }
 
 // 21 Dec (Govind's review #2: "What is the latest news on FMCG industry in
@@ -4033,6 +4064,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
 }
 
 module.exports = {
+  wholeShortPeriod, SHORT_PERIOD_DAYS,
   companyInData, namesYearOf, newestDayInstead,
   runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, meaningNewsAbout, askAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
   newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames, newsCharsFor, numbered,

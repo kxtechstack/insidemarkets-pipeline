@@ -331,6 +331,47 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
       return (/### Facts\n- Fact one[^\n]*\n- Fact two/.test(a) && /### Summary\n- S one[^\n]*\n- S two/.test(a) && /### Trends\n- Only trend/.test(a) && /### SWOT[\s\S]*\*\*Strengths\*\*/.test(a) && !/More details/.test(a)) || a;
     });
   }
+  {
+    const G = require('../modules/dynamicRag/generateAnswer');
+    const book = G.sourceBook({ sources: { 'x:1': { title: 'Metro EPC contracts won', text: 'A JV won metro EPC contracts worth 2,758 crore.', date: '2026-12-29', module: 'opportunities' } } });
+    const P = [{ code: 'P1', kind: 'fact', text: 'A JV won metro EPC contracts', sources: book.nums(['x:1']) }];
+    await check('30 Dec: "Based on limited news from our intelligence, there is ..." -> "There is ..." (no small first letter, no "from our intelligence")', async () => {
+      const r = G.checkSummary('Based on limited news from our intelligence, there is one clear opportunity today: metro coatings [1].', book, P, 'what are todays opportunities');
+      return r.text === 'There is one clear opportunity today: metro coatings [1].' || r;
+    });
+    await check('must not change (30 Dec): "Based on limited news, the ..." -> "The ...", and a plain sentence stays word for word', async () => {
+      const a = G.checkSummary('Based on limited news, the metro project needs coatings [1].', book, P, 'q');
+      const b = G.checkSummary('The metro project needs coatings [1].', book, P, 'q');
+      return (a.text === 'The metro project needs coatings [1].' && b.text === 'The metro project needs coatings [1].') || { a: a.text, b: b.text };
+    });
+    const SW = () => [
+      { title: 'Summary', kind: 'points', points: [{ text: 'Asian Paints has a strong brand and wide dealer network', heading: 'Strengths', sources: [1] }, { text: 'Rising competition from new entrants pressures margins and pricing', heading: 'Threats', sources: [2] }] },
+      { title: 'Facts', kind: 'points', points: [{ text: 'Rising competition from new entrants pressures margins and pricing', sources: [2] }, { text: 'A new plant opened in Dahej in December', sources: [3] }] },
+    ];
+    await check('30 Dec (SWOT): every threat already said in the text above -> "Threats" still shows (a section with sub-headings is never shortened)', async () => {
+      const r = G.withoutSaidPoints(SW(), 'Rising competition from new entrants pressures margins and pricing [2].');
+      return (r.sections[0].points.some((p) => p.heading === 'Threats') && r.sections[0].points.length === 2) || r;
+    });
+    await check('must not change (30 Dec): a list without sub-headings (Facts) is still shortened when the text above says its point', async () => {
+      const r = G.withoutSaidPoints(SW(), 'Rising competition from new entrants pressures margins and pricing [2].');
+      const facts = r.sections.find((x) => x.title === 'Facts');
+      return (facts && facts.points.length === 1 && /Dahej/.test(facts.points[0].text)) || r;
+    });
+  }
+  await check('30 Dec: "today" had nothing, the newest day was used -> that line is FIRST, above the answer (screen and text), and not again under "Not found or not done:"', async () => {
+    useFake({ answer: ANSWER, details: [] });
+    const run = listRun();
+    run.results.s1.output.moved_to_newest = { asked: '2026-12-30', newest: '2026-12-29' };
+    const a = await answerer.generateAnswer(run, wf, und, { request_id: 'r', original_query: und.question_text }, { save: false, detailed: true });
+    const line = 'Our intelligence has nothing yet for 30 Dec 2026, so this answer uses the newest, from 29 Dec 2026.';
+    const n = (t) => t.split(line).length - 1;
+    return (a.body.startsWith(`_${line}_`) && a.answer_text.startsWith(`_${line}_`) && n(a.body) === 1 && n(a.answer_text) === 1 && !(a.limits || []).includes(line)) || { body: a.body.slice(0, 300), limits: a.limits };
+  });
+  await check('must not change (30 Dec): a normal answer (no moved day) starts with the answer itself, nothing added on top', async () => {
+    useFake({ answer: ANSWER, details: [] });
+    const a = await ask({ detailed: true });
+    return (a.body.startsWith('Berger Paints India is pushing') && !/nothing yet for/.test(a.body)) || a.body.slice(0, 200);
+  });
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],

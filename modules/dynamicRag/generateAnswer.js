@@ -1078,7 +1078,11 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
     let sentence = raw.trim();
     if (ABOUT_NEWS_ONLY.test(sentence)) { problems.push(`taken out (says only that the news is limited): ${cut(sentence, 120)}`); continue; }
     const beforeLimited = sentence;
-    sentence = sentence.replace(LIMITED_NEWS, '').replace(/^,\s*/, '');
+    // (30 Dec, Sneha's dashboard: "Based on limited news from our intelligence,
+    // there is ..." left " from our intelligence, there is ..." with a space in
+    // front, so the capital letter and the lead cut below did not work: the
+    // space and comma left in front are taken off too)
+    sentence = sentence.replace(LIMITED_NEWS, '').replace(/^[\s,]+/, '');
     // 15 Dec (TEST): "Based on limited news, the fastest-growing ..." left
     // "the fastest-growing ..." (small first letter), and "the answer is
     // based on limited news and should ..." left "is and should": a
@@ -1333,6 +1337,11 @@ function withoutSaidPoints(sections, summary) {
       return [{ ...x, differences: keep(x.differences, x.title || 'Comparison') }];
     }
     if (x.kind !== 'points' || (x.empty_headings || []).length || x.cut_headings) return [x];
+    // 30 Dec (Sneha, SWOT for Asian Paints: every threat was already said in a
+    // paragraph, so all its points were taken out and "Threats" was gone): a
+    // section with sub-headings (SWOT, PESTLE, Five Forces ...) is never
+    // shortened, so no part of it goes missing (like the main parts below)
+    if ((x.points || []).some((p) => p.heading)) { for (const p of x.points) above.push(p.why ? `${p.text} ${p.why}` : p.text); return [x]; }
     // a main part (trends, opportunities, risks, gaps) is never shortened; the lists after it do not repeat it
     if (isMainPart(x)) { for (const p of x.points || []) above.push(p.why ? `${p.text} ${p.why}` : p.text); return [x]; }
     const points = keep(x.points, x.title);
@@ -1658,8 +1667,15 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // as if something failed): the outside-industry note is a line of its own
   // under the short answer, never a limit
   const outside = nothing ? null : outsideIndustryNote(run, workflow, understood);
-  const shownLimits = notInternal;
-  const withNote = (s) => (outside ? `${s}\n\n_${outside}_` : s);
+  // 30 Dec (Sneha: "if no today's is available, first mention there is no
+  // today, the latest available is that date, and show those"): when a
+  // one-day search was moved to the newest day with news, that line is
+  // written FIRST, above the answer, on every tab, and not again under
+  // "Not found or not done:"
+  const movedTo = Object.values(run.results || {}).map((r) => r && r.output && r.output.moved_to_newest).find(Boolean);
+  const movedLine = !nothing && movedTo ? ANSWER_TEXT.moved_to_newest.replace('{asked}', dayText(movedTo.asked)).replace('{newest}', dayText(movedTo.newest)) : null;
+  const shownLimits = movedLine ? notInternal.filter((l) => l !== movedLine) : notInternal;
+  const withNote = (s) => `${movedLine ? `_${movedLine}_\n\n` : ''}${outside ? `${s}\n\n_${outside}_` : s}`;
   const answerText = nothing
     ? renderAnswer(summary, [], confidence, shownLimits, [])
     : renderAnswer(withNote(summary), sections, confidence, shownLimits, sources);
