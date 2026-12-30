@@ -397,6 +397,33 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
       return /### Summary\n/.test(G.renderAnswer('Top [1].', x, conf, [], [])) || 'renamed';
     });
   }
+  {
+    // 30 Dec (Sneha): framework (SWOT, PESTLE, Five Forces) and risks answers = the short answer + the list, no detail paragraphs
+    const swotRun = () => { const r = listRun(); r.results.s2 = { capability: 'summarise', status: 'done', output: { findings: [] } }; return r; };
+    const G = require('../modules/dynamicRag/generateAnswer');
+    const secs = (title, heads) => [{ title, kind: 'points', points: heads.map((h, i) => ({ text: `Point ${i + 1} about Berger`, heading: h, kind: 'fact', sources: [1] })) }];
+    await check('30 Dec: listOnlyAnswer is true for a SWOT, a PESTLE and a Risks list; false for Facts, Trends and a table', async () => {
+      const yes = [secs('Summary', ['Strengths', 'Threats']), secs('Facts', ['Political', 'Legal']), [{ title: 'Risks', kind: 'points', points: [{ text: 'x', sources: [1] }] }]].map((x) => G.listOnlyAnswer(x));
+      const no = [[{ title: 'Facts', kind: 'points', points: [{ text: 'x', sources: [1] }] }], [{ title: 'Trends', kind: 'points', points: [{ text: 'x', sources: [1] }] }], [{ title: 'Comparison', kind: 'table', rows: [], differences: [] }], secs('Summary', ['Pricing', 'Launches'])].map((x) => G.listOnlyAnswer(x));
+      return (yes.every(Boolean) && !no.some(Boolean)) || { yes, no };
+    });
+    await check('must not change (30 Dec): a normal answer (no framework or risks list) still gets its detail paragraphs', async () => {
+      useFake({ answer: ANSWER, details: [{ heading: 'The 108 Collection', text: D1 }] });
+      const a = await ask({ detailed: true });
+      return (/#### The 108 Collection/.test(a.summary) && /Hindupur/.test(a.summary)) || a.summary;
+    });
+    const gstBook = G.sourceBook({ sources: { 'x:1': { title: 'GST order passed', text: 'A GST order was passed.', date: '2026-12-29', module: 'policy' } } });
+    const t = (x) => G.checkSummary(x, gstBook, [{ code: 'P1', kind: 'fact', text: 'A GST order was passed', sources: gstBook.nums(['x:1']) }], 'q').text;
+    await check('30 Dec: "Our intelligence does not show this yet [1]." (says nothing) is taken out; "the available extract" -> "our intelligence"', async () => {
+      const a = t('A GST order was passed [1]. Our intelligence does not show this yet [1].');
+      const b = t('The revised amount is not visible in the available extract [1].');
+      return (a === 'A GST order was passed [1].' && b === 'The revised amount is not visible in our intelligence [1].') || { a, b };
+    });
+    await check('must not change (30 Dec): "Our intelligence does not show a revised amount for Odisha yet" (says what) stays', async () => {
+      const a = t('Our intelligence does not show a revised amount for Odisha yet [1].');
+      return a === 'Our intelligence does not show a revised amount for Odisha yet [1].' || a;
+    });
+  }
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],

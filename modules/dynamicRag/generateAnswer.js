@@ -1007,6 +1007,8 @@ const LIMIT_START_WORDS = 5;
 // (and with "documents": "According to the documents,", "The documents show that")
 // (29 Dec, dashboard: "Based on limited our intelligence, The Estée Lauder ...": "limited our" too)
 const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence|documents?)\b/i;
+const EMPTY_NOT_SHOWN = /^(?:but\s+|however,?\s+)?(?:our|the)\s+intelligence\s+(?:does\s+not|doesn['’]t|did\s+not)\s+(?:show|have|cover|include)\s+(?:this|that|it|these|those|them|any\s+(?:more|further|other))(?:\s+(?:yet|so\s+far|for\s+now|at\s+the\s+moment|either))?\s*[.!]?$/i;
+const AVAILABLE_EXTRACT = /\b(?:the\s+)?available\s+(?:extracts?|excerpts?)\b/gi;
 // 30 Dec: "client profile" wording (see the sentence cleanup in checkSummary)
 const CLIENT_PROFILE_WORDS = /\bclient(?:'s|’s)?\s+profile\b/i;
 const CLIENT_PROFILE_LEAD = /^(?:according to|based on|per|as per|from|in)\s+(?:the\s+|our\s+|your\s+)?client(?:'s|’s)?\s+profile,?\s+/i;
@@ -1080,6 +1082,12 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
   for (const [index, raw] of sentences.entries()) {
     if (index === 1 && !kept.length) firstOut = true;
     let sentence = raw.trim();
+    // 30 Dec (Sneha, "Any policy updates today?": "Our intelligence does not
+    // show this yet [1][2][3][4]." said nothing; "the available extract" is
+    // our own word): an empty "does not show this" sentence is taken out,
+    // and "the available extract(s)" is called our intelligence
+    if (EMPTY_NOT_SHOWN.test(sentence.replace(/\s*\[\d+\]/g, ''))) { problems.push(`taken out (says nothing: "does not show this"): ${cut(sentence, 120)}`); continue; }
+    sentence = sentence.replace(AVAILABLE_EXTRACT, 'our intelligence');
     if (ABOUT_NEWS_ONLY.test(sentence)) { problems.push(`taken out (says only that the news is limited): ${cut(sentence, 120)}`); continue; }
     const beforeLimited = sentence;
     // (30 Dec, Sneha's dashboard: "Based on limited news from our intelligence,
@@ -1202,6 +1210,20 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
 // goes into another such section of the answer (one without sub-headings);
 // when there is none, the section is called "More details". Only the
 // grouping changes: no point is taken out, main parts and tables stay as they are.
+// 30 Dec (Sneha: "for frameworks questions, PESTLE, SWOT, risk, Five Forces,
+// we do not need the point-wise paragraphs above the SWOT section, just the
+// intro and Strengths, Weaknesses ..."): an answer with a framework list
+// (its sub-headings are the parts of SWOT, PESTLE or Five Forces) or a risks
+// list is the short answer and that list; the detail paragraphs (which
+// told the list again) are not added
+function frameworkOf(x) {
+  if (!x || x.kind !== 'points') return null;
+  const heads = new Set([...(x.points || []).map((p) => p.heading), ...(x.empty_headings || []), ...(x.cut_headings || [])].filter(Boolean).map((h) => String(h).toLowerCase()));
+  if (heads.size < 2) return null;
+  const { FRAMEWORKS } = require('./capabilityRegistry');
+  return FRAMEWORKS.find((fw) => [...heads].filter((h) => fw.headings.some((fh) => fh.toLowerCase() === h)).length >= 2) || null;
+}
+const listOnlyAnswer = (sections) => (sections || []).some((x) => (x.kind === 'points' && x.title === SECTION_TITLES.analyse_risks && (x.points || []).length) || (!isMainPart(x) && frameworkOf(x)));
 const MORE_DETAILS_TITLE = ANSWER_TEXT.more_details_title || 'More details';
 const KEY_DIFFERENCES_TITLE = ANSWER_TEXT.key_differences_title || 'Key differences';
 function tidySections(sections) {
@@ -1210,12 +1232,9 @@ function tidySections(sections) {
   // 30 Dec (Sneha, SWOT for Asian Paints showed under "Summary"): a section
   // whose sub-headings are the parts of a framework (SWOT, PESTLE, Five
   // Forces) is called by that framework's name
-  const { FRAMEWORKS } = require('./capabilityRegistry');
   out.forEach((x, i) => {
-    if (!x || x.kind !== 'points' || isMainPart(x)) return;
-    const heads = new Set([...(x.points || []).map((p) => p.heading), ...(x.empty_headings || []), ...(x.cut_headings || [])].filter(Boolean).map((h) => String(h).toLowerCase()));
-    if (heads.size < 2) return;
-    const f = FRAMEWORKS.find((fw) => [...heads].filter((h) => fw.headings.some((fh) => fh.toLowerCase() === h)).length >= 2);
+    if (!x || isMainPart(x)) return;
+    const f = frameworkOf(x);
     if (f && x.title !== f.name) out[i] = { ...x, title: f.name };
   });
   const removed = new Set();
@@ -1557,7 +1576,8 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
           const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
           const more = require('./detailedAnswer').checkDetails(parsed.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question, tableTextOf(sections), mainPartsOf(sections));
           check.problems.push(...more.problems);
-          if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
+          if (more.paragraphs.length && listOnlyAnswer(sections)) check.problems.push(`detail paragraphs not added (${more.paragraphs.length}): a framework or risks answer is the short answer and its list only`);
+          else if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
         }
         break;   // a readable answer: done (one that failed the check was asked again above while a call was left)
       }
@@ -1571,7 +1591,8 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
           const shown = sections.filter((x) => x.kind !== 'list').flatMap((x) => [...(x.points || []).map((p) => p.text), ...(x.differences || []).map((d) => d.text), ...(x.rows || []).flatMap((r) => r.cells.map((cl) => cl.text).filter(Boolean))]);
           const more = require('./detailedAnswer').checkDetails(fallback.details, (t) => checkSummary(t, book, points, question, ownName, limits), summary, shown, question, tableTextOf(sections), mainPartsOf(sections));
           check.problems.push(...more.problems);
-          if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
+          if (more.paragraphs.length && listOnlyAnswer(sections)) check.problems.push(`detail paragraphs not added (${more.paragraphs.length}): a framework or risks answer is the short answer and its list only`);
+          else if (more.paragraphs.length) { summary = [summary, ...more.paragraphs].join('\n\n'); check.detail_paragraphs = more.paragraphs.length; }
         }
       }
     }
@@ -1757,4 +1778,5 @@ async function saveAnswer(request, status, content, payload) {
 }
 
 module.exports = {
+  listOnlyAnswer, frameworkOf,
   comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf, mainPartsOf };
