@@ -355,6 +355,43 @@ function contextTurns(turns) {
 // "all 3", "both", "all of them" can name subjects of several turns. Their
 // topic words are still never carried (notCarriedText).
 const namesOfTurns = (turns) => turns.flatMap((t) => (t.state ? [...(t.state.companies || []), ...(t.state.places || [])] : []));
+// 31 Dec (Sneha, "explain point 2 in detail" gave a list of risks, without the amounts and
+// dates): the message asks only to explain, nothing else ("what are the risks of point 2?"
+// asks for risks). Small grammar set
+const EXPLAIN_ASKED = new Set(['explain', 'elaborate', 'expand', 'describe', 'clarify', 'detail', 'details', 'detailed', 'more', 'mean', 'means', 'meaning']);
+const EXPLAIN_FILLER = new Set(['point', 'points', 'number', 'no', 'part', 'item', 'row', 'line', 'bullet', 'first', 'second', 'third', 'fourth', 'fifth', 'last', 'one', 'two', 'three', 'four', 'five', 'tell', 'say',
+  'give', 'go', 'me', 'us', 'please', 'pls', 'can', 'could', 'you', 'the', 'this', 'that', 'it', 'its', 'a', 'an', 'in', 'on', 'of', 'into', 'about', 'and', 'with', 'what', 'does', 'do', 'is', 'bit', 'little', 'further', 'deeper', 'deep',
+  'full', 'fully', 'simple', 'simply', 'easy', 'plain', 'words', 'terms', 'again']);
+function onlyExplains(typed) {
+  const w = plain(typed).split(' ').filter(Boolean);
+  return w.some((x) => EXPLAIN_ASKED.has(x)) && w.every((x) => EXPLAIN_ASKED.has(x) || EXPLAIN_FILLER.has(x) || /^\d+$/.test(x));
+}
+// 31 Dec (Sneha: "What is JSW Dulux doing?", "what about Nerolac", "compare them": the
+// comparison had no results of JSW Dulux and no price rise of either, although the two
+// answers above had just told them): a question that compares companies asked about
+// before in this chat reads the news of those answers first, each company's news for
+// its own side (runWorkflow, withEarlierNews). One news of every point first, so every
+// subject is there, then the others, at most EARLIER_PER_COMPANY for a company.
+// No such answer above: nothing changes.
+const COMPARES = /\b(?:compare[ds]?|comparing|comparison|vs\.?|versus|differ(?:s|ent|ence|ences)?)\b/i;
+const EARLIER_PER_COMPANY = 16;
+function earlierNewsOf(question, turns) {
+  if (!COMPARES.test(String(question || ''))) return [];
+  const q = ` ${plain(question)} `;
+  const names = [...new Set(turns.flatMap((t) => (t.state && t.state.companies) || []))].filter((n) => plain(n) && q.includes(` ${plain(n)} `));
+  if (names.length < 2) return [];
+  return names.flatMap((name) => {
+    // the newest answer about this company alone
+    const t = [...turns].reverse().find((x) => x.answer && x.state && !x.state.about_answer && (x.state.companies || []).length === 1 && plain(x.state.companies[0]) === plain(name));
+    if (!t) return [];
+    const numbers = (text) => [...String(text || '').matchAll(/((?:\[\d+\]\s*)+)/g)].map((m) => (m[1].match(/\d+/g) || []).map(Number));
+    const groups = [...(t.answer.sections || []).flatMap((x) => [...(x.points || []), ...(x.rows || []).flatMap((r) => r.cells || [])]).map((p) => (p.sources || []).map(Number)), ...numbers(t.answer.summary)].filter((g) => g.length);
+    const byN = new Map((t.answer.sources || []).map((x) => [Number(x.n), x]));
+    return [...new Set([...groups.map((g) => g[0]), ...groups.flatMap((g) => g.slice(1))])].map((n) => byN.get(n))
+      .filter((x) => x && x.signal_id && x.module && !['custom', 'sec'].includes(x.module)).slice(0, EARLIER_PER_COMPANY)
+      .map((x) => ({ module: x.module, signal_id: x.signal_id, company: name }));
+  });
+}
 const allowedText = (turns, namesFound) => [...contextTurns(turns).flatMap(turnText), ...namesOfTurns(turns), ...namesFound].filter(Boolean).join(' ');
 const allTurnsText = (turns, namesFound) => [...turns.flatMap((t) => [...turnText(t), t.reply]), ...namesFound].filter(Boolean).join(' ');
 // words that may NOT be carried: the other (older) turns and every question
@@ -550,7 +587,8 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
     const from = short && answerParts.onlyShorter(typed) ? short : latest;
     const r = await answerParts.rewordAnswer(from.answer, from.text, typed, { getPrompt, askReword, isCommon });
     if (r.unchanged) return { status: 'stand_alone', question: typed, why: r.why, kept: [], changed: [], ...used, attempts: 2 };
-    return { status: 'about_answer', kind: 'reword', question: typed, why: r.why, answer: r.answer, before_state: before, kept: [], changed: [], ...used, attempts: 1 + r.attempts };
+    // (31 Dec: how the short version was made is saved with it, for the logs only)
+    return { status: 'about_answer', kind: 'reword', question: typed, why: r.why, answer: { ...r.answer, check: { reworded: r.why } }, before_state: before, kept: [], changed: [], ...used, attempts: 1 + r.attempts };
   }
   if (!ai.follow_up || plain(ai.question) === plain(typed)) {
     return { status: 'stand_alone', question: typed, why: 'the message stands alone', kept: [], changed: [], ...used };
@@ -583,10 +621,13 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   const droppable = [...pointNumbersCovered(typed, ai.question, parts), ...countOfNamesCovered(typed, ai.question, turns)];
   const check = checkRewrite(typed, ai.question, allowed, droppable, { older: notCarriedText(turns), isCommon });
   if (!check.ok) return asTyped('as_typed', `the full question was refused (${check.problems.join('; ')}): "${cut(ai.question, 200)}"`, used);
-  const pinned = parts.length ? pinnedSourcesOf(ai.question, parts, latest.answer) : [];
+  // (31 Dec: a question that compares companies of earlier answers is about those answers,
+  // never about one point of the last one)
+  const earlier = more ? [] : earlierNewsOf(ai.question, turns);
+  const pinned = parts.length && !earlier.length ? pinnedSourcesOf(ai.question, parts, latest.answer) : [];
   return {
     status: 'follow_up', question: ai.question, why: more || pinned.length ? 'more about a part of the answer above' : 'the message leans on an earlier turn',
-    kept: ai.kept, changed: ai.changed, ...used, ...(more || pinned.length ? { kind: 'more' } : {}), ...(pinned.length ? { pinned } : {}),
+    kept: ai.kept, changed: ai.changed, ...used, ...(more || pinned.length ? { kind: 'more' } : {}), ...(pinned.length ? { pinned } : {}), ...(earlier.length ? { earlier } : {}),
   };
 }
 
@@ -637,7 +678,9 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
   try {
     const full = { ...asked, original_query: follow.question, answered_as: follow.question,
       // "explain point 2": the news under point 2 are read first (runWorkflow)
-      ...((follow.pinned || []).length ? { pinned_sources: follow.pinned } : {}) };
+      ...((follow.pinned || []).length ? { pinned_sources: follow.pinned } : {}),
+      // "compare them": the news of the two answers above are read first
+      ...((follow.earlier || []).length ? { earlier_sources: follow.earlier } : {}) };
     let again = await preprocess(full);
     // 11 Dec VPS ("explain point 2" -> "... by 2029-30 ... by March 2029"
     // became two periods to compare, and the plan was refused): in a question
@@ -653,7 +696,7 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
       }
     }
     // (Step 7: a point is explained, never turned into a comparison)
-    if (follow.kind === 'more' && again) again = { ...again, about_a_point: true };
+    if (follow.kind === 'more' && again) again = { ...again, about_a_point: true, ...(onlyExplains(request.original_query) ? { explain_only: true } : {}) };
     return { asked: full, cleaned: again, follow };
   } catch (err) {
     // Step 2 failed on the full question: the message as typed (recorded)
@@ -665,5 +708,5 @@ module.exports = {
   standsAlone, namesSomething, ownQuestion, sameQuestionForNewName,
   followUpStep, resolveFollowUp, turnState, useFollowUpStore,
   // parts, exported for the test file
-  checkRewrite, readAiReply, turnsFrom, userMessage, companiesByWord, pointNumbersCovered, pinnedSourcesOf, POINTING_WORDS,
+  checkRewrite, readAiReply, turnsFrom, userMessage, companiesByWord, pointNumbersCovered, pinnedSourcesOf, earlierNewsOf, onlyExplains, POINTING_WORDS,
 };

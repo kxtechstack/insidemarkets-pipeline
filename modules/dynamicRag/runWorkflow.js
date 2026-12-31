@@ -1250,6 +1250,36 @@ async function readOnInTables(kept, s, ctx, notes) {
   if (joined) notes.push(`documents: ${joined} piece(s) ending inside a table read on into the next piece of the document`);
 }
 
+// 31 Dec (Sneha, dealers again: the page was read and cited, but the number stands in a bare
+// table row, and the AI may not pair a number with a label by itself): the rows that give
+// the number asked are said in words on top of the page's text. The heading of the table
+// with the years ("FY 2025-26 | FY 2024-25") often stands in the piece of the document
+// before it: up to TABLE_PIECES_BEFORE pieces are read for it (none found, or a failed
+// read: the numbers are said without a year, never with a guessed one).
+const TABLE_PIECES_BEFORE = 3;
+async function sayNumberRows(pageTexts, number, s, ctx) {
+  const rn = require('./reportNumbers');
+  const pages = [...pageTexts].map(([it, text]) => ({ it, text, rows: rn.numberRows(text, number.things) })).filter((x) => x.rows.length);
+  const placeOf = (x) => x.it.document && x.it.document.document_id && Number.isInteger(x.it.document.piece_no) ? x.it.document : null;
+  const noYears = pages.filter((x) => placeOf(x) && x.rows.some((r) => !r.years.length));
+  if (noYears.length && typeof s.readCustomPieces === 'function') {
+    const back = Array.from({ length: TABLE_PIECES_BEFORE }, (_, k) => k + 1);
+    try {
+      const pieces = await s.readCustomPieces({ clientId: ctx.clientId, documentIds: [...new Set(noYears.map((x) => placeOf(x).document_id))],
+        pieceNos: [...new Set(noYears.flatMap((x) => back.map((k) => placeOf(x).piece_no - k)))].filter((n) => n >= 0) });
+      for (const x of noYears) {
+        const d = placeOf(x);
+        const before = back.map((k) => (pieces.find((p) => p.document_id === d.document_id && p.piece_no === d.piece_no - k) || {}).text).filter(Boolean).reverse().join('\n');
+        if (before) x.rows = rn.numberRows(x.text, number.things, before);
+      }
+    } catch (e) { /* the numbers are said without a year */ }
+  }
+  for (const x of pages) {
+    x.it.number_rows = x.rows;
+    x.it.text = `A table on this page gives: ${x.rows.map((r) => r.text).join('. ')}.\n${x.it.text}`;
+  }
+}
+
 // Does the text name a year of the period (from .. until) as a whole number?
 // (at most 10 years, a longer period checks none)
 // 22 Dec (baseline q1 / q95 "today's opportunities", answered only from
@@ -1376,6 +1406,8 @@ async function withCustomSources(out, inputs, ctx) {
     }
   }
   const kept = [];
+  const number = numberQuestion(inputs, ctx);
+  const pageTexts = new Map();
   for (const hit of hits) {
     const close = (hit.meaningScore != null && hit.meaningScore >= CUSTOM_MIN_MEANING) || (hit.wordPlace != null && hit.wordPlace <= CUSTOM_MAX_WORD_PLACE);
     if (!close) { count(reasons, 'documents: not close enough to the question'); continue; }
@@ -1411,6 +1443,7 @@ async function withCustomSources(out, inputs, ctx) {
     it.companies = (inputs.companies || []).filter((c) => namesCompanyAsTyped(withCover, c, asked));
     it.countries = (inputs.countries || []).filter((p) => textNamesPlace(`${text} ${cover}`, p));
     if (hit.by_number) it.score = 0.99;   // first among the pages the AI reads
+    if (number) pageTexts.set(it, hit.text);
     kept.push(it);
     if (kept.length >= CUSTOM_MAX_ITEMS) break;
   }
@@ -1419,6 +1452,7 @@ async function withCustomSources(out, inputs, ctx) {
     return { ...out, note: [out.note, ...notes, why ? `no document piece added: ${why}` : null].filter(Boolean).join('; ') };
   }
 
+  if (number) await sayNumberRows(pageTexts, number, s, ctx);
   await readOnInTables(kept, s, ctx, notes);
 
   // Merge by score: a document piece goes before the first news that is less close
@@ -1492,7 +1526,8 @@ function startSecRanking(understood, ctx) {
 // competitors ranked by the full-year number in their uploaded reports
 // (reportNumbers.js). Only when the SEC ranking is not for this client, with the
 // documents search and the document charts switched on. Runs next to the jobs, one
-// AI call counted in the question's calls. A problem is a note only.
+// AI call (a second one for the companies the first one missed) counted in the
+// question's calls. A problem is a note only.
 let reportRankingOn = null;
 /** Tests: turn the ranking from uploaded reports on / off; null = .env (DR_DOC_CHARTS). */
 function useReportRanking(on) { reportRankingOn = on; }
@@ -1506,22 +1541,26 @@ function startReportRanking(understood, ctx) {
     // ("top 5 ... companies except X": the group is read without the part left out;
     // Step 5 knows who is left out)
     const cutOut = (q) => String(q || '').split(/\b(?:except|excluding|without|other than|apart from|besides|but not)\b/i)[0];
-    const spec = await sec.rankingAsked({ ...understood, question_text: cutOut(understood && (understood.question_text || understood.question_typed)) }, { anyPlace: true }).catch(() => null);
+    // two or more companies named with a number of their reports ("Compare the yearly
+    // revenue of A, B and C"): the same table for exactly these companies
+    const spec = require('./reportNumbers').namedAsked(understood)
+      || await sec.rankingAsked({ ...understood, question_text: cutOut(understood && (understood.question_text || understood.question_typed)) }, { anyPlace: true }).catch(() => null);
     if (!spec) return null;
     if ((secOn === null ? SEC_SOURCES_ON : secOn) && sec.secFitsClient(understood)) return null;
     const ask = async (vars) => {
-      const template = await readPrompt(cfg.DOC_CHART_PROMPT_ID);
-      if (!template) throw new Error(`the prompt ${cfg.DOC_CHART_PROMPT_ID} is missing or off`);
+      const template = (await readPrompt(cfg.REPORT_NUMBER_PROMPT_ID)) || (await readPrompt(cfg.DOC_CHART_PROMPT_ID));
+      if (!template) throw new Error(`the prompts ${cfg.REPORT_NUMBER_PROMPT_ID} and ${cfg.DOC_CHART_PROMPT_ID} are missing or off`);
       if (ctx.ai.used >= ctx.ai.budget) throw new Error('no AI call left');
       ctx.ai.used += 1;
-      const reply = await callAi([{ role: 'user', content: fillVars(template, vars) }], { temperature: 0, max_tokens: 1400, timeout: cfg.DOC_CHART_TIMEOUT_MS, maxRetries: 1 });
+      const reply = await callAi([{ role: 'user', content: fillVars(template, vars) }], { temperature: 0, max_tokens: cfg.REPORT_NUMBER_MAX_TOKENS, timeout: cfg.DOC_CHART_TIMEOUT_MS, maxRetries: 1 });
+      // (a reply cut off in the middle: every whole row before the cut counts)
       const o = strictReply(reply);
       return o !== undefined ? o : readReply(reply);
     };
-    return require('./reportNumbers').rankCompanies({ understood, spec, clientId: ctx.clientId, store: s, today: (understood && understood.today) || new Date().toISOString().slice(0, 10), isCommon: isCommonWord, ask });
+    return require('./reportNumbers').rankCompanies({ understood, spec, clientId: ctx.clientId, store: s, today: (understood && understood.today) || new Date().toISOString().slice(0, 10), isCommon: isCommonWord, ask, same: sameCompany });
   })();
   return withTimeout(run, cfg.REPORT_RANK_TIMEOUT_MS || 40000)
-    .catch((e) => ({ ranking: null, hits: [], notes: [`top companies from the uploaded reports: not made (${String(e.message).slice(0, 120)})`] }));
+    .catch((e) => ({ ranking: null, hits: [], notes: [`the numbers of the uploaded reports: not made (${String(e.message).slice(0, 120)})`] }));
 }
 // 30 Dec (Sneha, dashboard: "What are today's opportunities?" said "one
 // clear opportunity" while the Find Opportunities tab had 3 that day; the 3
@@ -1555,7 +1594,133 @@ async function wholeShortPeriod(byMeaning, byDate, inputs, ctx) {
 const withWholeShortPeriod = (inputs, ctx) => wholeShortPeriod(retrieveNews, structuredSearch, inputs, ctx);
 
 async function retrieveData(inputs, ctx) {
-  return withPinned(await withIndustryCheck(await withSecSources(await withCustomSources(await newestDayInstead(withWholeShortPeriod, inputs, ctx), inputs, ctx), inputs, ctx), ctx, inputs), ctx);
+  return withPinned(await withIndustryCheck(await withSecSources(await withEarlierNews(await withAreaNews(await withCustomSources(await newestDayInstead(withWholeShortPeriod, inputs, ctx), inputs, ctx), inputs, ctx), inputs, ctx), inputs, ctx), ctx, inputs), ctx);
+}
+
+// 31 Dec (Sneha, "What are our competitors doing in South India?" said there is no
+// such activity, while our news name Kerala, Karnataka and Telangana): a place the
+// chat does not know was only searched by its words, and news name the state or the
+// city, not the area. placeParts.js asks the AI once what is inside such a place
+// (any area of any country); every search of the question then puts the news that
+// name one of these places first (at most AREA_FIRST, closest to the question first,
+// the same filters as always), and the usual news after them. No such place in the
+// question, no prompt, no AI call left, or a failed read: exactly as before.
+const AREA_FIRST = 12;
+const AREA_READ = 120;           // news read per tab
+const AREA_CACHE_MAX = 300;
+const areaCache = new Map();     // place + client country -> area, or null (not a real place)
+/** Tests: forget the areas asked before. */
+function clearAreas() { areaCache.clear(); }
+function startAreas(understood, ctx) {
+  const parts = require('./placeParts');
+  const asked = parts.placesToAsk(understood);
+  if (!asked.length) return null;
+  const cfg = require('./chatConfig');
+  const u = understood || {};
+  const country = (u.client && u.client.country) || '';
+  const keyOf = (name) => `${plain(name)}|${plain(country)}`;
+  const holder = { list: [], note: null, ready: null, reads: new Map() };
+  const ask = async () => {
+    const open = asked.filter((n) => !areaCache.has(keyOf(n)));
+    if (open.length) {
+      const template = await readPrompt(cfg.PLACE_PARTS_PROMPT_ID);
+      if (!template) { holder.note = `places: the prompt ${cfg.PLACE_PARTS_PROMPT_ID} is missing or off, so ${open.join(', ')} is searched by its words only`; return []; }
+      if (ctx.ai.used >= ctx.ai.budget) { holder.note = `places: no AI call left to look up ${open.join(', ')}`; return []; }
+      ctx.ai.used += 1;
+      const reply = await callAi([{ role: 'user', content: fillVars(template, { question: u.question_typed || u.question_text || '', places: open.map((n) => `- ${n}`).join('\n'), country: country || 'not known' }) }],
+        { temperature: 0, max_tokens: 1200, timeout: cfg.PLACE_PARTS_TIMEOUT_MS, maxRetries: 1 });
+      const o = strictReply(reply);
+      const got = o !== undefined ? o : readReply(reply);
+      if (!got || !Array.isArray(got.places)) { holder.note = `places: what is inside ${open.join(', ')} could not be read`; return []; }
+      const found = parts.readParts(got, open);
+      if (areaCache.size > AREA_CACHE_MAX) areaCache.clear();
+      for (const n of open) areaCache.set(keyOf(n), found.find((a) => plain(a.name) === plain(n)) || null);
+    }
+    return asked.map((n) => areaCache.get(keyOf(n))).filter(Boolean);
+  };
+  holder.ready = withTimeout(ask(), cfg.PLACE_PARTS_TIMEOUT_MS + 1000)
+    .catch((e) => { holder.note = `places: what is inside ${asked.join(', ')} could not be looked up (${String(e.message).slice(0, 80)})`; return []; })
+    .then((list) => { holder.list = list; return list; });
+  return holder;
+}
+// the news that name a place inside the area: [{ it, part }], the closest first
+async function newsOfArea(area, inputs, ctx, modules, notes) {
+  const parts = require('./placeParts');
+  const s = getStore();
+  const keys = new Map(modules.map((m) => [m, new Set()]));
+  const byTag = parts.countriesOf(area);
+  const regex = parts.databasePattern(area);
+  // (every search of the question asks the same of the database: read once)
+  const read = async (m, how) => {
+    const t = TABLES[m];
+    const to = readUntil(inputs, ctx.understood);
+    const id = [area.name, m, how.column, how.regex ? 'text' : 'tag', inputs.date_from || '', to || ''].join('|');
+    if (!ctx.area.reads.has(id)) {
+      ctx.area.reads.set(id, Promise.resolve(s.readTagged(t.table, { clientId: ctx.clientId, keyCol: t.key, dateCol: t.dateCol, from: inputs.date_from, to, limit: TAGGED_MAX_SIGNALS, ...how }))
+        .catch(() => []));   // a failed read: this column is not read
+    }
+    (await ctx.area.reads.get(id)).forEach((k) => keys.get(m).add(k));
+  };
+  // (a group of countries: the news tagged with one of them)
+  const tag = byTag.length ? tagPatterns({ countries: byTag }, ctx.understood, 'place') : null;
+  const [ofCompanies] = await Promise.all([
+    (inputs.companies || []).length ? readTags(tagPatterns(inputs, ctx.understood, 'company'), inputs, ctx, modules).catch(() => null) : null,
+    ...modules.flatMap((m) => [TABLES[m].placeCol, TABLES[m].titleCol, (TABLES[m].textCols || [])[0]].filter(Boolean).map((column) => read(m, { column, regex }))),
+    ...(tag ? modules.filter((m) => TABLES[m].placeCol).map((m) => read(m, { column: TABLES[m].placeCol, patterns: tag.patterns })) : []),
+  ]);
+  const toRead = new Map();
+  for (const [m, found] of keys) {
+    const own = new Set((ofCompanies && ofCompanies.byModule[m]) || []);
+    const list = [...found].sort((a, b) => (own.has(b) ? 1 : 0) - (own.has(a) ? 1 : 0)).slice(0, AREA_READ);
+    if (list.length) toRead.set(m, new Map(list.map((k) => [k, { score: null, url: null }])));
+  }
+  if (!toRead.size) return [];
+  const items = applyFilters(await rowsToItems(toRead, ctx.clientId, {}), inputs, ctx.understood, notes, true).items;
+  const inArea = items.map((it) => ({ it, part: parts.partIn(it, area) })).filter((x) => x.part);
+  if (!inArea.length) return [];
+  const close = await closenessToQuestion(inArea.map((x) => x.it), ctx, modules);
+  const near = (x) => (close && close.has(x.it.source_id) ? close.get(x.it.source_id) : null);
+  // a place holds news on every topic: one too far from the question is left out, as
+  // in any search (news of a company asked stays)
+  return inArea.map((x) => ({ ...x, score: near(x) })).filter((x) => (inputs.companies || []).length || x.score == null || x.score >= MIN_SEARCH_SCORE)
+    .sort((a, b) => (b.score == null ? MIN_SEARCH_SCORE : b.score) - (a.score == null ? MIN_SEARCH_SCORE : a.score) || String(b.it.date || '').localeCompare(String(a.it.date || '')));
+}
+async function addAreaNews(out, inputs, ctx) {
+  const parts = require('./placeParts');
+  const areas = parts.areasFor(await ctx.area.ready, inputs.query);
+  if (!areas.length) return out;
+  const moved = out.moved_to_newest && out.moved_to_newest.newest;
+  const at = moved ? { ...inputs, date_from: moved, date_to: moved } : inputs;
+  const modules = modulesOf(inputs);
+  const notes = [];
+  const lists = await Promise.all(areas.map((a) => newsOfArea(a, at, ctx, modules, notes).catch(() => [])));
+  const labelOf = (it) => { for (const a of areas) { const p = parts.partIn(it, a); if (p) return plain(p) === plain(a.name) ? a.name : `${a.name}: ${p}`; } return null; };
+  const cap = Math.min(Number(inputs.max_items) || RUN_LIMITS.search_max_signals, RUN_LIMITS.search_max_signals);
+  // several areas ("South and North"): in turns, so each has its news
+  const first = [];
+  const ids = new Set();
+  const titles = new Set();
+  // (pages of one document share its title: only news are the same by title)
+  const take = (it) => { const k = isNews(it) ? plain(it.title) : ''; if (ids.has(it.source_id) || (k && titles.has(k))) return false; ids.add(it.source_id); if (k) titles.add(k); return true; };
+  for (let k = 0; first.length < Math.min(AREA_FIRST, cap) && lists.some((l) => k < l.length); k += 1) {
+    for (const l of lists) if (l[k] && first.length < Math.min(AREA_FIRST, cap) && take(l[k].it)) first.push({ ...l[k].it, score: l[k].score == null ? l[k].it.score : Math.round(l[k].score * 1000) / 1000 });
+  }
+  const rest = (out.items || []).filter(take);
+  const items = [...first, ...rest.filter(labelOf), ...rest.filter((it) => !labelOf(it))].slice(0, Math.max(cap, (out.items || []).length)).map((it) => { const area = labelOf(it); return area ? { ...it, area } : it; });
+  const named = [...new Set(items.filter((it) => it.area).map((it) => it.area.split(': ').pop()))];
+  const what = areas.map((a) => a.name).join(', ');
+  const note = named.length ? `${items.filter((it) => it.area).length} news that name a place inside ${what} put first (${named.slice(0, 8).join(', ')})` : `no news names a place inside ${what}`;
+  const before = String(out.note || '').split('; ').filter((n) => n && !(items.length && n === 'nothing found for this search'));
+  return { ...out, items, note: [...before, note].join('; ') };
+}
+async function withAreaNews(out, inputs, ctx) {
+  if (!ctx.area || !out || !Array.isArray(out.items) || typeof getStore().readTagged !== 'function') return out;
+  // never longer than the time this search still has
+  const left = Math.min(15000, (ctx.job && ctx.job.deadline ? ctx.job.deadline - Date.now() : 15000) - 1500);
+  if (left < 500) return out;
+  try { return await withTimeout(addAreaNews(out, inputs, ctx), left); } catch (e) {
+    return { ...out, note: [out.note, `the news of the area asked could not be read (${String(e.message).slice(0, 80)})`].filter(Boolean).join('; ') };
+  }
 }
 
 // 21 Dec (Govind's review #2: "What is the latest news on FMCG industry in
@@ -1878,6 +2043,36 @@ function pinnedItems(ctx) {
       .catch(() => []);   // a failed read: the search as before (never an error)
   }
   return ctx.pinnedRead;
+}
+// 31 Dec ("compare them" after an answer about each company, request.earlier_sources,
+// set by followUp.js): a search kept to companies reads the news of those answers that
+// pass its own filters first (its companies, its dates, what is left out), at most
+// EARLIER_FIRST. Two searches of the same company take different news, so two parts of
+// a comparison do not read the same. No earlier news = the search exactly as before.
+const EARLIER_FIRST = 10;
+async function withEarlierNews(out, inputs, ctx) {
+  const e = ctx.earlier;
+  if (!e || !e.list.length || !(inputs.companies || []).length || !out || !Array.isArray(out.items)) return out;
+  if (!e.read) {
+    const byModule = new Map();
+    for (const x of e.list) if (x && TABLES[x.module] && x.signal_id) byModule.set(x.module, [...(byModule.get(x.module) || []), String(x.signal_id)]);
+    const place = new Map(e.list.map((x, k) => [`${x.module}:${x.signal_id}`, k]));
+    e.read = Promise.all([...byModule].map(async ([m, ids]) => itemsFromRows(m, await getStore().readRows(TABLES[m].table, 'id', ids, ctx.clientId), null, ctx.clientId, {})))
+      .then((parts) => parts.flat().sort((a, b) => (place.get(`${a.module}:${a.signal_id}`) || 0) - (place.get(`${b.module}:${b.signal_id}`) || 0)))
+      .catch(() => []);   // a failed read: the search as before
+  }
+  const passed = applyFilters(await e.read, inputs, ctx.understood, [], true).items;
+  if (!passed.length) return out;
+  const key = inputs.companies.map(plain).sort().join('|');
+  if (!e.taken.has(key)) e.taken.set(key, new Set());
+  const taken = e.taken.get(key);
+  const open = passed.filter((it) => !taken.has(it.source_id));
+  const first = (open.length >= 3 ? open : passed).slice(0, EARLIER_FIRST);
+  first.forEach((it) => taken.add(it.source_id));
+  const ids = new Set(first.map((it) => it.source_id));
+  const rest = out.items.filter((it) => !ids.has(it.source_id));
+  const note = `${first.length} news of the answers above about ${inputs.companies.join(', ')} are read first`;
+  return { ...out, items: [...first, ...rest].slice(0, Math.max(out.items.length, first.length)), note: [String(out.note || '').split('; ').filter((n) => n && n !== 'nothing found for this search').join('; '), note].filter(Boolean).join('; ') };
 }
 async function withPinned(out, ctx) {
   if (!ctx.pinned || !ctx.pinned.length || !out || !Array.isArray(out.items)) return out;
@@ -2734,6 +2929,51 @@ function spreadOverMonths(perModule, max, reasons, closeness = null) {
   const picked = new Set(chosen.map((it) => it.source_id));
   return { items: [...chosen.sort(newest), ...all.filter((it) => !picked.has(it.source_id))], months: queues.length };
 }
+// 31 Dec (Sneha, "What happened in the paint industry between 1 and 15 December 2026?":
+// all the news were of 15 December, the last day): a period that is OVER and has more
+// news than fit is covered whole. It is cut into at most PERIOD_PARTS parts and the news
+// are taken in turns from each; inside a part the tabs take turns, the most important
+// first (impact level), then the closest to the question, then the newest. A period that
+// still runs ("this month"), a period of up to SHORT_PERIOD_DAYS days, a long one (by
+// month, above) and a question for the newest news are exactly as before. The list stays
+// newest first; "turn" remembers the order the news were taken in, so an AI step that
+// can read only some of them still gets every part of the period (pickItems).
+const PERIOD_PARTS = 5;
+const NEWEST_ASKED = /\b(?:latest|newest|most recent|recent(?:ly)?)\b/i;
+const isOver = (inputs, understood) => Boolean(inputs.date_from && inputs.date_to && inputs.date_to < ((understood && understood.today) || new Date().toISOString().slice(0, 10)));
+function spreadOverPeriod(perModule, max, reasons, closeness, from, to) {
+  const newest = (a, b) => String(b.date || '').localeCompare(String(a.date || ''));
+  const score = (it) => (closeness && closeness.has(it.source_id) ? closeness.get(it.source_id) : MIN_SEARCH_SCORE);
+  const weight = (it) => IMPACT_RANK[String(it.impact || '').toLowerCase()] || IMPACT_RANK.medium;
+  const best = (a, b) => weight(b) - weight(a) || score(b) - score(a) || newest(a, b);
+  const titles = new Set();
+  const all = perModule.flat().slice().sort(newest).filter((it) => {
+    const k = plain(it.title);
+    if (k && titles.has(k)) { reasons['the same news twice'] = (reasons['the same news twice'] || 0) + 1; return false; }
+    if (k) titles.add(k);
+    return true;
+  });
+  const size = Math.max(1, Math.ceil((daysBetween(from, to) + 1) / PERIOD_PARTS));
+  const byPart = new Map();
+  for (const it of all) {
+    const k = it.date ? Math.min(PERIOD_PARTS - 1, Math.max(0, Math.floor(daysBetween(from, String(it.date).slice(0, 10)) / size))) : PERIOD_PARTS - 1;
+    if (!byPart.has(k)) byPart.set(k, []);
+    byPart.get(k).push(it);
+  }
+  const queues = [...byPart.keys()].sort((a, b) => b - a).map((k) => {
+    const mods = new Map();
+    for (const it of byPart.get(k)) { if (!mods.has(it.module)) mods.set(it.module, []); mods.get(it.module).push(it); }
+    const lists = [...mods.values()].map((l) => l.sort(best));
+    const out = [];
+    for (let i = 0; lists.some((l) => l[i]); i += 1) lists.map((l) => l[i]).filter(Boolean).sort(best).forEach((it) => out.push(it));
+    return out;
+  });
+  const chosen = [];
+  for (let i = 0; chosen.length < max && queues.some((q) => q[i]); i += 1) for (const q of queues) if (q[i] && chosen.length < max) chosen.push(q[i]);
+  chosen.forEach((it, k) => { it.turn = k; });
+  const picked = new Set(chosen.map((it) => it.source_id));
+  return { items: [...chosen.sort(newest), ...all.filter((it) => !picked.has(it.source_id))], parts: queues.length };
+}
 // 26 Nov (browser: "recent regulatory filings in last 3 days" -> nothing
 // found; the newest news in the data was 17 Nov): an empty search with
 // dates says when the newest news it could have read is from, so the answer
@@ -2834,7 +3074,10 @@ async function structuredSearch(inputs, ctx) {
   if (named) timing.named_signals = named.articleIds.length + named.pointIds.length;
   // a long period is read whole (like "by impact"), then spread over its months
   const spread = inputs.order !== 'impact' && periodDays(inputs) > SPREAD_AFTER_DAYS;
-  const readWhole = inputs.order === 'impact' || spread;
+  // (31 Dec: so is a shorter period that is over, spread over its days)
+  const parted = !spread && inputs.order !== 'impact' && isOver(inputs, ctx.understood) && periodDays(inputs) + 1 > SHORT_PERIOD_DAYS
+    && !NEWEST_ASKED.test(String((ctx.understood && (ctx.understood.question_typed || ctx.understood.question_text)) || ''));
+  const readWhole = inputs.order === 'impact' || spread || parted;
   // the modules are read at the same time (each page after page)
   const perModule = await Promise.all(modules.map(async (module) => {
     const t = TABLES[module];
@@ -2873,6 +3116,11 @@ async function structuredSearch(inputs, ctx) {
     const sp = spreadOverMonths(perModule, max, reasons, closeness);
     items = sp.items;
     if (sp.months > 1) notes.push(`the period is long: the news is taken in turns from each of its ${sp.months} months (${closeness ? 'closest to the question' : 'newest'} first inside a month)`);
+  } else if (parted && perModule.flat().length > max) {
+    const all = perModule.flat();
+    const sp = spreadOverPeriod(perModule, max, reasons, await closenessToQuestion(all, ctx, modules), inputs.date_from, inputs.date_to);
+    items = sp.items;
+    notes.push(`the period is over: its news are taken in turns from ${sp.parts} parts of it, the most important first`);
   } else {
     items = fairShare(perModule, max, reasons);
   }
@@ -2991,6 +3239,10 @@ function pickItems(lists, max) {
   let total = 0;
   const all = new Set(lists.flat().map((it) => it.source_id));
   total = all.size;
+  // (31 Dec: a search spread over a finished period, and not all of its news fit: in the
+  // order they were taken, so the cut keeps every part of the period)
+  const turn = (it) => (it.turn == null ? Infinity : it.turn);
+  if (total > max) lists = lists.map((l) => (l.some((it) => it.turn != null) ? l.map((it, k) => ({ it, k })).sort((a, b) => (turn(a.it) === turn(b.it) ? a.k - b.k : turn(a.it) - turn(b.it))).map((x) => x.it) : l));
   for (let k = 0; out.length < max && lists.some((l) => k < l.length); k++) {
     for (const l of lists) {
       const it = l[k];
@@ -3102,7 +3354,7 @@ function itemLine(code, it, newsCount = Infinity) {
   // news text, where the answer repeated it as a fact: "The item says Tata
   // Projects is a possible customer"; before, with no word, it was called "a competitor")
   const label = it.module === 'opportunities' ? `${MODULE_NAMES.opportunities} (a possible customer of the client)` : (MODULE_NAMES[it.module] || it.module);
-  return [`[${code}] ${it.date || 'no date'}`, label, where,
+  return [`[${code}] ${it.date || 'no date'}`, label, it.area ? `${where} (in ${it.area})` : where,
     ...(it.companies && it.companies.length ? [it.companies.join(', ')] : []),
     ...(it.impact ? [`impact ${it.impact}`] : []),
     `${cut(aiTitleOf(it), 200)}. ${cutAtWord(it.text, textCharsOf(it, newsCount))}`].join(' | ');
@@ -3179,7 +3431,11 @@ async function askAi(job, vars, ctx, check, maxTokens) {
   const id = JOB_PROMPT_IDS[job];
   const template = await readPrompt(id);
   if (!template) throw failNoRetry(`the prompt ${id} is missing or switched off in the prompts table`);
-  const messages = [{ role: 'user', content: fillVars(template, { ...baseVars(ctx), ...vars }) }];
+  // (31 Dec: a place the AI had to explain: "South India means Karnataka, ..."; only in
+  // the text the AI reads, never in the checks, which use the question as typed)
+  const base = baseVars(ctx);
+  if (ctx.area && ctx.area.list.length) base.question += require('./placeParts').areaNote(ctx.area.list);
+  const messages = [{ role: 'user', content: fillVars(template, { ...base, ...vars }) }];
   let conversation = messages;
   let problem = null;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -3590,6 +3846,22 @@ function dropRoundedTwins(findings, reasons) {
   }
   return findings;
 }
+// The fact made by code from the table row with the number asked ("Asian Paints, number of
+// dealers/distributors to whom sales are made: 72,873 in FY 2025-26 and 75,793 in
+// FY 2024-25"), when the AI wrote none with that number. Same checks as any other point.
+function numberRowFact(items, findings, n, ctx) {
+  const pages = items.map((it, k) => ({ it, code: `S${k + 1}` })).filter((x) => (x.it.number_rows || []).length);
+  if (!pages.length) return null;
+  const digits = (t) => String(t).replace(/(\d),(?=\d)/g, '$1');
+  if (pages.some((x) => x.it.number_rows.some((r) => findings.some((f) => digits(f.text).includes(digits(r.values[0])))))) return null;
+  const { it, code } = pages[0];
+  const row = it.number_rows[0];
+  const label = row.label.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase());
+  const values = row.years.length ? row.values.map((v, k) => `${v} in ${row.years[k]}`) : row.values;
+  const list = values.length > 1 ? `${values.slice(0, -1).join(', ')} and ${values[values.length - 1]}` : values[0];
+  const who = (it.companies || []).length === 1 ? `${it.companies[0]}, ${label}` : row.label;
+  return makePoint({ sources: [code] }, n, ctx, {}, { text: `${who}: ${list}${row.years.length || values.length < 2 ? '' : ' (the page does not say which year each is for)'}`, kind: 'fact', extra: { about: null } });
+}
 async function extractFacts(inputs, ctx) {
   const reasons = {};
   const notes = [];
@@ -3647,6 +3919,9 @@ async function extractFacts(inputs, ctx) {
     if (onlyAboutItsSource(text, rawSources(f), n, ctx)) { count(reasons, 'only says what its source is'); example(ctx, 'only says what its source is', f); return null; }
     return makePoint(f, n, ctx, reasons, { text, kind: 'fact', extra: { about } });
   }).filter(Boolean);
+  // 31 Dec: the number asked is in a table row of a page, and no fact of the AI has it
+  const row = numberRowFact(g.items, findings, n, ctx);
+  if (row) { findings.unshift(row); notes.push('the number asked was taken from a table row of the document by code'); }
   // 4 Dec (Sneha, "how has boeing's net income changed": every year twice,
   // "was 2,235 million USD" and "was also stated as 2.2 billion USD"): a fact
   // whose only numbers are amounts another fact of the same source already
@@ -4247,12 +4522,15 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     : Math.max(0, (workflow.ai_budget != null ? workflow.ai_budget : RUN_LIMITS.max_ai_calls_per_question) - ANSWER_AI_CALLS);
   const ctx = { clientId, understood, results, sources: new Map(), windows: new Map(), ai: { budget: left, used: 0 },
     // 11 Dec (Step 4 Stage 2): the news of the point asked about ("explain point 2")
-    pinned: Array.isArray(request && request.pinned_sources) ? request.pinned_sources.slice(0, 10) : [] };
+    pinned: Array.isArray(request && request.pinned_sources) ? request.pinned_sources.slice(0, 10) : [],
+    // 31 Dec: the news of the earlier answers a comparison is about ("compare them")
+    earlier: { list: Array.isArray(request && request.earlier_sources) ? request.earlier_sources.slice(0, 64) : [], read: null, taken: new Map() } };
   const timeLimit = options.timeLimitMs || RUN_TIME_LIMIT_MS;
   // 3 Dec: an SEC company ranking ("top 10 airline companies") runs NEXT TO
   // the jobs, only with DR_SEC_SOURCES=on (off: null, nothing is loaded)
   const secRanking = startSecRanking(understood, ctx);
   const reportRanking = startReportRanking(understood, ctx);
+  ctx.area = startAreas(understood, ctx);
   ctx.secIndustry = startSecIndustry(understood, ctx);
 
   async function runOne(id) {
@@ -4351,6 +4629,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     }
   }
 
+  if (ctx.area && ctx.area.note) notes.push(ctx.area.note);
   const all = Object.values(results);
   const counts = {
     done: all.filter((r) => r.status === 'done').length,
@@ -4374,6 +4653,8 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     ...(secRankingOut ? { sec_ranking: secRankingOut } : {}),
     // 31 Dec: only when a ranking from uploaded reports was made
     ...(reportRankingOut ? { report_ranking: reportRankingOut } : {}),
+    // 31 Dec: only when the question names a place the AI had to explain ("South India")
+    ...(ctx.area && ctx.area.list.length ? { areas: ctx.area.list } : {}),
   };
 }
 
@@ -4382,7 +4663,7 @@ module.exports = {
   wholeShortPeriod, SHORT_PERIOD_DAYS,
   companyInData, namesYearOf, newestDayInstead,
   runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, meaningNewsAbout, askAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
-  partsAbout, useReportRanking, newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames, newsCharsFor, numbered,
+  partsAbout, useReportRanking, clearAreas, newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames, newsCharsFor, numbered,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
   readReplyText: (text) => { const o = strictReply(text); return o !== undefined ? o : readReply(text); },

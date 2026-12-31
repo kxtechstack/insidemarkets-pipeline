@@ -2169,6 +2169,12 @@ function sideBySide(question, names) {
 }
 function explainNotCompare(cleaned, understood, plan) {
   const question = (cleaned && cleaned.preprocessed_query) || '';
+  // 31 Dec ("explain point 2 in detail"): only an explanation is asked: the exact facts
+  // (who, what, how much, when) and a summary, for every part of the plan that is not a
+  // comparison
+  if (cleaned && cleaned.explain_only && !COMPARE_WORD.test(question) && !sideBySide(question, companySideNames(understood))) {
+    return { ...plan, requirements: plan.requirements.map((r) => (['competitor_analysis', 'company_profile', 'fact_lookup'].includes(r.goal) ? { ...r, analysis: ['extract_facts', 'summarise'] } : r)) };
+  }
   if (!cleaned || !cleaned.about_a_point || COMPARE_WORD.test(question) || sideBySide(question, companySideNames(understood))) return plan;
   if (!plan.requirements.some((r) => r.goal !== 'comparison' && (r.analysis || []).includes('compare'))) return plan;
   return { ...plan, requirements: plan.requirements.map((r) => (r.goal !== 'comparison' && (r.analysis || []).includes('compare')

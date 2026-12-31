@@ -453,8 +453,12 @@ function findListedCompaniesInQuestion(question, companyList) {
 //                                     the other side ("Nov to Feb 2025" = Nov 2024).
 //                                     No year at all: the most recent such range
 //                                     that has started.
+//   between 1 and 15 December 2026, 1-15 December, December 1 to 15
+//                                  -> those days of that month
+//   first week of December, last 10 days of November, second half of June
+//                                  -> that part of the month
 //   since March                    -> from the start of that month up to today
-//   since 2020                     -> from 1 Jan 2020 up to today
+//   since 2020, since 3 March      -> from 1 Jan 2020 / from that day up to today
 //   FY2024                         -> treated as calendar year 2024 for now
 //                                     (each company's own financial year
 //                                     comes with the SEC layer)
@@ -573,9 +577,56 @@ function readPoint(text, today, yearHint = null) {
   return { from: monthStart(year, m1), to: monthEnd(year, m2), hasYear };
 }
 
+// 31 Dec: two days of one month, the month written once ("between 1 and 15 December
+// 2026", "1st-15th December", "December 1 to 15, 2026"). A first day later than the last
+// one is in the month before ("28 to 5 December" = 28 November to 5 December). No year:
+// the most recent such days that have started. null: written in another way.
+function readDaysOfMonth(t, today) {
+  const DAY = '(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?';
+  const JOIN = '\\s*(?:-|–|—|\\band\\b|\\bto\\b|\\bthrough\\b|\\btill\\b|\\buntil\\b)\\s*';
+  const after = t.match(new RegExp(`^${DAY}${JOIN}${DAY}\\s+(?:of\\s+)?([a-z]+)\\.?(?:,?\\s+(\\d{4}))?$`, 'i'));
+  const before = after ? null : t.match(new RegExp(`^([a-z]+)\\.?\\s*${DAY}${JOIN}${DAY}(?:,?\\s+(\\d{4}))?$`, 'i'));
+  if (!after && !before) return null;
+  const [first, last, month, year] = after ? [after[1], after[2], after[3], after[4]] : [before[2], before[3], before[1], before[4]];
+  const back = Number(first) > Number(last);
+  const start = readPoint(`${back ? last : first} ${month}${year ? ` ${year}` : ''}`, today);
+  if (!start) return null;
+  const y = start.from.getUTCFullYear();
+  const m = start.from.getUTCMonth();
+  const from = back ? utc(y, m - 1, Number(first)) : start.from;
+  const to = utc(y, m, Number(last));
+  // a day that does not exist ("31 June") is not guessed
+  if (to.getUTCMonth() !== m || from.getUTCDate() !== Number(first)) return null;
+  return range(from, to);
+}
+
+// "the first week of December", "last 10 days of November 2026", "second half of June"
+function readPartOfMonth(text, today, yearHint) {
+  const t = text.toLowerCase().replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  const numberWord = Object.keys(NUMBER_WORDS).join('|');
+  const m = t.match(new RegExp(`^(?:the )?(first|1st|second|2nd|third|3rd|fourth|4th|last) (?:(\\d{1,3}|${numberWord}) )?(days?|weeks?|half|fortnight) (?:of|in) (?:the month of )?([a-z]+)(?: (\\d{4}))?$`));
+  if (!m) return null;
+  const p = readPoint(`${m[4]}${m[5] ? ` ${m[5]}` : ''}`, today, yearHint);
+  if (!p) return null;
+  const y = p.from.getUTCFullYear();
+  const mon = p.from.getUTCMonth();
+  const end = p.to.getUTCDate();
+  const place = { first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, last: 0 }[m[1]];
+  const count = m[2] ? Number(m[2]) || NUMBER_WORDS[m[2]] : 1;
+  const half = /^(?:half|fortnight)$/.test(m[3]);
+  // (half a month: 1 to 15, 16 to the end; the third half is no such thing)
+  if (half) return place > 2 || m[2] ? null : place === 1 ? range(utc(y, mon, 1), utc(y, mon, 15)) : range(utc(y, mon, 16), utc(y, mon, end));
+  const days = Math.min(end, count * (m[3].startsWith('week') ? 7 : 1));
+  if (place === 0) return range(utc(y, mon, end - days + 1), utc(y, mon, end));
+  const from = (place - 1) * days + 1;
+  return from > end ? null : range(utc(y, mon, from), utc(y, mon, Math.min(end, from + days - 1)));
+}
+
 // "between March and June 2025", "Jan-Mar 2025", "from Q1 to Q3 2025"
 function readRange(text, today) {
   const t = text.replace(/^\s*(?:between|from)\s+/i, '');
+  const days = readDaysOfMonth(t.trim(), today);
+  if (days) return days;
   const parts =
     t.split(/\s+(?:and|to|through|till|until)\s+/i).length === 2 ? t.split(/\s+(?:and|to|through|till|until)\s+/i)
       : t.split(/\s*[–—]\s*|\s+-\s+/).length === 2 ? t.split(/\s*[–—]\s*|\s+-\s+/)
@@ -621,6 +672,9 @@ function resolveOne(expr, today, yearHint = null) {
       return range(utc(a, 0, 1), utc(b, 11, 31));
     }
     case 'since': {
+      // "since 1 December 2026": from that day up to today
+      const day = readPoint(t.replace(/^since\s+(?:the\s+)?/, ''), today, yearHint);
+      if (day && ymd(day.from) === ymd(day.to)) return day.from <= today ? range(day.from, today) : null;
       // "since Q3" / "since H1 2025": from the start of that quarter / half
       const part = t.match(/since\s+(?:the\s+)?(q[1-4]|h[12])(?:\s?'?(\d{4}|\d{2}))?/);
       if (part) {
@@ -675,6 +729,11 @@ function resolveOne(expr, today, yearHint = null) {
     }
     case 'range':
       return readRange(expr.text, today);
+    case 'part_month': {
+      const r = readPartOfMonth(expr.text, today, yearHint);
+      // (no year typed: said like the other dates, so a year named elsewhere counts)
+      return r && !/\d{4}/.test(t) ? { ...r, note: yearHint ? `year ${yearHint} taken from the question` : 'no year given: the most recent one' } : r;
+    }
     case 'day': {
       const p = readPoint(expr.text, today);
       return p ? range(p.from, p.to) : null;
@@ -1598,6 +1657,7 @@ async function understandQuery(request, cleaned, options = {}) {
   }
 
   addComparisonGoal(result, checkText);
+  explainOnly(result, cleaned);
 
   // 19 Dec (Find Opportunities in the chat, "latest find opportunities" was
   // asked back): a question naming the Find Opportunities tab by its name
@@ -1657,6 +1717,20 @@ function markOppTab(question, checked, result, removed) {
 // Saudi" -> trends AND comparison). Only when there are two or more things
 // to compare (places, companies, dates, or one company and the client).
 const COMPARE_WORDS = /\b(compare|compares|compared|comparing|comparison|vs|versus|relative to|benchmark(ed)? against)\b/i;
+// 31 Dec (Sneha, "explain point 2 in detail" about a tax penalty: the goal was read as
+// "risks", so the point came back as a list of risks without its amounts and dates): a
+// message that only asks to explain a point of the answer above (followUp, explain_only)
+// is answered by telling what happened, not by a list of risks, ideas or trends
+const EXPLAINING_GOALS = ['competitor_analysis', 'company_profile', 'fact_lookup'];
+function explainOnly(result, cleaned) {
+  if (!cleaned || !cleaned.explain_only) return;
+  const goals = [result.primary_goal, ...(result.secondary_goals || [])];
+  if (goals.every((g) => EXPLAINING_GOALS.includes(g))) return;
+  const goal = EXPLAINING_GOALS.includes(result.primary_goal) ? result.primary_goal : (result.companies || []).length ? 'competitor_analysis' : 'fact_lookup';
+  result.removed_by_check.push({ field: 'goals', value: goals.join(', '), why: `the message only asks to explain a point of the answer above, so it is told as ${goal} (changed by code)` });
+  result.primary_goal = goal;
+  result.secondary_goals = [];
+}
 const ALREADY_COMPARES = ['comparison', 'competitor_analysis', 'framework'];
 function addComparisonGoal(result, questionText) {
   if (!COMPARE_WORDS.test(String(questionText || ''))) return;
@@ -1679,6 +1753,7 @@ module.exports = {
   excludedItems,
   readExclusions,
   addComparisonGoal,
+  explainOnly,
   // parts, exported for the test file
   GOAL_TYPES,
   readAiReply,

@@ -232,11 +232,15 @@ function lengthAsked(typed, original) {
 }
 /** Only "shorter" is asked (no number of points or lines, no table). */
 const onlyShorter = (typed) => { const t = plain(typed); return SHORT_ASKED.test(t) && !COUNT_ASKED.test(t); };
-function lengthProblems(text, asked) {
+// lenient (31 Dec, the second try): a number of points was asked and is right, only the
+// words are over: points a little long (at most MAX_WORDS_PER_POINT each) are better than
+// points picked by code
+const MAX_WORDS_PER_POINT = 45;
+function lengthProblems(text, asked, lenient = false) {
   const problems = [];
   const n = wordCount(text);
   // (a few words over is fine)
-  if (n > asked.maxWords * 1.1) problems.push(`it has ${n} words, at most ${asked.maxWords} are wanted`);
+  if (n > (lenient && asked.count ? Math.max(asked.maxWords, asked.count * MAX_WORDS_PER_POINT) : asked.maxWords) * 1.1) problems.push(`it has ${n} words, at most ${asked.maxWords} are wanted`);
   if (asked.count) {
     const got = asked.lines ? sentencesIn(text).length : listItems(text).length;
     if (got !== asked.count) problems.push(`it has ${got} ${asked.lines ? 'sentences' : 'list points'}, exactly ${asked.count} are wanted`);
@@ -258,7 +262,14 @@ function shortByCode(answer, asked) {
   const paragraphs = String((answer && answer.summary) || '').split(/\n\s*\n/).map((x) => x.trim()).filter((x) => x && !/^#/.test(x));
   const cited = (t) => bySources(t).filter((x) => citesIn(x).length);
   const top = cited(paragraphs[0] || '');
+  // 31 Dec (Sneha, "give me in 5 points" after a comparison: the colour tool, one tax
+  // penalty and dealer reach, but not the new leaders, the growth plan or the merger): in
+  // an answer with detail paragraphs the main subjects are IN the paragraphs, and the
+  // Summary below holds only what they left out. So the first sentence of each paragraph
+  // comes first, one point per subject (only when points are asked)
+  const details = asked.count && paragraphs.length > 2 ? paragraphs.slice(1).flatMap((p) => cited(p).slice(0, 1)) : [];
   const from = [
+    ...details,
     // points asked and no Summary (a comparison): the overall picture first
     ...(asked.count && !main.length ? top.slice(0, 1) : []),
     ...main.flatMap(pointsOf),
@@ -322,16 +333,21 @@ async function rewordAnswer(answer, savedText, typed, deps) {
   }
   let text = cleanReply(reply);
   if (asked) {
-    const problemsOf = (t) => [...checkReword(original, t, typed, deps.isCommon).problems, ...(t ? lengthProblems(t, asked) : [])];
+    const problemsOf = (t, lenient = false) => [...checkReword(original, t, typed, deps.isCommon).problems, ...(t ? lengthProblems(t, asked, lenient) : [])];
     let problems = problemsOf(text);
     let attempts = 1;
     if (problems.length) {
       attempts = 2;
       try {
+        const before = text;
         text = cleanReply(await deps.askReword([...messages, { role: 'assistant', content: text || '(empty)' },
           { role: 'user', content: `That reply cannot be used because ${problems.join('; ')}.${lengthLine(asked)}` }]));
-        const again = problemsOf(text);
-        if (again.length) return byCode(`the reworded answer was refused twice (${again.join('; ')})`, attempts);
+        const again = problemsOf(text, true);
+        if (again.length) {
+          // (31 Dec: the first reply was only a little long: it is better than code's own pick)
+          if (problemsOf(before, true).length) return byCode(`the reworded answer was refused twice (${[...problems, ...again].join('; ')})`, attempts);
+          text = before;
+        }
       } catch (err) {
         return byCode(`the reworded answer was refused (${problems.join('; ')}) and the second AI call failed (${err.message})`, attempts);
       }

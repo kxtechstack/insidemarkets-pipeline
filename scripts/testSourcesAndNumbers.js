@@ -369,7 +369,9 @@ const asked = (q, x = {}) => ({ question_typed: q, question_text: q, companies: 
   const copies = (t, extra = []) => ({ rows: [...t.split('DOCS')[1].matchAll(/\[(\d+)\] ([^:\n]+):/g)].flatMap(([, n, name]) => (V[name] || []).map(([value, scale, period, basis]) => ({ company: name, measure: `Revenue from operations ${basis}`.trim(), period, period_kind: 'year', value, scale, currency: 'INR', source: Number(n), metric: 'revenue', main: true }))).concat(extra) });
   async function top(q, x = {}, { docs = { list: list7, pieces: pieces7 }, ai = copies, budget = 12, over = {}, sec = false } = {}) {
     off(); wt.useCustomSources(true); wt.useReportRanking(true); wt.useSecSources(sec); wt.useStore(store([], { ...docs, finds: () => false }, over));
-    wt.usePrompts(async (id) => `${id} {{question}} {{points}} DOCS {{documents}} LIMITS {{limits}}`); let calls = 0; let answerCalls = 0; let toAi = '';
+    // (the ranking's own prompt, v289, is not there: the prompt of the document charts does it as before;
+    // the own prompt is tested in testNumbersAndPeriods.js)
+    wt.usePrompts(async (id) => (id === 'dynamic_rag_report_number_v1' ? null : `${id} {{question}} {{points}} DOCS {{documents}} LIMITS {{limits}}`)); let calls = 0; let answerCalls = 0; let toAi = '';
     wt.useAi(async (m) => { const t = m[0].content; if (/^dynamic_rag_doc_chart/.test(t)) { calls += 1; toAi = t; return JSON.stringify(ai(t)); } answerCalls += 1; return '{}'; });
     const u = asked(q, { industries: ['paint'], ...x });
     const wf = { ai_budget: budget, tasks: [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: 'x', modules: ['competitor'] }, depends_on: [] }] };

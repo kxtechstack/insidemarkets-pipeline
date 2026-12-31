@@ -112,8 +112,16 @@ module.exports = {
   DOC_CHART_TIMEOUT_MS: 30000,
   DOC_CHART_MAX_TOKENS: 900,
   // 31 Dec: the ranking of companies from their uploaded reports (reportNumbers.js)
-  // may take this long next to the searches, its AI call included
-  REPORT_RANK_TIMEOUT_MS: 40000,
+  // may take this long next to the searches, its AI calls included. Its own prompt
+  // copies one number per report; missing or off: the prompt above is used
+  REPORT_NUMBER_PROMPT_ID: 'dynamic_rag_report_number_v1',
+  REPORT_NUMBER_MAX_TOKENS: 1500,
+  REPORT_RANK_TIMEOUT_MS: 60000,
+
+  // 31 Dec: what is inside a place the chat does not know ("South India", placeParts.js):
+  // one small AI call, only for such a question. The prompt missing or off: as before
+  PLACE_PARTS_PROMPT_ID: 'dynamic_rag_place_parts_v1',
+  PLACE_PARTS_TIMEOUT_MS: 12000,
   // Items looked at per area (tab), newest important first; items of the
   // last STARTER_DAYS days come first
   STARTER_ITEMS_PER_AREA: 6,
@@ -312,6 +320,9 @@ module.exports = {
     outside_industry_plain: '{industry} is outside your industry, so this answer uses only our intelligence that is about it.',
     // 31 Dec: companies ranked by the full-year number in their uploaded reports (reportNumbers.js)
     report_ranking_summary: 'By full-year {word}, the {first} in our intelligence are {list}.',
+    // the companies named in the question ("Compare the yearly revenue of A, B and C")
+    report_compare_summary: 'By full-year {word}, {first} is ahead of {list}.',
+    report_one_summary: 'The full-year {word} of {company} was {money} ({period}) {cites}.',
     report_ranking_confidence: 'Good evidence: the numbers come from the annual reports of the companies.',
     list_intro: 'Here are the {n} items from our intelligence that match the question, with their sources.',
     list_intro_one: 'Here is the 1 item from our intelligence that matches the question, with its source.',
@@ -352,6 +363,10 @@ module.exports = {
     confidence: {
       good: 'Good evidence: several sources support the main points.',
       some: 'Some evidence: the answer rests on a few sources, so read it with care.',
+      // 31 Dec: one source under the whole answer ("several sources support ..." stood there)
+      one_source: 'Some evidence: the answer rests on one source, so read it with care.',
+      // (a report or a filing speaks for itself)
+      one_document: 'Good evidence: the answer comes from one document, shown as its source.',
       // 31 Dec: the answer itself says our intelligence does not have what was asked
       partly: 'Some evidence: our intelligence answers only a part of this question.',
       not_enough: 'Not enough evidence in our intelligence to answer this.',

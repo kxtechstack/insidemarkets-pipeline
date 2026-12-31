@@ -225,6 +225,16 @@ const HEADING_MAX_CHARS = 70;
  * is an ordinary English word) is written
  * in its own paragraph or in the question. Returns the heading or null.
  */
+// "Sustainability" (sustainable), "Acquisitions" (acquisition), "Premiumisation"
+// (premium): the word without its ending, or with another one, is an ordinary word.
+// Small grammar set. A name ("Nippon", "Berger") has no such form
+const ENDINGS = [['isation', ''], ['ization', ''], ['ability', 'able'], ['ibility', 'ible'], ['ations', 'ation'], ['ation', 'e'], ['ation', ''], ['itions', 'ition'], ['ments', 'ment'], ['ment', ''], ['ness', ''], ['ity', ''], ['ity', 'e'],
+  ['ings', ''], ['ings', 'e'], ['ing', ''], ['ing', 'e'], ['ics', ''], ['ics', 'ic'], ['ical', ''], ['al', ''], ['ative', 'ate'], ['ative', 'ation'], ['ive', 'ion'], ['ive', 'e'], ['ory', 'ion'], ['ies', 'y'], ['es', ''], ['ers', 'er'], ['s', ''], ['ed', ''], ['ed', 'e']];
+function ordinaryWord(w) {
+  const { isCommonWord } = require('./runWorkflow');
+  const t = String(w).toLowerCase();
+  return isCommonWord(t) || (t.length >= 7 && ENDINGS.some(([end, other]) => t.endsWith(end) && t.length - end.length >= 4 && isCommonWord(t.slice(0, -end.length) + other)));
+}
 function headingOf(raw, text, question) {
   const h = clean(raw).replace(/^#+\s*/, '').replace(/[*_`]/g, '').replace(/[.:;,\s]+$/, '');
   if (!h || h.length > HEADING_MAX_CHARS || /\[\d+\]/.test(h)) return null;
@@ -234,11 +244,15 @@ function headingOf(raw, text, question) {
   for (const n of h.match(/\d[\d,.%]*/g) || []) if (!inside.includes(n.replace(/[.,]$/, '').toLowerCase())) return null;
   // a capitalised word is a name (the first word only when it is not an
   // ordinary English word: "Pricing actions" is fine, "Nippon copies ..." is not)
-  const ordinary = (w) => require('./runWorkflow').isCommonWord(w);
+  // 31 Dec (Sneha, 1 to 15 December: two paragraphs lost their headings,
+  // "Sustainability ..." and "Climate-resilient ..."): another form of an ordinary word
+  // is ordinary too, a word with a hyphen is read part by part, and in a heading written
+  // With Capitals Everywhere every ordinary word is just a word
+  const capitals = words.length > 2 && words.filter((w) => /^\p{L}{4,}/u.test(w)).every((w) => /^\p{Lu}/u.test(w));
   for (const [i, w] of words.entries()) {
     const bare = w.replace(/[^\p{L}\p{N}&'’-]/gu, '');
     if (!/^\p{Lu}/u.test(bare) || inside.includes(bare.toLowerCase())) continue;
-    if (i === 0 && ordinary(bare)) continue;
+    if ((i === 0 || capitals) && bare.split('-').filter(Boolean).every((x) => inside.includes(x.toLowerCase()) || ordinaryWord(x))) continue;
     return null;
   }
   return h;

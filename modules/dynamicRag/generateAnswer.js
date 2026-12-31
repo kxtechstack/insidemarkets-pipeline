@@ -440,9 +440,46 @@ function reportRankingSection(run, book) {
 }
 function reportRankingSentence(section, run) {
   const r = run.report_ranking;
+  // the companies named in the question: all of them, in order
+  if (r.named) {
+    const said = section.rows.map((row) => `${row.cells[0].text} (${row.cells[1].text}) ${cites(row.cells[1].sources)}`);
+    const rest = said.slice(1, 6);
+    const first = rest.length ? ANSWER_TEXT.report_compare_summary.replace('{word}', r.word).replace('{first}', said[0]).replace('{list}', rest.length > 1 ? `${rest.slice(0, -1).join(', ')} and ${rest[rest.length - 1]}` : rest[0])
+      : ANSWER_TEXT.report_one_summary.replace('{word}', r.word).replace('{company}', r.rows[0].company).replace('{money}', r.rows[0].money).replace('{period}', r.rows[0].period).replace('{cites}', cites(section.rows[0].cells[1].sources));
+    // (a company asked with no such number is said right here too)
+    return [first, r.missing].filter(Boolean).join(' ');
+  }
   const top = section.rows.slice(0, 3).map((row) => `${row.cells[0].text} (${row.cells[1].text}) ${cites(row.cells[1].sources)}`);
   const list = top.length > 1 ? `${top.slice(0, -1).join(', ')} and ${top[top.length - 1]}` : top[0];
   return ANSWER_TEXT.report_ranking_summary.replace('{word}', r.word).replace('{first}', `${r.order === 'asc' ? 'smallest' : 'largest'} ${r.group}`).replace('{list}', list);
+}
+// 31 Dec (Sneha, "Compare the yearly revenue of Asian Paints, Berger, Nerolac and Indigo
+// Paints"): the comparison under it said "Yearly revenue: not covered" for two companies
+// and had rows called "Revenue year", "Source" and "Revenue basis stated". Next to the
+// table made from the reports, a comparison keeps only what that table does not have:
+//   - a row about the same full-year number goes when that table has every company asked
+//   - a row that only says where, when or on which basis a number was given goes
+//   - a row about this number with one side only goes
+// (small grammar sets: words about a number, not about a topic)
+const SAID_OF_NUMBER = new Set(['yearly', 'annual', 'full', 'year', 'years', 'fy', 'total', 'net', 'latest', 'reported', 'figure', 'figures', 'amount', 'from', 'operations', 'of', 'the', 'in', 'and', 'for', 'after', 'tax', 'financial', 'fiscal', 'consolidated', 'standalone', 'group', 'overall', 'value', 'level', 'size']);
+const SAID_OF_SOURCE = new Set(['source', 'sources', 'basis', 'stated', 'period', 'year', 'years', 'financial', 'fiscal', 'unit', 'currency', 'date', 'dates', 'as', 'data', 'document', 'report', 'reporting', 'type', 'comparability', 'comparable', 'note', 'notes']);
+const JOINING = new Set(['yearly', 'annual', 'full', 'latest', 'reported', 'of', 'the', 'in', 'and', 'for', 'from']);
+const NUMBER_NAMES = { revenue: ['revenue', 'revenues', 'turnover', 'sales'], 'net profit': ['profit', 'profits', 'income', 'earnings', 'pat'], 'total assets': ['assets'] };
+function withoutSameNumbers(sections, run) {
+  const r = run && run.report_ranking;
+  if (!r || !r.named) return sections;
+  const names = new Set(NUMBER_NAMES[r.word] || []);
+  const wordsOf = (t) => String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').split(/[^a-z0-9]+/).filter((w) => w && !/^(?:fy)?\d+$/.test(w));
+  const goes = (row) => {
+    const words = wordsOf(row.point);
+    const ofSource = words.filter((w) => !names.has(w) && !JOINING.has(w));
+    if (ofSource.length && ofSource.every((w) => SAID_OF_SOURCE.has(w))) return true;
+    if (!words.some((w) => names.has(w))) return false;
+    if (words.every((w) => names.has(w) || SAID_OF_NUMBER.has(w))) return r.whole;
+    return row.cells.filter((c) => c.text).length < 2;
+  };
+  return sections.map((x) => (x.kind === 'table' && !x.sec_ranking && !x.sec_numbers ? { ...x, rows: x.rows.filter((row) => !goes(row)) } : x))
+    .filter((x) => x.kind !== 'table' || x.rows.length || (x.differences || []).length);
 }
 function reportRankingChart(run, book) {
   const r = run && run.report_ranking;
@@ -594,8 +631,15 @@ function comparesNothing(o) {
   return twoSided / o.rows.length < COMPARE_MIN_TWO_SIDED_SHARE;
 }
 // ... and it is left out only when another part of the run answers
+// 31 Dec (Sneha, "compare them": "No comparison table is shown" stood under a comparison
+// table): two parts of the plan compared the same two companies, and only one of the two
+// tables was too thin. A thin table is not left out when another table of the SAME sides
+// compares: its rows go into that one (joinTables, balanced), and nothing is said
+const sidesKey = (o) => ((o && o.sides) || []).map((x) => String(x.label).toLowerCase()).sort().join('|');
+const joinsAnother = (run, r) => Object.values((run && run.results) || {}).some((x) => x !== r && x.capability === 'compare' && x.status === 'done' && x.output
+  && Array.isArray(x.output.rows) && x.output.rows.length && !comparesNothing(x.output) && sidesKey(x.output) === sidesKey(r.output));
 function comparisonLeftOut(run, r) {
-  if (!r || r.capability !== 'compare' || r.status !== 'done' || !comparesNothing(r.output)) return false;
+  if (!r || r.capability !== 'compare' || r.status !== 'done' || !comparesNothing(r.output) || joinsAnother(run, r)) return false;
   return Object.values(run.results || {}).some((x) => x !== r && x.status === 'done' && x.output && !SEARCHES.includes(x.capability)
     && ['findings', 'patterns', 'groups'].some((k) => (x.output[k] || []).length > 0));
 }
@@ -683,6 +727,18 @@ function oneTable(tables) {
     empty_sides: (first.empty_sides || []).filter((x) => rest.every((t) => (t.empty_sides || []).includes(x))),
   };
 }
+// the joined table still compares: rows of a thin table that show one side only go,
+// the last one first, until at least COMPARE_MIN_TWO_SIDED_SHARE of the rows have two
+// sides. A table with no thin rows is never touched.
+function balanced(table) {
+  const rows = table.rows.slice();
+  const twoSided = (r) => r.cells.filter((c) => c.text).length >= 2;
+  while (rows.some((r) => r.thin && !twoSided(r)) && rows.some((r) => !r.thin) && rows.filter(twoSided).length / rows.length < COMPARE_MIN_TWO_SIDED_SHARE) {
+    const k = rows.map((r) => Boolean(r.thin) && !twoSided(r)).lastIndexOf(true);
+    rows.splice(k, 1);
+  }
+  return { ...table, rows: rows.map(({ thin, ...r }) => r) };
+}
 function joinTables(sections) {
   const plainTable = (x) => x.kind === 'table' && !x.sec_ranking && !x.sec_numbers && (x.sides || []).length >= 2;
   const key = (x) => [...x.sides].sort().join('|');
@@ -691,7 +747,10 @@ function joinTables(sections) {
     if (!plainTable(x)) return [x];
     if (done.has(key(x))) return [];
     done.add(key(x));
-    return [oneTable(sections.filter((y) => plainTable(y) && key(y) === key(x)))];
+    // (the table that compares best goes first, a thin one's rows are added to it)
+    const same = sections.filter((y) => plainTable(y) && key(y) === key(x));
+    const isThin = (y) => y.rows.length > 0 && y.rows.every((r) => r.thin);
+    return [balanced(oneTable([...same.filter((y) => !isThin(y)), ...same.filter(isThin)]))];
   });
 }
 function buildSections(run, workflow, book) {
@@ -749,7 +808,9 @@ function buildSections(run, workflow, book) {
       const secTable = secNumberTable(run, (o.sides || []).map((s) => s.label), book);
       if (secTable) { sections.push({ title, ...secTable }); continue; }
       const sides = (o.sides || []).map((s) => s.label);
-      const rows = o.rows.map((row) => ({ point: row.point, cells: sides.map((s) => { const c = row.cells[s] || { text: '', sources: [] }; return { text: c.text, sources: book.nums(c.sources) }; }) }));
+      // (31 Dec: thin: a row of a table that was too thin on its own, see balanced)
+      const thin = comparesNothing(o);
+      const rows = o.rows.map((row) => ({ point: row.point, ...(thin ? { thin: true } : {}), cells: sides.map((s) => { const c = row.cells[s] || { text: '', sources: [] }; return { text: c.text, sources: book.nums(c.sources) }; }) }));
       // the row made by code: how many news items each side's search found
       // (26 Nov: "which competitor is the busiest?" — the AI cannot count)
       // (29 Dec, Govind: not shown any more, COMPARE_COUNT_ROW)
@@ -1218,6 +1279,40 @@ function pointsFor(sentence, points) {
     .filter((x, k, all) => x.shared >= all[0].shared * 0.6)
     .slice(0, 3).map((x) => x.p);
 }
+// 31 Dec (Sneha, "compare them": "JSW Dulux is shifting from celebrity-led advertising
+// ... [12][21][22]", and [12] was a Nerolac report): the AI also writes the number of
+// the POINT it was shown (P12) as if it was a source. In a long answer that number is a
+// real source too, so the rule for numbers that do not exist (v85) did not see it. A
+// cited number that stands under none of the points the sentence is about:
+//   - is a point's number, when the sentence tells point n and the news n does not say
+//     it: that point's own sources are meant
+//   - is left out, when its news shares at most one word with the sentence and another
+//     cited news shares 3 or more
+// Any other number stays as the AI wrote it, and so does every number that came from a
+// point the AI named as a point ("[P1, P2]": keep).
+function withRightSources(sentence, book, points, keep = new Set()) {
+  const own = [...new Set([...sentence.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))];
+  const about = pointsFor(sentence, points);
+  if (!own.length || !about.length) return sentence;
+  const words = [...new Set(plainWords(sentence.replace(/\[\d+\]/g, ' ')))];
+  const shared = (text) => { const w = new Set(plainWords(text)); return words.filter((x) => w.has(x)).length; };
+  const newsShares = new Map(own.map((n) => { const it = book.item(n) || {}; return [n, shared(`${it.title || ''} ${it.text || ''}`)]; }));
+  const best = Math.max(...newsShares.values());
+  const right = new Set(about.flatMap((p) => p.sources));
+  const meant = new Map();
+  for (const n of own) {
+    if (right.has(n) || keep.has(n)) continue;
+    const p = points[n - 1];
+    const says = p ? shared(p.text) : 0;
+    if (p && says >= 3 && (about.includes(p) || says / words.length >= 0.4) && newsShares.get(n) * 2 < says) meant.set(n, sourcesFor(p, sentence));
+    else if (newsShares.get(n) <= 1 && best >= 3) meant.set(n, []);
+  }
+  if (!meant.size) return sentence;
+  const fixed = sentence.replace(/\[(\d+)\]/g, (m, k) => (meant.has(Number(k)) ? cites(meant.get(Number(k))) : m));
+  if (/\[\d+\]/.test(fixed)) return tidyCites(fixed, Infinity);
+  // no number left: the sources of the point the sentence is about
+  return `${fixed.replace(/\s*[.!?]+\s*$/, '').trim()} ${cites(sourcesFor(about[0], sentence).slice(0, MAX_CITES))}.`;
+}
 // 21 Dec (TEST, "latest ESG alerts"): "Asian Paints disclosed on 3 September
 // 2026 ..." was taken out: "3" is not in the source, whose date is written
 // 2026-09-03. A day written WITH its month name, when it is the date of one of
@@ -1390,7 +1485,10 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
   let t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   if (t.length > SUMMARY_MAX_CHARS) {
     const head = t.slice(0, SUMMARY_MAX_CHARS);
-    const ends = [...head.matchAll(/[.!?](?:\s*\[[^\]]{1,12}\])*(?=\s|$)/g)];
+    // (31 Dec: "Nocopi appointed Gregory S. Gronau" was cut after "Gregory S.": a dot
+    // after one capital letter, a short form or a company form is no sentence end)
+    const inName = (m) => { const w = (head.slice(0, m.index).match(/(\S+)$/) || ['', ''])[1].replace(/^[("'\u201c\u2018]+/, ''); return m[0][0] === '.' && !/\]/.test(m[0]) && (/^\p{Lu}$/u.test(w) || /\p{L}\.\p{L}$/u.test(w) || NAME_FORMS.has(w.toLowerCase())); };
+    const ends = [...head.matchAll(/[.!?](?:\s*\[[^\]]{1,12}\])*(?=\s|$)/g)].filter((m) => !inName(m));
     const last = ends.length ? ends[ends.length - 1] : null;
     t = last ? head.slice(0, last.index + last[0].length) : cut(t, SUMMARY_MAX_CHARS);
   }
@@ -1398,7 +1496,15 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
   // the AI may name the points ([P1], [P2, P3]) or write [1, 3]: a point
   // number stands for that point's sources; [1, 3] = [1][3]
   t = t.replace(/\[((?:P?\d+)(?:\s*,\s*P?\d+)+)\]/gi, (m, list) => list.split(',').map((x) => `[${x.trim()}]`).join(''));
-  t = t.replace(/\[P(\d+)\]/gi, (m, k, at, whole) => { const p = points[Number(k) - 1]; return p ? cites(sourcesFor(p, whole.slice(0, at).split(/[.!?]\s*(?:\[P?\d+\]\s*)*\s+(?=["'A-Z])/).pop())) : m; });
+  const fromPoints = [];   // the words before each point the AI named, and that point's sources
+  t = t.replace(/\[P(\d+)\]/gi, (m, k, at, whole) => {
+    const p = points[Number(k) - 1];
+    if (!p) return m;
+    const before = whole.slice(0, at).split(/[.!?]\s*(?:\[P?\d+\]\s*)*\s+(?=["'A-Z])/).pop();
+    const own = sourcesFor(p, before);
+    fromPoints.push({ near: before.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim().slice(-30), sources: own });
+    return cites(own);
+  });
   // 27 Nov (fix 1): point codes written in the text ("based on P2:") are taken out
   t = workflowTools.withoutCodes(t, new Set(points.map((p, k) => p.code || `P${k + 1}`)));
   t = tidyCites(t, Infinity);   // (the best MAX_CITES are chosen per sentence, after its check)
@@ -1510,6 +1616,13 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
       problems.push(`source numbers that do not exist: ${[...new Set(unknown)].join(', ')} (a fact's number read as its sources, others left out): ${cut(sentence, 120)}`);
       sentence = tidyCites(fixed, Infinity);
       own = left;
+    }
+    const bareSentence = sentence.replace(/\[\d+\]/g, ' ').replace(/\s+/g, ' ');
+    const rightly = withRightSources(sentence, book, points, new Set(fromPoints.filter((x) => x.near && bareSentence.includes(x.near)).flatMap((x) => x.sources)));
+    if (rightly !== sentence) {
+      problems.push(`source numbers put right (a point's number, or a news about something else): ${own.join(', ')} -> ${[...rightly.matchAll(/\[(\d+)\]/g)].map((m) => m[1]).join(', ')}: ${cut(sentence, 120)}`);
+      sentence = rightly;
+      own = [...sentence.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1]));
     }
     let ns = own;
     if (!ns.length) {
@@ -1780,7 +1893,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // 3 Dec: charts from the stored 10-K numbers (none without them)
   const charts = chartsOf(run, book, fromReports ? null : ranking, understood && (understood.question_text || understood.question_typed));
   if (fromReports) { const c = reportRankingChart(run, book); if (c) charts.unshift(c); }
-  let sections = buildSections(run, workflow, book);
+  let sections = withoutSameNumbers(buildSections(run, workflow, book), run);
   if (ranking) sections.unshift(ranking);
   const hasContent = (x) => (x.points || x.rows || x.items || []).length > 0;
   let named = !sections.some(hasContent) ? namedLists(run, workflow, book) : [];
@@ -1790,7 +1903,8 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // the named news is real but no point was checked: "some evidence"
   let confidence = named.length ? { level: 'some', label: ANSWER_TEXT.confidence.some } : confidenceOf(evidence, sections);
   // a ranking rests on the companies' own filings, not on news
-  if (ranking && (fromReports || confidence.level !== 'good')) confidence = { level: 'good', label: fromReports ? ANSWER_TEXT.report_ranking_confidence : SEC_TEXT.ranking_confidence };
+  // (companies named in the question: only when that table has all of them)
+  if (ranking && (fromReports ? !run.report_ranking.named || run.report_ranking.whole : confidence.level !== 'good')) confidence = { level: 'good', label: fromReports ? ANSWER_TEXT.report_ranking_confidence : SEC_TEXT.ranking_confidence };
   // 27 Nov (Sneha, fix 4): "No news found for "Lumière business risks
   // Indonesia"" was shown in 4 answers: the data is news about the market,
   // a search for the client's own name finds nothing, and the user read it
@@ -1869,7 +1983,8 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
       const c = u.client || {};
       const vars = {
         client: c.company_name ? `${c.company_name}${c.industry ? ` (${c.industry} industry)` : ''}` : 'the client',
-        question, today: new Date().toISOString().slice(0, 10),
+        // (31 Dec: a place the AI had to explain: "South India means Karnataka, ...")
+        question: `${question}${run.areas ? require('./placeParts').areaNote(run.areas) : ''}`, today: new Date().toISOString().slice(0, 10),
         points: points.map((p) => (detailed && p.cells ? `[${p.code}] (${p.kind}) ${rowForAi(p)}`
           : `[${p.code}] (${p.kind}) ${detailed ? require('./detailedAnswer').pointText(p, book) : cut(p.text, 400)} ${cites(p.sources)}`)).join('\n'),
         confidence: { good: 'good evidence', some: 'some evidence', not_enough: 'not enough evidence' }[confidence.level],
@@ -2080,6 +2195,15 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   keySources.sort((a, b) => a.n - b.n);
   otherSources.sort((a, b) => a.n - b.n);
   if (listAsked) check.list_asked = true;
+  // 31 Dec (Sneha, "How much is Birla Opus investing?": "Good evidence: several sources
+  // support the main points" over ONE source): the label never says more than the sources
+  // on the screen (a label that already says more, "answers only a part", stays)
+  if (!nothing && !ranking && keySources.length === 1 && [ANSWER_TEXT.confidence.good, ANSWER_TEXT.confidence.some].includes(confidence.label)) {
+    const document = ['custom', 'sec'].includes(keySources[0].module);
+    if (confidence.level === 'good' && !document) check.evidence_lowered = 'the whole answer rests on one source';
+    confidence = confidence.level === 'good' && document ? { level: 'good', label: ANSWER_TEXT.confidence.one_document || confidence.label }
+      : { level: 'some', label: ANSWER_TEXT.confidence.one_source || ANSWER_TEXT.confidence.some };
+  }
   // v81 (Sneha, "any news on kanufresh?", 2): an answer by code said "Here
   // is the 1 news item ..." and nothing else (its list is the Key Signals
   // rows, titles only). A list of up to CODE_LIST_TEXT_MAX news shows each

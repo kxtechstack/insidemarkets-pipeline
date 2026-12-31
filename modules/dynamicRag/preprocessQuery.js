@@ -191,6 +191,18 @@ const DATE_PATTERNS = [
   { kind: 'year_range',      re: `\\bbetween\\s+${YEAR}\\s+and\\s+${YEAR}\\b` },
   { kind: 'range',           re: `\\bbetween\\s+${POINT}\\s+and\\s+${POINT}\\b` },
   { kind: 'range',           re: `\\b(?:from\\s+)?${POINT}\\s*(?:-|–|—|to|through|till|until)\\s*${POINT}\\b` },
+  // 31 Dec (Sneha, "What happened ... between 1 and 15 December 2026?" gave only the news of
+  // 15 December): two days of one month, the month written once: "between 1 and 15
+  // December 2026", "from 1st to 15th of December", "1-15 December"; "between December 1 and
+  // 15, 2026", "December 1 to 15". Before, only "15 December 2026" was read, as one day
+  { kind: 'range',           re: `\\bbetween\\s+(?:the\\s+)?${DAY_NUM}\\s+and\\s+(?:the\\s+)?${DAY_NUM}\\s+(?:of\\s+)?${MONTH_P}(?:,?\\s+${YEAR})?(?![\\d/-])` },
+  { kind: 'range',           re: `(?<![\\d/.,-])(?:\\bfrom\\s+)?(?:the\\s+)?${DAY_NUM}\\s*(?:-|–|—|to|through|till|until)\\s*(?:the\\s+)?${DAY_NUM}\\s+(?:of\\s+)?${MONTH_P}(?:,?\\s+${YEAR})?(?![\\d/-])` },
+  { kind: 'range',           re: `\\bbetween\\s+${MONTH_P}\\s*${DAY_NUM}\\s+and\\s+(?:the\\s+)?${DAY_NUM}(?:,?\\s+${YEAR})?(?![\\d/%-])` },
+  { kind: 'range',           re: `\\b(?:from\\s+)?${MONTH_P}\\s*${DAY_NUM}\\s*(?:-|–|—|to|through|till|until)\\s*(?:the\\s+)?${DAY_NUM}(?:,?\\s+${YEAR})?(?![\\d/%-])` },
+  // "the first week of December", "last 10 days of November 2026", "second half of June"
+  { kind: 'part_month',      re: `\\b(?:the\\s+)?(?:first|1st|second|2nd|third|3rd|fourth|4th|last)\\s+(?:${COUNT}\\s+)?(?:days?|weeks?|half|fortnight)\\s+(?:of|in)\\s+(?:the\\s+month\\s+of\\s+)?${MONTH_P}(?:,?\\s+${YEAR})?(?![\\d/-])` },
+  // (31 Dec: "since 1 December" was read as that one day)
+  { kind: 'since',           re: `\\bsince\\s+(?:the\\s+)?${DAY_POINT}(?![\\d/-])` },
   { kind: 'since',           re: `\\bsince\\s+(?:${MONTH}\\.?\\s+)?${YEAR}\\b` },
   // "since Q3", "since H1 2025", "since the third quarter": from the start of it up to today
   { kind: 'since',           re: `\\bsince\\s+(?:the\\s+)?(?:Q[1-4]|H[12])(?:\\s?'?(?:\\d{4}|\\d{2}))?\\b` },
