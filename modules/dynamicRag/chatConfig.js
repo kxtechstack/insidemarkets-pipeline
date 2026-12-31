@@ -177,9 +177,11 @@ module.exports = {
 
   // What the user sees when the question names nothing to work on
   // (for example just "analysis" or "revenue").
+  // 31 Dec (Sneha: "skincare trends in the UAE" named one industry and one country
+  // in a message every client sees): the examples fit any client
   NO_TOPIC_MESSAGE:
     'What should I look at? Tell me a company, market, product or topic, for example ' +
-    '"competitor launches this month" or "skincare trends in the UAE".',
+    '"competitor launches this month" or "trends in our market this year".',
 
   // What the user sees when the question has a date we could not read
   // (for example "03/04/2025", which is March 4 or April 3 by country).

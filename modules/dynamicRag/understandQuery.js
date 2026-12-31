@@ -1477,7 +1477,7 @@ async function understandQuery(request, cleaned, options = {}) {
       const foreign = form ? nonEnglishNames(form) : [];
       if (form && foreign.length && attempts < MAX_ATTEMPTS) {
         problem = `these companies or places are not written in English: ${foreign.join(', ')}. ` +
-          'Write every company and place in English (for example India, Saudi Arabia, United Arab Emirates)';
+          'Write every company and place with its usual English name';
         form = null;
       }
       if (!form) {
