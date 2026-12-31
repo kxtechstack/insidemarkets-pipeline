@@ -6403,6 +6403,28 @@ async function testSecInChat() {
     const off = await go({ on: false, inputs: { companies: [] }, u: INDUSTRY_U });
     return (secOf(out).length === 0 && /SEC: (no US-listed cosmetics company|the cosmetics companies could not be picked)/.test(String(out.results.T1.output.note || '')) && ids(out) === ids(off)) || { note: out.results.T1.output.note };
   });
+  // 31 Dec (Govind): the 10-K text of the largest US companies is not added for a client outside the US
+  // (a search's result without its stopwatch values, which differ from run to run)
+  const noTimer = (out) => ({ ...out.results.T1.output, timing: undefined });
+  await check('31 Dec: "pestle analysis for cosmetics industry" from a client in India -> no AI pick, no 10-K text, exactly the search it is with SEC off; "... for the US cosmetics industry" from the same client -> the 10-K text as before; a client in the US as before', async () => {
+    const from = (country, q = INDUSTRY_U.question_text) => ({ ...INDUSTRY_U, question_text: q, client: { ...base.client, country } });
+    const run = (u) => withAi(() => go({ on: true, inputs: { companies: [] }, u }));
+    const india = await run(from('India'));
+    const off = await go({ on: false, inputs: { companies: [] }, u: from('India') });
+    const named = await run(from('India', 'pestle analysis for the US cosmetics industry'));
+    const us = await run(from('United States'));
+    return (india.asked.length === 0 && eq(noTimer(india.out), noTimer(off)) && named.asked.length === 1 && secOf(named.out).length >= 1 && us.asked.length === 1 && secOf(us.out).length >= 1)
+      || { india: [india.asked.length, secOf(india.out).length], named: [named.asked.length, secOf(named.out).length, named.out.results.T1.output.note], us: [us.asked.length, secOf(us.out).length] };
+  });
+  await check('must not change (31 Dec): a client in India that NAMES a US-listed company ("What are the main risks for Estée Lauder?", "Estée Lauder revenue 2024", "DAL revenue 2024") gets exactly the SEC text and numbers it got before', async () => {
+    const both = async (inputs, q, extra = {}) => {
+      const before = await go({ on: true, inputs, u: { question_text: q, question_typed: q, ...extra } });
+      const india = await go({ on: true, inputs, u: { question_text: q, question_typed: q, ...extra, client: { ...base.client, country: 'India' } } });
+      return { n: secOf(before).length, same: eq(noTimer(before), noTimer(india)) };
+    };
+    const got = [await both(EL, 'What are the main risks for Estée Lauder?'), await both(EL, 'What was Estée Lauder revenue in 2024?', { time: { from: '2024-01-01', to: '2024-12-31' } }), await both({ companies: [] }, 'DAL revenue 2024', { time: { from: '2024-01-01', to: '2024-12-31' } })];
+    return (got.every((x) => x.same) && got[0].n > 0 && got[1].n > 0) || got;
+  });
 }
 
 async function testSecRankingInChat() {
@@ -6430,7 +6452,7 @@ async function testSecRankingInChat() {
   let aiAsked = [];
   let aiReply = null;
   const base = { client: { company_name: 'Lumière Beauty Group', industry: 'Cosmetics', competitors: ['Lancôme'] }, companies: [], industries: [], products: [], places: [], primary_goal: 'list', secondary_goals: [], metrics: [], time: null };
-  const go = async ({ on, q, secOpts = {}, reply = { tickers: ['DAL', 'UAL', 'AAL'], reasoning: 'airlines' } }) => {
+  const go = async ({ on, q, secOpts = {}, reply = { tickers: ['DAL', 'UAL', 'AAL'], reasoning: 'airlines' }, u = {} }) => {
     const st = fakeStep9Store();
     runner.useStore(st);
     sec.useSecStore(fakeSec(secOpts));
@@ -6444,7 +6466,7 @@ async function testSecRankingInChat() {
       return JSON.stringify(aiReply);
     });
     runner.useSecSources(on);
-    const und = { ...base, question_text: q };
+    const und = { ...base, question_text: q, ...u };
     const jobs = [{ task_id: 'T1', capability: 'retrieve_data', inputs: { query: q, modules: MODS }, depends_on: [] }];
     const wf = { tasks: jobs };
     const out = await runner.runWorkflow({ status: 'approved', batches: [['T1']] }, wf, und, { client_id: st.clientId }, { aiBudget: 10 });
@@ -6504,6 +6526,77 @@ async function testSecRankingInChat() {
     const empty = { ...out, results: { T1: { ...out.results.T1, output: { ...out.results.T1.output, items: [] } } }, sources: Object.fromEntries(Object.entries(out.sources).filter(([k]) => k.startsWith('sec:'))) };
     const a = await answerer.generateAnswer(empty, wf, und, { request_id: 'r', original_query: Q }, { save: false });
     return (a.status === 'answered' && a.ai_calls === 0 && a.confidence.level === 'good' && /10-K filings/.test(a.confidence.label) && a.sections[0].kind === 'table' && /^By revenue/.test(a.summary)) || { status: a.status, calls: a.ai_calls, c: a.confidence, s: a.summary };
+  });
+  // 31 Dec (Govind, Asian Paints: "Top 10 pharma companies" gave US companies, "it doesn't make sense"):
+  // SEC data = US-listed companies, so a list naming no company is made from it only for a US client
+  // (or a client whose country is not known, as before) or when the question names the US
+  const from = (country) => ({ client: { ...base.client, country } });
+  await check('31 Dec: a client in India / Singapore / the UK / France asks "top 10 airline companies by revenue" -> NO SEC list, no AI call for it, a note for the log only, the same news as with SEC off; the answer never says SEC or a US company', async () => {
+    const bad = [];
+    for (const country of ['India', 'Singapore', 'United Kingdom', 'France']) {
+      const on = await go({ on: true, q: Q, u: from(country) });
+      const calls = aiAsked.length;
+      const a = await answerer.generateAnswer(on.out, on.wf, on.und, { request_id: 'r', original_query: Q }, { aiCalls: 0, save: false });
+      const off = await go({ on: false, q: Q, u: from(country) });
+      const ok = !('sec_ranking' in on.out) && calls === 0 && newsIds(on.out) === newsIds(off.out) && on.out.ai.used === off.out.ai.used && !Object.keys(on.out.sources).some((k) => k.startsWith('sec:'))
+        && on.out.notes.some((n) => n === `SEC ranking: not made, the client is in ${country} and the question does not name the US`) && !/\bSEC\b|Delta|United Airlines/.test(a.answer_text);
+      if (!ok) bad.push({ country, calls, notes: on.out.notes, text: a.answer_text.slice(0, 200) });
+    }
+    return bad.length === 0 || bad;
+  });
+  await check('31 Dec: the same client in India NAMES the US ("top 10 US airline companies", "top 10 us airline companies", "top 10 American airline companies", "top 10 airline companies in the United States") -> the SEC list, as before (also when Step 5 lost the place)', async () => {
+    const bad = [];
+    for (const q of ['top 10 US airline companies', 'top 10 us airline companies', 'top 10 American airline companies', 'top 10 airline companies in the United States']) {
+      const { out } = await go({ on: true, q, u: from('India') });
+      if (!out.sec_ranking || !eq(out.sec_ranking.rows.map((x) => x.ticker), ['DAL', 'UAL'])) bad.push({ q, notes: out.notes });
+    }
+    return bad.length === 0 || bad;
+  });
+  await check('must not change (31 Dec): a client in the US, and a client whose country is not known, get exactly the SEC list they got before (same rows, notes, sources, AI calls)', async () => {
+    const plain = await go({ on: true, q: Q });
+    const us = await go({ on: true, q: Q, u: from('United States') });
+    const unknown = await go({ on: true, q: Q, u: from(null) });
+    const same = (x) => eq(x.out.sec_ranking, plain.out.sec_ranking) && eq(x.out.notes, plain.out.notes) && eq(Object.keys(x.out.sources), Object.keys(plain.out.sources)) && x.out.ai.used === plain.out.ai.used;
+    return (Boolean(plain.out.sec_ranking) && plain.out.sec_ranking.rows.length === 2 && same(us) && same(unknown)) || { us: us.out.notes, unknown: unknown.out.notes };
+  });
+  await check('31 Dec: the client country comes from its saved location ("Mumbai, India" -> India, "United States", "Singapore", "London, UK"); a US state after a city is never read as a country ("Chicago, IL", "Atlanta, Georgia") and an empty or unclear location = not known (null)', async () => {
+    const { countryOfLocation } = require('../modules/dynamicRag/understandQuery');
+    const want = [['Mumbai, India', 'India'], ['mumbai,india', 'India'], ['Kochi, Kerala, India', 'India'], ['United States', 'United States'], ['New York, USA', 'United States'], ['Singapore', 'Singapore'], ['London, United Kingdom', 'United Kingdom'],
+      ['London, UK', 'United Kingdom'], ['Paris, France', 'France'], ['Dubai, UAE', 'United Arab Emirates'], ['Chicago, IL', null], ['Indianapolis, IN', null], ['San Francisco, CA', null], ['Atlanta, Georgia', null], ['Lebanon, Ohio', null],
+      ['Newark, New Jersey', null], ['Mumbai', null], ['Europe', null], ['', null], [null, null], [undefined, null]];
+    const bad = want.filter(([l, c]) => countryOfLocation(l) !== c).map(([l, c]) => [l, c, countryOfLocation(l)]);
+    return bad.length === 0 || bad;
+  });
+  await check('31 Dec (wiring): Step 5 reads the location of the client (admin.clients) and passes its country on; a database with no location column, or an empty one -> country null, name / industry / competitors as before (never an error)', async () => {
+    const dbKey = require.resolve('@supabase/supabase-js');
+    const uqKey = require.resolve('../modules/dynamicRag/understandQuery');
+    const [realDb, realUq] = [require.cache[dbKey], require.cache[uqKey]];
+    let row = null;
+    // like the real database: only the columns asked come back, and a column that is not there is an error
+    const answer = (t, cols) => {
+      if (t !== 'clients') return { data: [{ id: 'c1', name: 'Berger Paints', is_active: true }, { id: 'c2', name: 'Old', is_active: false }], error: null };
+      const want = String(cols || '*').split(',').map((c) => c.trim());
+      if (want.includes('*')) return { data: row, error: null };
+      const gone = want.find((c) => !(c in row));
+      return gone ? { data: null, error: { message: `column clients.${gone} does not exist` } } : { data: Object.fromEntries(want.map((c) => [c, row[c]])), error: null };
+    };
+    const from2 = (t) => { let cols = '*'; const o = { select: (c) => { cols = c; return o; }, eq: () => o, order: () => o, limit: () => o, maybeSingle: async () => answer(t, cols), then: (a, b) => Promise.resolve(answer(t, cols)).then(a, b) }; return o; };
+    const fake = { from: from2, schema: () => ({ from: from2 }) };
+    try {
+      require.cache[dbKey] = { id: dbKey, filename: dbKey, loaded: true, exports: { createClient: () => fake } };
+      delete require.cache[uqKey];
+      const fresh = require('../modules/dynamicRag/understandQuery');
+      const got = [];
+      for (const extra of [{ location: 'Mumbai, India' }, {}, { location: null }]) {
+        row = { id: 'x', company_name: 'Asian Paints', industry: 'Paints & Coatings', ...extra };
+        const r = await fresh.loadClientNames('x');
+        got.push([r.client.company_name, r.client.industry, r.client.country, r.competitors.map((c) => c.name).join()]);
+      }
+      return eq(got, [['Asian Paints', 'Paints & Coatings', 'India', 'Berger Paints'], ['Asian Paints', 'Paints & Coatings', null, 'Berger Paints'], ['Asian Paints', 'Paints & Coatings', null, 'Berger Paints']]) || got;
+    } finally {
+      if (realDb) require.cache[dbKey] = realDb; else delete require.cache[dbKey];
+      if (realUq) require.cache[uqKey] = realUq; else delete require.cache[uqKey];
+    }
   });
   await check('Charts (4 Dec, Sneha: Estée Lauder and Ulta got no chart): a ranking of only 2 companies (2 numbers) -> a BAR chart of the 2; the table is still there', async () => {
     const { out, wf, und } = await go({ on: true, q: 'top 10 airline companies by revenue' });

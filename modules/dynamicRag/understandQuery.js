@@ -38,7 +38,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { callLLM } = require('../llmClient');
 const { ChatError } = require('./chatError');
 const { preprocessText, looksEnglish } = require('./preprocessQuery');   // date words; is the question English?
-const { standardPlace, placeFromAdjective, PLACES } = require('../placeNames');  // the same place names the news pipeline saves
+const { standardPlace, placeFromAdjective, PLACES, isCountry } = require('../placeNames');  // the same place names the news pipeline saves
 const {
   UNDERSTAND_PROMPT_ID,
   PROMPT_REFRESH_MS,
@@ -107,11 +107,26 @@ async function loadPrompt() {
 // ═════════════════════════════════════════════════════════════════════════
 // 2. The client's names: its own company and its competitors
 // ═════════════════════════════════════════════════════════════════════════
+// 31 Dec (Govind, Asian Paints: "Top 10 pharma companies" gave US companies):
+// the client's country, from the location saved for it ("Mumbai, India" ->
+// "India", "United States" -> "United States"). Only a country written last
+// counts; null = not sure, and then nothing changes for that client. After a
+// city, a US state reads like a country ("Chicago, IL" is not Israel,
+// "Atlanta, Georgia" is not the country), so that is "not sure" too.
+function countryOfLocation(location) {
+  const parts = String(location || '').split(/[,;()/|]|\s[-–]\s/).map((x) => x.trim()).filter(Boolean);
+  const last = parts[parts.length - 1];
+  const country = last ? standardPlace(last) : null;
+  if (!country || !isCountry(country)) return null;
+  const mayBeUsState = (/^[a-z]{2}$/i.test(last) && !/^(us|uk)$/i.test(last)) || country === 'Georgia';
+  return parts.length > 1 && mayBeUsState ? null : country;
+}
 async function loadClientNames(clientId) {
   const caught = (q) => q.then((r) => r, (e) => ({ data: null, error: e }));
   const readBoth = () => Promise.all([
+    // (the whole row: a database without the "location" column must not break the chat)
     caught(supabase.schema('admin').from('clients')
-      .select('id, company_name, industry').eq('id', clientId).maybeSingle()),
+      .select('*').eq('id', clientId).maybeSingle()),
     caught(supabase.schema('admin').from('competitors')
       .select('id, name, name_key, search_name, aliases, is_active').eq('client_id', clientId)),
   ]);
@@ -127,7 +142,7 @@ async function loadClientNames(clientId) {
   const client = clientRes.data || {};
   const competitors = (compRes.data || []).filter((c) => c.is_active !== false);
   return {
-    client: { company_name: client.company_name || null, industry: client.industry || null },
+    client: { company_name: client.company_name || null, industry: client.industry || null, country: countryOfLocation(client.location) },
     competitors,
   };
 }
@@ -1378,7 +1393,7 @@ const nonEnglishNames = (form) => [...form.companies, ...form.places].filter(isF
  *   about_own_business, dashboard_request,
  *   time: { ranges, from, to } | null,
  *   constraints, implied, answer_format,
- *   client: { company_name, industry, competitors: [names on the client's list] },
+ *   client: { company_name, industry, country (from its saved location, or null), competitors: [names on the client's list] },
  *   removed_by_check, checks_skipped, attempts
  * }
  * If the AI answered twice but its form could still not be used (for
@@ -1641,4 +1656,6 @@ module.exports = {
   onlyGeneralWords,
   nonEnglishNames,
   markOppTab,
+  countryOfLocation,
+  loadClientNames,
 };

@@ -422,6 +422,37 @@ const ask = (text, extra = {}) => sec.searchFilingText({ text, names: EL_NAMES, 
     const r = await chat.rankingFor({ understood: U('What are the top risks for us?'), askAI: async () => { asked += 1; return { tickers: ['EL'] }; } });
     return (asked === 0 && r.ranking === null && r.items.length === 0 && r.notes.length === 0) || r;
   });
+  // 31 Dec (Govind, Asian Paints: "Top 10 pharma companies" gave US companies)
+  const fits = (q, country, places = []) => chat.secFitsClient({ question_typed: q, question_text: q, places, client: { country } });
+  await check('SEC fits the client (31 Dec): a client outside the US, a question that does not name the US -> no; "us" as the word "we", "in the world", "global", "outside the US", "non-US", "Latin American" do not name the US (also when Step 5 wrongly says the place is the US)', async () => {
+    const qs = ['Top 10 pharma companies', 'top 5 cosmetic companies', 'give us top 10 pharma companies', 'show us the largest banks', 'what are the biggest companies for us', 'rank our competitors by revenue', 'GIVE US TOP 10 PHARMA COMPANIES',
+      'top 10 pharma companies in the world', 'top 10 global pharma companies', 'top 10 pharma companies outside the US', 'Outside the US, what are the top 10 pharma companies', 'top 10 non-US pharma companies', 'top pharma companies except the US',
+      'top 10 pharma companies other than American companies', 'top 10 Latin American pharma companies', 'top 10 South American banks', 'top 10 pharma companies not in the US', 'who are the largest companies competing with us', 'top companies threatening us',
+      'top 10 companies with 10k employees', 'pestle analysis for pharma industry', 'top industrial companies'];
+    const bad = qs.filter((q) => fits(q, 'India') !== false);
+    const badPlace = ['give us top 10 pharma companies', 'top companies for us', 'Rank us against the top paint companies'].filter((q) => fits(q, 'India', ['United States']) !== false);
+    return (bad.length === 0 && badPlace.length === 0) || { bad, badPlace };
+  });
+  await check('SEC fits the client (31 Dec): a client outside the US that names the US in any usual way, or the SEC filings -> yes', async () => {
+    const qs = ['Top 10 US pharma companies', 'top 10 us pharma companies', 'largest us banks', 'top 10 pharma companies in the US', 'top 10 pharma companies in the us', 'top 10 American pharma companies', 'top 10 american pharma companies', 'biggest companies in America',
+      'top 10 USA pharma companies', 'top 10 usa pharma companies', 'U.S. pharma companies ranked by revenue, top 10', 'top u.s. banks', 'US-based pharma companies top 10', 'top 10 us-listed pharma companies', 'top banks in the United States',
+      'top 10 North American pharma companies', 'top 10 pharma companies from SEC filings', 'largest pharma companies by 10-K revenue', 'pestle analysis for the US pharma industry', 'most profitable us banks'];
+    const bad = qs.filter((q) => fits(q, 'India') !== true);
+    return (bad.length === 0 && fits('top 10 pharma companies us', 'India', ['United States']) === true) || bad;
+  });
+  await check('SEC fits the client (31 Dec), must not change: a client in the US, a client whose country is not known, or no client facts at all -> yes for every question', async () => {
+    const got = [fits('Top 10 pharma companies', 'United States'), fits('Top 10 pharma companies', null), fits('Top 10 pharma companies', undefined), chat.secFitsClient({}), chat.secFitsClient(null), chat.secFitsClient({ client: null })];
+    const others = ['India', 'Singapore', 'United Kingdom', 'France', 'United Arab Emirates', 'Canada'].map((c) => fits('Top 10 pharma companies', c));
+    return (got.every((x) => x === true) && others.every((x) => x === false)) || { got, others };
+  });
+  await check('ranking (31 Dec): "rank our competitors by revenue" and "top 10 companies" from a client outside the US -> no list and the SEC list is not made (AI never asked); from a US client as before', async () => {
+    let asked = 0;
+    const askAI = async () => { asked += 1; return { tickers: ['DAL'] }; };
+    const as = (q, country) => { const u = U(q); return { ...u, client: { ...u.client, country } }; };
+    const out = [await chat.rankingFor({ understood: as('rank our competitors by revenue', 'United Kingdom'), askAI }), await chat.rankingFor({ understood: as('top 10 companies by revenue', 'India'), askAI }), await chat.rankingFor({ understood: as('top 3 passenger airline companies', 'India'), askAI })];
+    const us = await chat.rankingFor({ understood: as('rank our competitors by revenue', 'United States'), askAI });
+    return (asked === 0 && out.every((r) => r.ranking === null && r.items.length === 0 && r.notes.length === 1) && us.ranking && eq(us.ranking.rows.map((x) => x.ticker), ['EL', 'ULTA'])) || { asked, out, us };
+  });
   await check('ranking: any error inside -> a note only, never a throw (the answer goes on with the other sources)', async () => {
     const bad = { get question_text() { throw new Error('boom'); } };
     const r = await chat.rankingForQuestion({ understood: bad, askAI: null });

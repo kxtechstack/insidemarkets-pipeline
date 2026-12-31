@@ -391,6 +391,37 @@ const NOT_GROUP = new Set(['the', 'a', 'an', 'our', 'my', 'us', 'u', 's', 'usa',
   'revenue', 'revenues', 'sales', 'profit', 'profits', 'profitable', 'earnings', 'income', 'net', 'assets', 'total', 'turnover', 'size', 'value', 'valuable']);
 // places a US-listed company ranking still fits
 const US_PLACES = /^(united states|usa|us|u s|america|north america|americas|global|worldwide|world)$/i;
+// 31 Dec (Govind, Asian Paints: "Top 10 pharma companies" gave US companies,
+// "it doesn't make sense"): our SEC data holds US-listed companies only, so a
+// question that names NO company (a ranking, or the PESTLE / Five Forces /
+// risks of an industry) uses it only for
+//   - a client in the US, or a client whose country we do not know (as before)
+//   - a question that itself names the US or the SEC filings ("top 10 US pharma companies")
+// Everyone else is answered from the client's own data. A company NAMED in the
+// question ("Sherwin-Williams revenue") is read as before for every client.
+const SEC_COUNTRY = 'United States';
+// Does the question itself name the US? Read from what the user typed: Step 5
+// can lose "US" (it reads like the word "us"). Not counted: "give us the top
+// 10" (the word "us"), "outside the US" / "non-US", "Latin American".
+// (grammar words only: the words after which "us" is the country, or is "we")
+const COUNTRY_BEFORE_US = /(\b(?:the|in|top|largest|biggest|leading|smallest|highest|lowest|richest|profitable|valuable) |\d )us\b/gi;
+const NOT_WE_BEFORE_US = /(?<!\b(?:give|show|tell|send|get|find|list|help|let|rank|compare|for|to|with|of|from|about|than|by|and|against) )\bus\b/gi;
+const LEFT_OUT = '\\bnon[- ]?|\\b(?:outside|except|excluding|without|beyond|besides|not|other than|apart from|rather than) (?:(?:of|for|from|in) )?(?:the )?';
+const NAMES_US = new RegExp(`(?<!${LEFT_OUT})\\b(?:united states|usa|u\\.s|(?<!\\b(?:latin|south|central)[ -])americ(?:a|ans?))\\b`, 'i');
+const NAMES_SEC = /\bSEC\b|\b10-[Kk]\b|\bsec (?:filings?|data|reports?)\b/;
+function namesUs(question, places = []) {
+  let t = String(question || '').replace(/\s+/g, ' ');
+  if (!/[a-z]/.test(t)) t = t.toLowerCase();   // all typed in capitals: "US" may be "us"
+  t = t.replace(/\bUS\b/g, 'united states').replace(COUNTRY_BEFORE_US, '$1united states').replace(/\bus(?=[- ](?:based|listed)\b)/gi, 'united states');
+  if (places.some((p) => /^united states$/i.test(String((p && p.name) || p)))) t = t.replace(NOT_WE_BEFORE_US, 'united states');
+  return NAMES_US.test(t);
+}
+function secFitsClient(understood) {
+  const u = understood || {};
+  const country = u.client && u.client.country;
+  if (!country || country === SEC_COUNTRY) return true;
+  return [u.question_typed, u.question_text].some((q) => q && (namesUs(q, u.places || []) || NAMES_SEC.test(q)));
+}
 const nounBase = (w) => (w.length > 4 && w.endsWith('ies') ? `${w.slice(0, -3)}y` : w.length > 4 && /(ses|xes|ches|shes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
 const plainWords = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim().split(' ').filter(Boolean);
 
@@ -507,6 +538,7 @@ const METRIC_COLUMN = { Revenue: 'Revenue', NetIncome: 'Net income', TotalAssets
 async function rankingFor({ understood, askAI }) {
   const spec = await rankingAsked(understood);
   if (!spec) return { ranking: null, items: [], notes: [] };
+  if (!secFitsClient(understood)) return { ranking: null, items: [], notes: [`SEC ranking: not made, the client is in ${understood.client.country} and the question does not name the US`] };
   const notes = [];
   const runNotes = [];
   let companies = [];
@@ -633,6 +665,7 @@ function industryAsked(understood) {
 async function industryLeadersFor({ understood, askAI }) {
   const u = understood || {};
   if (!isDeepQuestion(u) || (u.companies || []).length || u.all_competitors) return null;
+  if (!secFitsClient(u)) return null;
   const places = (u.places || []).map((p) => (typeof p === 'string' ? p : p && p.name)).filter(Boolean);
   if (places.length && !places.some((p) => US_PLACES.test(String(p).trim()))) return null;
   const industry = industryAsked(u);
@@ -668,6 +701,6 @@ async function rankingForQuestion({ understood, askAI }) {
 
 module.exports = {
   addSecSources, secItemsFor, textItem, numberItem, moneyText, yearsInPeriod, rankingAsked, rankingFor, rankingForQuestion, oddPicks, wholeMetricsOf, lastYearsAsked,
-  industryAsked, industryLeadersFor, industryLeadersForQuestion, secTimeFor, notPickedNote,
+  secFitsClient, industryAsked, industryLeadersFor, industryLeadersForQuestion, secTimeFor, notPickedNote,
   SEC_MODULE_NAME, SEC_MAX_TO_AI,
 };
