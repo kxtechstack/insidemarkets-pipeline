@@ -85,6 +85,16 @@ const pointText = (t) => {
   const rest = s.slice(m[0].length);
   return rest.length >= 3 ? rest.charAt(0).toUpperCase() + rest.slice(1) : t;
 };
+// 31 Dec (Sneha, "risks and opportunities for Asian Paints": reasons like "Based on
+// premium demand rises and our intelligence suggests unmet demand ..."): in a
+// REASON line (why it matters / based on), "our intelligence suggests / points to"
+// is taken out wherever it stands ("... and unmet demand ..."). Point texts keep
+// such words when they are not at the start.
+const OWN_SOURCE_INSIDE = /(\s)our intelligence\s+(?:points to|suggests|shows|indicates|highlights|finds|notes)(?:\s+that)?\s+(?=\S)/gi;
+const reasonText = (t) => {
+  const s = pointText(t);
+  return typeof s === 'string' ? s.replace(OWN_SOURCE_INSIDE, '$1') : s;
+};
 // 31 Dec (same answer: ideas said "Based on Infrastructure coatings demand gap; ..."
 // while no shown gap was about that): when a gaps part is shown, an idea's
 // "Based on <name> gap; <the rest>" keeps the gap only when MORE than half of the
@@ -546,7 +556,7 @@ function buildSections(run, workflow, book) {
     if (Array.isArray(o.findings)) {
       const points = o.findings.map((f) => ({
         text: pointText(f.text), kind: f.kind, heading: f.heading || null, level: f.level || null,
-        why: pointText(whyText(f.why || f.why_it_matters)), sources: book.nums(f.sources),
+        why: reasonText(whyText(f.why || f.why_it_matters)), sources: book.nums(f.sources),
       })).filter((p) => p.sources.length);
       if (points.length || (o.empty_headings || []).length || (o.cut_headings || []).length) {
         sections.push({ title, kind: 'points', points, empty_headings: o.empty_headings || [], ...((o.cut_headings || []).length ? { cut_headings: o.cut_headings } : {}) });
@@ -1891,5 +1901,5 @@ async function saveAnswer(request, status, content, payload) {
 
 module.exports = {
   listOnlyAnswer, frameworkOf,
-  pointText, ideasWithShownGaps, withoutRepeatedPoints, joinedRiskLimits,
+  pointText, reasonText, ideasWithShownGaps, withoutRepeatedPoints, joinedRiskLimits,
   comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf, mainPartsOf };

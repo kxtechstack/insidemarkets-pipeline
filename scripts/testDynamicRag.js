@@ -983,6 +983,22 @@ async function testStep4() {
     const c = await ask('What about Kansai Nerolac?', newestFirst(berger()), fup('What is Kansai Nerolac doing?'), { names: [{ name: 'Kansai Nerolac' }] });
     return (a.r.status === 'follow_up' && b.r.status === 'follow_up' && c.r.status === 'follow_up') || [a.r, b.r, c.r].map((x) => [x.status, x.why]);
   });
+  // 31 Dec (Sneha, dashboard: the UAE question came as two messages; the second named nothing and was asked back)
+  await check('Step 4 (31 Dec): "What are the risks and opportunities?" after "Should Asian Paints expand in the UAE?" -> joined: "...for Asian Paints in the UAE"', async () => {
+    const uae = turnRows('Should Asian Paints expand in the UAE?', 'Yes, Asian Paints should continue expanding in the UAE.');
+    const { r } = await ask('What are the risks and opportunities?', newestFirst(uae), fup('What are the risks and opportunities for Asian Paints in the UAE?'), { names: [{ name: 'Asian Paints' }] });
+    return (r.status === 'follow_up' && r.question === 'What are the risks and opportunities for Asian Paints in the UAE?') || [r.status, r.why, r.question];
+  });
+  await check('Step 4 standsAlone (31 Dec): a whole question that NAMES nothing (only question words, joining words, latest/key, a year, and the kind of answer) does not stand alone', async () => {
+    const no = ['What are the risks and opportunities?', 'What are the key risks?', 'What are the gaps and opportunities?', 'What are the risks in 2025?', 'What are the latest trends?'];
+    const yes = ['What are my latest opportunities?', 'How is Berger Paints doing lately?', 'What are the latest policy updates in India?', 'What are the latest trends in paints?', 'Who should I focus on today?', 'What are the key risks for Asian Paints in the UAE?'];
+    const bad = [...yes.filter((q) => !fu.standsAlone(q)).map((q) => `should stand alone: ${q}`), ...no.filter((q) => fu.standsAlone(q)).map((q) => `should NOT: ${q}`)];
+    return bad.length === 0 || bad;
+  });
+  await check('Step 4 must not change (31 Dec): the AI still decides: a question that names nothing, which the AI keeps as it is, is used as typed', async () => {
+    const { r } = await ask('What are the risks and opportunities?', newestFirst(berger()), { follow_up: false, question: 'What are the risks and opportunities?', kept: [], changed: [], unclear: false, ask: '' });
+    return (r.status === 'stand_alone' && r.question === 'What are the risks and opportunities?') || [r.status, r.question];
+  });
   await check('Step 4 standsAlone (24 Dec): a request that names a tab by itself stands alone ("latest policy alerts", "competitor moves in India"); with a word pointing back it does not ("more policy alerts", "and ...", "same for ...")', async () => {
     const yes = ['show me the latest policy alerts', 'competitor moves in India', 'latest ESG alerts'];
     const no = ['show me more policy alerts', 'and latest policy alerts?', 'same for policy alerts', 'competitor moves for them', 'latest', 'Berger'];

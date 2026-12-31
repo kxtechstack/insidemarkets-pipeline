@@ -619,6 +619,16 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
       return w[0] === 'A gap for heat-reducing roof coatings; two makers show offers' || w;
     });
   }
+  await check('31 Dec: a reason line loses "our intelligence suggests / points to" also in the middle ("... and unmet demand ..."); at the start it still starts with what it says; a reason without it is not changed', async () => {
+    const r = answerer.reasonText;
+    const a = r('Based on premium and functional demand rises and our intelligence suggests unmet demand for premium, functional coatings.');
+    const b = r('Based on services and home solutions expand and our intelligence points to a gap for integrated home-decor and painting services.');
+    const c = r('Our intelligence suggests a gap for heat-reducing roof coatings; two makers show offers');
+    const d = r('Competitive pressure could constrain pricing, margins and market execution.');
+    return (a === 'Based on premium and functional demand rises and unmet demand for premium, functional coatings.'
+      && b === 'Based on services and home solutions expand and a gap for integrated home-decor and painting services.'
+      && c === 'A gap for heat-reducing roof coatings; two makers show offers' && d === 'Competitive pressure could constrain pricing, margins and market execution.') || [a, b, c, d];
+  });
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],

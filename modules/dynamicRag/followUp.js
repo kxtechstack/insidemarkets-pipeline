@@ -116,7 +116,32 @@ function standsAlone(typed) {
   const w = wordsOf(typed);
   if (LEADS_BACK.test(plain(typed)) || w.some((x) => BACK_WORDS.has(x))) return false;
   if (w.length >= 2 && namesATab(typed)) return true;
-  return w.length >= 5 && QUESTION_WORDS.has(w[0]);
+  return w.length >= 5 && QUESTION_WORDS.has(w[0]) && namesSomething(w);
+}
+// 31 Dec (Sneha, dashboard: "Should Asian Paints expand in the UAE? What are the
+// risks and opportunities?" came as two messages; the second counted as a whole
+// question by the 23 Dec rule, was not joined to the UAE question, and the user
+// was asked "What should I look at?"): a whole question must also NAME something:
+// a word that is not a question word, a small joining word, a number, a word like
+// latest or key, or the KIND of answer asked (the chat's own goals and analysis
+// jobs: risks, opportunities, gaps, trends, patterns ...). "my", "our", "we",
+// "us", "I" name the user's own business ("What are my latest opportunities?"
+// still stands alone). A question that names nothing is left to the AI and the
+// checks below, as any short follow-up.
+const SELF_WORDS = new Set(['i', 'my', 'mine', 'we', 'our', 'ours', 'us']);
+const SIZE_AND_TIME_WORDS = new Set(['latest', 'recent', 'new', 'newest', 'current', 'key', 'main', 'top', 'biggest', 'major', 'important', 'overall', 'any', 'some', 'possible', 'potential']);
+const KIND_WORDS = (() => {
+  try {
+    const reg = require('./capabilityRegistry');
+    const goals = Object.keys(reg.GOAL_GUIDE || {}).filter((g) => !g.includes('_'));
+    const jobs = (reg.CAPABILITIES || []).map((c) => c.id).filter((id) => /^(identify|discover|analyse|extract)_/.test(id)).map((id) => id.split('_').slice(1).join(' '));
+    return new Set([...goals, ...jobs].map(base));
+  } catch (e) { return new Set(); }
+})();
+function namesSomething(w) {
+  if (w.some((x) => SELF_WORDS.has(x))) return true;
+  return w.some((x) => !QUESTION_WORDS.has(x) && !POINTING_WORDS.has(x) && !JOINING_WORDS.has(x)
+    && !SIZE_AND_TIME_WORDS.has(x) && !KIND_WORDS.has(base(x)) && !isNumber(x));
 }
 // Joining words the full question may add freely (small grammar set):
 // "Compare Asian Paints and JSW, WITHOUT Berger", "What ARE the risks FOR Berger?"
@@ -512,7 +537,7 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
 }
 
 module.exports = {
-  standsAlone,
+  standsAlone, namesSomething,
   followUpStep, resolveFollowUp, turnState, useFollowUpStore,
   // parts, exported for the test file
   checkRewrite, readAiReply, turnsFrom, userMessage, companiesByWord, pointNumbersCovered, pinnedSourcesOf, POINTING_WORDS,
