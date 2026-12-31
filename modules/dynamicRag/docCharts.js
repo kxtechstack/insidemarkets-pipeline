@@ -312,4 +312,4 @@ async function docCharts(ctx) {
   return out;
 }
 
-module.exports = { docCharts, checkRows, chartsFromRows, numberIsIn, yearsOf, yearIsIn, measureKey, scaleOf, currencyOf };
+module.exports = { SCALES, SCALE_WORDS, SCALE_SHORT, CURRENCIES, docCharts, checkRows, chartsFromRows, numberIsIn, yearsOf, yearIsIn, measureKey, scaleOf, currencyOf };

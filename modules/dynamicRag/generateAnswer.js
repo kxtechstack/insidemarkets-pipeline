@@ -428,6 +428,34 @@ function secRankingSentence(section, run) {
     .replace('{year}', r.year).replace('{first}', `${first} ${group}`).replace('{list}', list);
 }
 
+// 31 Dec (Sneha, "top 5 paint companies"): the client and its competitors ranked by
+// the full-year number in their uploaded reports (reportNumbers.js, made in Step 9):
+// one table, first, each number citing its report, and its bar chart
+function reportRankingSection(run, book) {
+  const r = run && run.report_ranking;
+  if (!r || !Array.isArray(r.rows) || !r.rows.length) return null;
+  const rows = r.rows.map((x) => ({ point: String(x.rank), cells: [
+    { text: x.company, sources: [] }, { text: x.money, sources: book.nums([x.source_id]) }, { text: x.period, sources: [] }, { text: x.line, sources: [] }] }));
+  return { title: r.title, kind: 'table', sides: r.columns.slice(), rows, differences: [], empty_sides: [], notes: (r.notes || []).slice(), sec_ranking: true, report_ranking: true };
+}
+function reportRankingSentence(section, run) {
+  const r = run.report_ranking;
+  const top = section.rows.slice(0, 3).map((row) => `${row.cells[0].text} (${row.cells[1].text}) ${cites(row.cells[1].sources)}`);
+  const list = top.length > 1 ? `${top.slice(0, -1).join(', ')} and ${top[top.length - 1]}` : top[0];
+  return ANSWER_TEXT.report_ranking_summary.replace('{word}', r.word).replace('{first}', `${r.order === 'asc' ? 'smallest' : 'largest'} ${r.group}`).replace('{list}', list);
+}
+function reportRankingChart(run, book) {
+  const r = run && run.report_ranking;
+  if (!r || !Array.isArray(r.rows) || r.rows.length < 2) return null;
+  const periods = [...new Set(r.rows.map((x) => x.period))];
+  const years = [...new Set(r.rows.map((x) => x.year))];
+  const note = periods.length === 1 ? `Financial year: ${periods[0]}.` : years.length === 1 && years[0] ? `Full financial years that ended in ${years[0]}.`
+    : `Financial years: ${r.rows.map((x) => `${x.company} ${x.period}`).join(', ')}.`;
+  return { id: 'report-ranking', kind: 'bar', title: `${r.title}${r.unit ? ` (${r.unit})` : ''}`, unit: r.unit, value_text: r.value_text, labels: r.rows.map((x) => x.company),
+    series: [{ name: r.measure, values: r.rows.map((x) => x.amount) }], sources: book.nums(r.rows.map((x) => x.source_id)),
+    note, from_documents: true };
+}
+
 // 3 Dec (Sneha: charts in answers): the chat decides on its own whether a
 // chart helps; the user never has to ask for one. Charts are made by CODE
 // from the stored 10-K numbers only (never the AI, never a number from a
@@ -571,6 +599,101 @@ function comparisonLeftOut(run, r) {
   return Object.values(run.results || {}).some((x) => x !== r && x.status === 'done' && x.output && !SEARCHES.includes(x.capability)
     && ['findings', 'patterns', 'groups'].some((k) => (x.output[k] || []).length > 0));
 }
+// ── One comparison table, every thing said once (31 Dec) ─────────────────
+// Sneha, "compare them" (JSW Dulux and Nerolac): two parts of the plan compared
+// the same two companies, so the answer had TWO tables telling mostly the same
+// (leadership, launches, tax twice). And "compare in adhesives": one cell stood
+// word for word in three rows. Now:
+//   - tables with the same sides are one table
+//   - a row of the later table goes into the row above it that tells the same:
+//     only what is new in its cells is added; a row with nothing of that stays
+//   - two rows of ONE table are joined only when a side has the very same text
+// Nothing new is lost: a cell's part is left out only when the row above has it.
+const cellWords = (t, side) => { const own = new Set(plainWords(side)); return [...new Set(plainWords(t))].filter((w) => !own.has(w)); };
+const sharesSource = (a, b) => (a.sources || []).some((n) => (b.sources || []).includes(n));
+// how much of the text the cell above already says (0 to 1); a new number = 0
+function saidInCell(text, side, above) {
+  const have = new Set(plainNumbers(above));
+  if (!plainNumbers(text).every((n) => have.has(n))) return 0;
+  const words = cellWords(text, side);
+  const there = new Set(cellWords(above, side));
+  return words.length ? words.filter((w) => there.has(w)).length / words.length : 1;
+}
+const CELL_SAID = 0.5;       // same news and half of its words = the same thing
+const ALL_SAID = 0.95;       // the whole text is in the other one
+const PART_NEW = 0.25;       // a part after "and" is new when hardly any of its words are there
+const sameTextAs = (a, b) => String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === String(b || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const cellSaid = (cell, side, above) => Boolean(above && above.text) && (sameTextAs(cell.text, above.text) || (sharesSource(cell, above) && saidInCell(cell.text, side, above.text) >= CELL_SAID));
+// the parts of a cell the cell above does not say: whole sentences / clauses, and
+// a last part after "and" when the words before it are there and its own are new
+function newInCell(cell, side, above) {
+  if (sameTextAs(cell.text, above.text)) return '';
+  const clauses = String(cell.text).replace(/[.;\s]+$/, '').split(/(?:;|\.)\s+(?=\S)/);
+  const out = [];
+  for (const c of clauses) {
+    const said = saidInCell(c, side, above.text);
+    const tail = c.match(/^(.*?\S\s+\S+\s+\S+)\s+and\s+(\S+(?:\s+\S+){3,})$/);
+    if (tail && saidInCell(tail[1], side, above.text) >= 0.8 && saidInCell(tail[2], side, above.text) <= PART_NEW) { out.push({ text: tail[2], joined: true }); continue; }
+    if (said < CELL_SAID) out.push({ text: c, joined: false });
+  }
+  return out.reduce((t, x) => (x.joined ? `${t}; ${x.text}` : `${t}. ${x.text.charAt(0).toUpperCase()}${x.text.slice(1)}`), '');
+}
+const topicWords = (label, sides) => { const own = new Set(sides.flatMap((x) => plainWords(x))); return [...new Set(plainWords(label))].filter((w) => !own.has(w)); };
+function sameTopic(a, b, sides) {
+  const x = topicWords(a, sides);
+  const y = topicWords(b, sides);
+  const [small, big] = x.length <= y.length ? [x, y] : [y, x];
+  return small.length > 0 && small.every((w) => big.includes(w));
+}
+function joinRow(into, row, sides) {
+  into.cells = into.cells.map((c, k) => {
+    const add = row.cells[k];
+    if (!add || !add.text) return c;
+    if (!c.text) return add;
+    const both = [...new Set([...(c.sources || []), ...(add.sources || [])])].sort((a, b) => a - b);
+    // the new cell says all of the one above and more: only the fuller one stays
+    if (saidInCell(c.text, sides[k], add.text) >= ALL_SAID && !sameTextAs(c.text, add.text)) return { ...add, sources: both };
+    const more = newInCell(add, sides[k], c);
+    return more ? { text: `${c.text.replace(/[.;\s]+$/, '')}${more}.`, sources: both } : c;
+  });
+  if (topicWords(row.point, sides).length > topicWords(into.point, sides).length && sameTopic(into.point, row.point, sides)) into.point = row.point;
+}
+function oneTable(tables) {
+  const [first, ...rest] = tables;
+  const sides = first.sides;
+  const rows = [];
+  const add = (row, later) => {
+    const cells = row.cells;
+    // the row above that tells the same: the same topic (a later table), or one
+    // side says the same there and every other side is empty there or uses the same news
+    const home = rows.find((r) => !r.by_code && !row.by_code && ((later && sameTopic(r.point, row.point, sides))
+      || (cells.some((c, k) => c.text && r.cells[k].text && (later ? cellSaid(c, sides[k], r.cells[k]) : sameTextAs(c.text, r.cells[k].text) && plainWords(c.text).length >= 5))
+        && cells.every((c, k) => !c.text || !r.cells[k].text || sharesSource(c, r.cells[k])))));
+    if (home) joinRow(home, { ...row, cells }, sides);
+    else if (!row.by_code || !rows.some((r) => r.by_code)) rows.push({ ...row, cells: cells.map((c) => ({ ...c })) });
+  };
+  for (const r of first.rows) add(r, false);
+  for (const t of rest) {
+    const at = sides.map((l) => t.sides.indexOf(l));
+    for (const r of t.rows) add({ ...r, cells: at.map((k) => r.cells[k]) }, true);
+  }
+  return {
+    ...first, rows,
+    differences: tables.flatMap((t) => t.differences || []).filter((d, k, all) => all.findIndex((o) => sameTextAs(o.text, d.text)) === k),
+    empty_sides: (first.empty_sides || []).filter((x) => rest.every((t) => (t.empty_sides || []).includes(x))),
+  };
+}
+function joinTables(sections) {
+  const plainTable = (x) => x.kind === 'table' && !x.sec_ranking && !x.sec_numbers && (x.sides || []).length >= 2;
+  const key = (x) => [...x.sides].sort().join('|');
+  const done = new Set();
+  return sections.flatMap((x) => {
+    if (!plainTable(x)) return [x];
+    if (done.has(key(x))) return [];
+    done.add(key(x));
+    return [oneTable(sections.filter((y) => plainTable(y) && key(y) === key(x)))];
+  });
+}
 function buildSections(run, workflow, book) {
   const sections = [];
   const refs = resultRefs(run, workflow);
@@ -697,7 +820,7 @@ function buildSections(run, workflow, book) {
     // table kept one column ("Competitors": 3 titles picked by date, not by
     // topic) while the summary already said it all. A table with one side
     // is shown only when it is the only part.
-    const rest = one.filter((x) => !(x.kind === 'table' && (x.sides || []).length < 2));
+    const rest = joinTables(one.filter((x) => !(x.kind === 'table' && (x.sides || []).length < 2)));
     const hasContent = (x) => (x.points || x.rows || x.items || []).length > 0;
     sections.length = 0;
     sections.push(...(rest.some(hasContent) ? rest : one));
@@ -820,7 +943,7 @@ function limitsOf(run, evidence) {
     // 4 Dec (Sneha, "what share of revenue do the top 5 airlines have": the
     // ranking table answered, "The facts step found nothing to report" was
     // shown too): a step that found nothing beside a ranking table is not said
-    if (m && run.sec_ranking && (run.sec_ranking.rows || []).length) continue;
+    if (m && [run.sec_ranking, run.report_ranking].some((r) => r && (r.rows || []).length)) continue;
     if (m) { out.push(`The ${plainJob(m[1])} step found nothing to report`); continue; }
     m = l.match(/^no news found for (.+?)( \(comparison side\))?$/);
     // (4 Dec: a heading says "Nothing found in your data": news, documents and 10-Ks)
@@ -876,7 +999,11 @@ function pointsForAi(sections) {
     if (s.kind === 'table') {
       for (const row of s.rows) {
         const used = row.cells.filter((c) => c.text);
-        if (used.length) lines.push({ kind: 'fact', text: `${s.title}, ${row.point}: ${row.cells.map((c, k) => `${s.sides[k]}: ${c.text || 'no news'}`).join(' | ')}`, sources: [...new Set(used.flatMap((c) => c.sources))].sort((a, b) => a - b) });
+        // 31 Dec: each side keeps its own source numbers (cells), so a sentence about
+        // one side never takes the other side's; only when two or more sides have some
+        const own = used.filter((c) => (c.sources || []).length).length >= 2
+          ? { head: `${s.title}, ${row.point}`, cells: row.cells.map((c, k) => ({ label: s.sides[k], text: c.text || '', sources: c.sources || [] })) } : {};
+        if (used.length) lines.push({ kind: 'fact', text: `${s.title}, ${row.point}: ${row.cells.map((c, k) => `${s.sides[k]}: ${c.text || 'no news'}`).join(' | ')}`, sources: [...new Set(used.flatMap((c) => c.sources))].sort((a, b) => a - b), ...own });
       }
       for (const d of s.differences) lines.push({ kind: kindOf(d.kind), text: `${s.title}, difference: ${d.text}`, sources: d.sources });
     }
@@ -889,6 +1016,12 @@ function pointsForAi(sections) {
   }
   return lines.slice(0, 30).map((l, k) => ({ ...l, code: `P${k + 1}` }));
 }
+// 31 Dec (Sneha, "compare them": sentences about Nerolac carried JSW's source
+// numbers, because a comparison row ended with the numbers of both): each side's
+// text is followed by its OWN numbers, and no side's text is cut away
+const rowForAi = (p) => `${p.head}: ${p.cells.map((c) => (c.text ? `${c.label}: ${cut(c.text, 300)} ${cites(c.sources)}`.trim() : `${c.label}: no news`)).join(' | ')}`;
+// the sources of a point for one sentence: of a comparison row, those of the side(s) the sentence is about
+const sourcesFor = (p, sentence) => (p.cells ? [...new Set(workflowTools.partsAbout(sentence, p.cells).flatMap((c) => c.sources))].sort((a, b) => a - b) : p.sources);
 // code's own short answer: one plain sentence from the first point of each
 // part (at most 3). 25 Nov (Step 10 report): it used to copy the point with
 // its labels ("The news suggests: Ban on …: … (trend, 3 sources, …)") and a
@@ -1014,7 +1147,51 @@ function codeSummary(sections, nothing, foundNews = false, named = false) {
 // ── 5. Checking the AI's short answer ────────────────────────────────────
 // every group of source numbers written once, in order: "[2][1][2]" -> "[1][2]"
 const MAX_CITES = 6;
-const tidyCites = (t) => t.replace(/(?:\[\d+\]\s*)+/g, (m) => `${cites([...new Set((m.match(/\d+/g) || []).map(Number))].sort((a, b) => a - b).slice(0, MAX_CITES))} `).replace(/\s+([.!?,;])/g, '$1').trim();
+const tidyCites = (t, max = MAX_CITES) => t.replace(/(?:\[\d+\]\s*)+/g, (m) => `${cites([...new Set((m.match(/\d+/g) || []).map(Number))].sort((a, b) => a - b).slice(0, max))} `).replace(/\s+([.!?,;])/g, '$1').trim();
+// 31 Dec (Sneha, "compare them": "Both are also taking price action and dealing
+// with GST disputes [1][2][7][9][14][15]", where the price and GST news were
+// [18] to [26]): of more than MAX_CITES sources the lowest numbers were kept,
+// whatever they were about. Now the ones that say the sentence best are kept:
+// each pick adds the most of its words, names and numbers not yet covered (a word
+// of a title counts more than one of a text, a name or a number more than an
+// ordinary word).
+const plainNumbers = (t) => (String(t || '').replace(/\[\d+\]/g, ' ').match(/(?<![A-Za-z\d.,])\d[\d,]*(?:\.\d+)?/g) || []).map((x) => x.replace(/,/g, ''));
+function bestCites(text, ns, book) {
+  const list = [...new Set(ns)];
+  if (list.length <= MAX_CITES) return list.sort((a, b) => a - b);
+  const want = new Map();
+  for (const w of plainWords(String(text).replace(/\[\d+\]/g, ' '))) want.set(w, workflowTools.isCommonWord(w) ? 1 : 3);
+  for (const x of plainNumbers(text)) want.set(`#${x}`, 6);
+  const held = new Map(list.map((n) => {
+    const it = book.item(n) || {};
+    const title = new Set(plainWords(it.title));
+    const body = new Set(plainWords(it.text));
+    const nums = new Set(plainNumbers(`${it.title || ''} ${it.text || ''}`));
+    return [n, (k) => (k[0] === '#' ? (nums.has(k.slice(1)) ? 1 : 0) : title.has(k) ? 2 : body.has(k) ? 1 : 0)];
+  }));
+  const says = (n, words) => [...words].reduce((a, [k, w]) => a + w * held.get(n)(k), 0);
+  const all = new Map(list.map((n) => [n, says(n, want)]));
+  const left = new Map(want);
+  const picked = [];
+  while (picked.length < MAX_CITES) {
+    const next = list.filter((n) => !picked.includes(n)).map((n) => ({ n, adds: says(n, left) }))
+      .sort((a, b) => b.adds - a.adds || all.get(b.n) - all.get(a.n) || a.n - b.n)[0].n;
+    picked.push(next);
+    for (const k of [...left.keys()]) if (held.get(next)(k)) left.delete(k);
+  }
+  return picked.sort((a, b) => a - b);
+}
+// every group of source numbers of a sentence, at most MAX_CITES: judged by the
+// words before it (the whole sentence when those are few)
+function fitCites(sentence, book) {
+  let from = 0;
+  return String(sentence).replace(/(?:\[\d+\]\s*)+/g, (m, at) => {
+    const ns = (m.match(/\d+/g) || []).map(Number);
+    const before = sentence.slice(from, at);
+    from = at + m.length;
+    return new Set(ns).size <= MAX_CITES ? m : `${cites(bestCites(plainWords(before).length >= 3 ? before : sentence, ns, book))}${/\s$/.test(m) ? ' ' : ''}`;
+  });
+}
 // 25 Nov (second Step 10 report): the AI mostly writes good sentences but
 // WITHOUT source numbers (every AI answer failed the check). So code finds
 // the sources itself: a sentence with no source number gets the sources of
@@ -1172,6 +1349,16 @@ const LIMIT_START_WORDS = 5;
 const ABOUT_NEWS_ONLY = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence|documents?)\b/i;
 const EMPTY_NOT_SHOWN = /^(?:but\s+|however,?\s+)?(?:our|the)\s+intelligence\s+(?:does\s+not|doesn['’]t|did\s+not)\s+(?:show|have|cover|include)\s+(?:this|that|it|these|those|them|any\s+(?:more|further|other))(?:\s+(?:yet|so\s+far|for\s+now|at\s+the\s+moment|either))?\s*[.!]?$/i;
 const AVAILABLE_EXTRACT = /\b(?:the\s+)?available\s+(?:extracts?|excerpts?)\b/gi;
+// 31 Dec (Sneha, "How many dealers does Asian Paints have?": "The available our
+// intelligence does not state ..."): words left in front of our own name for it
+const WORDS_BEFORE_OURS = /\b(?:(?:the|this|that|any|all)\s+)?(?:(?:available|provided|supplied|given|current|existing)\s+)?(?:the\s+)?our intelligence\b/gi;
+// (same answer: "This answer is based on limited our intelligence, and our
+// intelligence does not show the exact dealer count": the whole sentence went, with
+// the direct answer in it): only its first half goes
+const ABOUT_NEWS_HALF = /^(?:this|the)\s+(?:answer|information|summary)\s+(?:is|rests)\s+(?:only\s+)?(?:based\s+)?on\s+(?:limited|few|a few)\s+(?:our\s+)?(?:news|intelligence|documents?)(?:\s+items?)?\s*(?:,\s*(?:and|but|so)|;)\s+(?=(?:\S+\s+){5})/i;
+// ("... our intelligence shows 14 developments ..." was taken out for the 14: the AI
+// counted what it was given): the count goes, the sentence stays
+const OWN_COUNT = /\b(our intelligence\s+(?:shows|points to|highlights|lists|covers|holds|reports|identifies|records))\s+(?:about\s+|around\s+|at least\s+|a total of\s+)?\d+\s+(?=[a-z])/i;
 // 30 Dec: "client profile" wording (see the sentence cleanup in checkSummary)
 const CLIENT_PROFILE_WORDS = /\bclient(?:'s|’s)?\s+profile\b/i;
 const CLIENT_PROFILE_LEAD = /^(?:according to|based on|per|as per|from|in)\s+(?:the\s+|our\s+|your\s+)?client(?:'s|’s)?\s+profile,?\s+/i;
@@ -1211,10 +1398,10 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
   // the AI may name the points ([P1], [P2, P3]) or write [1, 3]: a point
   // number stands for that point's sources; [1, 3] = [1][3]
   t = t.replace(/\[((?:P?\d+)(?:\s*,\s*P?\d+)+)\]/gi, (m, list) => list.split(',').map((x) => `[${x.trim()}]`).join(''));
-  t = t.replace(/\[P(\d+)\]/gi, (m, k) => { const p = points[Number(k) - 1]; return p ? cites(p.sources) : m; });
+  t = t.replace(/\[P(\d+)\]/gi, (m, k, at, whole) => { const p = points[Number(k) - 1]; return p ? cites(sourcesFor(p, whole.slice(0, at).split(/[.!?]\s*(?:\[P?\d+\]\s*)*\s+(?=["'A-Z])/).pop())) : m; });
   // 27 Nov (fix 1): point codes written in the text ("based on P2:") are taken out
   t = workflowTools.withoutCodes(t, new Set(points.map((p, k) => p.code || `P${k + 1}`)));
-  t = tidyCites(t);
+  t = tidyCites(t, Infinity);   // (the best MAX_CITES are chosen per sentence, after its check)
   // "Sentence. [2]" -> "Sentence [2]." so each sentence keeps its numbers
   t = t.replace(/([.!?])\s*((?:\[\d+\]\s*)+)/g, (m, end, nums) => ` ${nums.trim()}${end} `).replace(/\s+/g, ' ').trim();
   // a sentence ends at . ! ? after a small letter, a number or a source
@@ -1257,7 +1444,8 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
     // our own word): an empty "does not show this" sentence is taken out,
     // and "the available extract(s)" is called our intelligence
     if (EMPTY_NOT_SHOWN.test(sentence.replace(/\s*\[\d+\]/g, ''))) { problems.push(`taken out (says nothing: "does not show this"): ${cut(sentence, 120)}`); continue; }
-    sentence = sentence.replace(AVAILABLE_EXTRACT, 'our intelligence');
+    sentence = sentence.replace(AVAILABLE_EXTRACT, 'our intelligence').replace(WORDS_BEFORE_OURS, (m) => (/^[A-Z]/.test(m) ? 'Our intelligence' : 'our intelligence'));
+    if (ABOUT_NEWS_HALF.test(sentence)) sentence = sentence.replace(ABOUT_NEWS_HALF, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
     if (ABOUT_NEWS_ONLY.test(sentence)) { problems.push(`taken out (says only that the news is limited): ${cut(sentence, 120)}`); continue; }
     const beforeLimited = sentence;
     // (30 Dec, Sneha's dashboard: "Based on limited news from our intelligence,
@@ -1315,25 +1503,28 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
         const n = Number(k);
         if (book.item(n)) return m;
         const p = points[n - 1];
-        return p && about.includes(p) ? cites(p.sources) : '';
+        return p && about.includes(p) ? cites(sourcesFor(p, sentence)) : '';
       });
       const left = [...fixed.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1]));
       if (!left.length) { problems.push(`taken out (source numbers that do not exist: ${[...new Set(unknown)].join(', ')}): ${cut(sentence, 120)}`); continue; }
       problems.push(`source numbers that do not exist: ${[...new Set(unknown)].join(', ')} (a fact's number read as its sources, others left out): ${cut(sentence, 120)}`);
-      sentence = tidyCites(fixed);
+      sentence = tidyCites(fixed, Infinity);
       own = left;
     }
     let ns = own;
     if (!ns.length) {
       const found = pointsFor(sentence, points);
       if (!found.length) { problems.push(`taken out (no point supports it): ${cut(sentence, 120)}`); continue; }
-      ns = [...new Set(found.flatMap((p) => p.sources))].sort((a, b) => a - b);
       // at most 6 source numbers after a sentence (the best points' first;
       // every source is still in the parts and the list below)
-      ns = [...new Set(found.flatMap((p) => p.sources))].slice(0, MAX_CITES).sort((a, b) => a - b);
+      ns = [...new Set(found.flatMap((p) => sourcesFor(p, sentence)))].slice(0, MAX_CITES).sort((a, b) => a - b);
       sentence = `${sentence.replace(/[.!?]+$/, '')} ${cites(ns)}.`;
     }
-    const bad = numbersIn(sentence, ns, book, points, question);
+    let bad = numbersIn(sentence, ns, book, points, question);
+    if (bad.length && OWN_COUNT.test(sentence)) {
+      const without = sentence.replace(OWN_COUNT, '$1 ');
+      if (!numbersIn(without, ns, book, points, question).length) { problems.push(`the count ${bad.join(', ')} is not in the sources, taken out of: ${cut(sentence, 120)}`); sentence = without; bad = []; }
+    }
     if (bad.length) { problems.push(`taken out (the number ${bad.join(', ')} is not in its sources): ${cut(sentence, 120)}`); continue; }
     if (ownName && !usAsked && ownNameIn(sentence, ownName) && !ns.some((k) => { const it = book.item(k); return it && ownNameIn(`${it.title} ${it.text || ''}`, ownName); })) {
       // 23 Dec (q12 / q22 / q100 "latest funding rounds": the AI opened with
@@ -1345,13 +1536,13 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
       const trimmed = withoutOwnParts(sentence, ownName, ns);
       if (trimmed && !numbersIn(trimmed, ns, book, points, question).length) {
         problems.push(`the part naming ${ownName} was taken out (the question is not about us): ${cut(sentence, 120)}`);
-        kept.push(trimmed);
+        kept.push(fitCites(trimmed, book));
         continue;
       }
       problems.push(`taken out (names ${ownName}, but the question is not about us and its news does not name it): ${cut(sentence, 120)}`);
       continue;
     }
-    kept.push(sentence);
+    kept.push(fitCites(sentence, book));
   }
   if (kept.length > 5) problems.push(`${kept.length} sentences: the first 5 kept`);
   const finalText = tidyCites(kept.slice(0, 5).join(' '));
@@ -1394,6 +1585,10 @@ function frameworkOf(x) {
   return FRAMEWORKS.find((fw) => [...heads].filter((h) => fw.headings.some((fh) => fh.toLowerCase() === h)).length >= 2) || null;
 }
 const listOnlyAnswer = (sections) => (sections || []).some((x) => (x.kind === 'points' && x.title === SECTION_TITLES.analyse_risks && (x.points || []).length) || (!isMainPart(x) && frameworkOf(x)));
+// "Our intelligence does not show / shows no ...", "There is no ... in our
+// intelligence", "It is not clear from our intelligence" at the start of the answer
+// (small grammar set; "shows that prices do not rise" is not one)
+const NOT_THERE_FIRST = /^(?:no[,.]?\s+)?(?:(?:our|the)\s+intelligence\s+(?:currently\s+|so far\s+|also\s+)?(?:(?:does not|doesn['’]t|did not|do not)\s+(?:show|give|state|name|say|cover|hold|have|include|contain|provide|report|identify|specify|mention|confirm|list|quantify|disclose|yet|currently|directly)\b|has no\b|have no\b|cannot\b|(?:shows?|gives?|holds?|names?|contains?|includes?|reports?|finds?|provides?)\s+no\b)|there\s+(?:is|are)\s+no\b[^.;]*\bin\s+our\s+intelligence\b|it\s+is\s+not\s+clear\s+from\s+our\s+intelligence\b)/i;
 const MORE_DETAILS_TITLE = ANSWER_TEXT.more_details_title || 'More details';
 const KEY_DIFFERENCES_TITLE = ANSWER_TEXT.key_differences_title || 'Key differences';
 function tidySections(sections) {
@@ -1465,7 +1660,22 @@ function renderAnswer(summary, sections, confidence, limits, sources, withSource
 // nothing (the data is news about the market); the AI read that limit as a
 // fact ("Lumière has no news items, so it may be missing opportunities").
 // It stays in the list the user sees, but is not given to the AI.
-function aiLimits(limits, run, workflow, ownName) {
+// 31 Dec (Sneha, "What does the Nerofix amalgamation mean for Asian Paints?": "no
+// regulatory, operational, financial, technology, or reputation and ESG risks were
+// found [1][2][3][4]" stood in the answer, with sources that say no such thing): the
+// line "no risks found in our intelligence for: ..." stays under the answer; the AI
+// gets it only for the headings the question itself names ("any cyber risks for us?")
+function risksLineForAi(limits, question) {
+  const asked = new Set(String(question || '').toLowerCase().match(/[a-z]{3,}/g) || []);
+  return limits.flatMap((l) => {
+    const m = String(l).match(NO_RISKS_LINE);
+    if (!m) return [l];
+    const heads = m[1].split(/\s*,\s*/).filter((h) => (h.toLowerCase().match(/[a-z]{3,}/g) || []).some((w) => w !== 'and' && asked.has(w)));
+    return heads.length ? [`no risks found in our intelligence for: ${heads.join(', ')}`] : [];
+  });
+}
+function aiLimits(limits, run, workflow, ownName, question = '') {
+  limits = risksLineForAi(limits, question);
   if (!ownName) return limits;
   const ownQueries = ((workflow && workflow.tasks) || []).filter((t) => {
     if (!SEARCHES.includes(t.capability)) return false;
@@ -1564,9 +1774,12 @@ function withoutSaidPoints(sections, summary) {
 async function generateAnswer(run, workflow, understood, request, options = {}) {
   const book = sourceBook(run);
   // 3 Dec: an SEC ranking (only when Step 9 made one) is numbered first and shown first
-  const ranking = secRankingSection(run, book);
+  // 31 Dec: or a ranking from the uploaded reports, shown the same way
+  const ranking = secRankingSection(run, book) || reportRankingSection(run, book);
+  const fromReports = Boolean(ranking && ranking.report_ranking);
   // 3 Dec: charts from the stored 10-K numbers (none without them)
-  const charts = chartsOf(run, book, ranking, understood && (understood.question_text || understood.question_typed));
+  const charts = chartsOf(run, book, fromReports ? null : ranking, understood && (understood.question_text || understood.question_typed));
+  if (fromReports) { const c = reportRankingChart(run, book); if (c) charts.unshift(c); }
   let sections = buildSections(run, workflow, book);
   if (ranking) sections.unshift(ranking);
   const hasContent = (x) => (x.points || x.rows || x.items || []).length > 0;
@@ -1577,7 +1790,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // the named news is real but no point was checked: "some evidence"
   let confidence = named.length ? { level: 'some', label: ANSWER_TEXT.confidence.some } : confidenceOf(evidence, sections);
   // a ranking rests on the companies' own filings, not on news
-  if (ranking && confidence.level !== 'good') confidence = { level: 'good', label: SEC_TEXT.ranking_confidence };
+  if (ranking && (fromReports || confidence.level !== 'good')) confidence = { level: 'good', label: fromReports ? ANSWER_TEXT.report_ranking_confidence : SEC_TEXT.ranking_confidence };
   // 27 Nov (Sneha, fix 4): "No news found for "Lumière business risks
   // Indonesia"" was shown in 4 answers: the data is news about the market,
   // a search for the client's own name finds nothing, and the user read it
@@ -1609,7 +1822,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   let aiCalls = 0;
   const foundNews = Object.keys((run && run.sources) || {}).length > 0;
   let summary = codeSummary(sections, nothing, foundNews, named.length > 0 && named[0].from === 'closest' ? 'closest' : named.length > 0);
-  if (ranking && !nothing) summary = secRankingSentence(ranking, run);
+  if (ranking && !nothing) summary = fromReports ? reportRankingSentence(ranking, run) : secRankingSentence(ranking, run);
   const gap = nothing ? datesGap(run, workflow) : null;
   if (gap) summary = ANSWER_TEXT.nothing_in_dates.replace('{from}', dayText(gap.from)).replace('{to}', dayText(gap.to)).replace('{newest}', dayText(gap.newest));
   // 21 Dec (Govind's review #2): the industry asked is the subject of no news
@@ -1657,12 +1870,13 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
       const vars = {
         client: c.company_name ? `${c.company_name}${c.industry ? ` (${c.industry} industry)` : ''}` : 'the client',
         question, today: new Date().toISOString().slice(0, 10),
-        points: points.map((p) => `[${p.code}] (${p.kind}) ${detailed ? require('./detailedAnswer').pointText(p, book) : cut(p.text, 400)} ${cites(p.sources)}`).join('\n'),
+        points: points.map((p) => (detailed && p.cells ? `[${p.code}] (${p.kind}) ${rowForAi(p)}`
+          : `[${p.code}] (${p.kind}) ${detailed ? require('./detailedAnswer').pointText(p, book) : cut(p.text, 400)} ${cites(p.sources)}`)).join('\n'),
         confidence: { good: 'good evidence', some: 'some evidence', not_enough: 'not enough evidence' }[confidence.level],
         // 3 Dec (seccheck #15): the ranking's own notes ("Not in our SEC data:
         // Shiseido ...") go to the AI too, so it does not rank companies the
         // table could not rank from figures of other kinds (a quarter in yen)
-        limits: [...aiLimits(limits, run, workflow, c.company_name), ...(ranking ? ranking.notes.map((n) => `SEC ranking table: ${String(n).replace(/\.$/, '')}`) : [])].join('. ') || 'nothing',
+        limits: [...aiLimits(limits, run, workflow, c.company_name, question), ...(ranking ? ranking.notes.map((n) => `${fromReports ? 'Ranking' : 'SEC ranking'} table: ${String(n).replace(/\.$/, '')}`) : [])].join('. ') || 'nothing',
       };
       const messages = [{ role: 'user', content: workflowTools.fillVars(template, vars) }];
       for (let k = 0; k < callsLeft && k < 2; k++) {
@@ -1775,6 +1989,14 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
     confidence = { level: 'not_enough', label: ANSWER_TEXT.confidence.not_enough };
     check.problems.push('the AI said the news found does not cover the question: the honest message is shown');
   }
+  // 31 Dec (Sneha, competitors in South India: "Our intelligence shows no competitor-
+  // specific South India activity ..." over "Good evidence: several sources support the
+  // main points"): an answer whose first sentence says our intelligence does not have
+  // what was asked never says "Good evidence"
+  if (summaryBy === 'ai' && !ranking && confidence.level === 'good' && NOT_THERE_FIRST.test(summary)) {
+    confidence = { level: 'some', label: ANSWER_TEXT.confidence.partly || ANSWER_TEXT.confidence.some };
+    check.evidence_lowered = 'the first sentence says our intelligence does not have what was asked';
+  }
   if (summaryBy === 'ai') sections = splitUsedList(sections, summary);
   // 29 Dec (Govind slide 22, "Repetitive Information"; Sneha: "we have not
   // just facts, we have summary, comparison, trends, opportunities ... in any
@@ -1791,7 +2013,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   // (docCharts.js; off unless DR_DOC_CHARTS=on). Added after the SEC charts,
   // only when there is room; the SEC charts are never changed. 1 AI call,
   // only from what is left of this question's AI calls.
-  if (!nothing && charts.length < CHART_MAX) {
+  if (!nothing && !fromReports && charts.length < CHART_MAX) {
     const docLeft = options.aiCalls != null ? options.aiCalls - aiCalls
       : run.ai ? Math.max(0, run.ai.budget - run.ai.used) + (run.ai.kept_for_answer || 0) - aiCalls : 0;
     try {
@@ -1955,4 +2177,4 @@ async function saveAnswer(request, status, content, payload) {
 module.exports = {
   listOnlyAnswer, frameworkOf,
   pointText, reasonText, ideasWithShownGaps, withoutRepeatedPoints, joinedRiskLimits, sameIdea, rowName, NAME_FORMS,
-  comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf, mainPartsOf };
+  joinTables, bestCites, risksLineForAi, NOT_THERE_FIRST, comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf, mainPartsOf };

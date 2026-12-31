@@ -2145,6 +2145,36 @@ function finishWorkflow(plan, understood, question, aiSearches, aiBudget, remove
   };
 }
 
+// 31 Dec (Sneha, "explain point 2" -> "Tell me more about Kansai Nerolac
+// completing the Nerofix amalgamation": the answer had a table comparing Kansai
+// Nerolac with Nerofix, the company it took over): a question about ONE point of
+// an answer is explained, not compared. Its compare job is taken out (a summary
+// is made), unless the point itself compares: a word like "compared" or "than",
+// or the companies stand side by side ("JSW and Nerolac both raise prices").
+function sideBySide(question, names) {
+  const { isCommonWord } = require('./runWorkflow');
+  const tokens = [...String(question || '').matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ w: plain(m[0]), from: m.index, to: m.index + m[0].length }));
+  const runs = names.map((n) => {
+    const own = new Set(plain(n).split(' ').filter(Boolean));
+    let best = null;
+    for (let i = 0; i < tokens.length; i += 1) {
+      let j = i;
+      while (j < tokens.length && own.has(tokens[j].w)) j += 1;
+      const run = tokens.slice(i, j);
+      if (run.length && run.some((x) => !isCommonWord(x.w)) && (!best || run.length > best.length)) best = run;
+    }
+    return best && { from: best[0].from, to: best[best.length - 1].to };
+  }).filter(Boolean).sort((a, b) => a.from - b.from);
+  return runs.some((r, k) => k > 0 && /^\s*(?:,|&|(?:,\s*)?(?:and|or|vs\.?|versus)\b)\s*(?:the\s+)?$/i.test(String(question).slice(runs[k - 1].to, r.from)));
+}
+function explainNotCompare(cleaned, understood, plan) {
+  const question = (cleaned && cleaned.preprocessed_query) || '';
+  if (!cleaned || !cleaned.about_a_point || COMPARE_WORD.test(question) || sideBySide(question, companySideNames(understood))) return plan;
+  if (!plan.requirements.some((r) => r.goal !== 'comparison' && (r.analysis || []).includes('compare'))) return plan;
+  return { ...plan, requirements: plan.requirements.map((r) => (r.goal !== 'comparison' && (r.analysis || []).includes('compare')
+    ? { ...r, analysis: [...new Set([...r.analysis.filter((j) => j !== 'compare'), 'summarise'])] } : r)) };
+}
+
 // ═════════════════════════════════════════════════════════════════════════
 // Step 7 main
 // ═════════════════════════════════════════════════════════════════════════
@@ -2167,6 +2197,7 @@ async function buildWorkflow(cleaned, understood, plan, options = {}) {
   // the question is kept with Step 5's result, so the sides of a comparison
   // can be chosen by the words next to "compare / vs"
   understood = { ...understood, question_text: question };
+  plan = explainNotCompare(cleaned, understood, plan);
   const prompt = await requirePrompt(WORKFLOW_PROMPT_ID);
   const messages = [
     { role: 'system', content: prompt },
@@ -2238,6 +2269,7 @@ async function buildWorkflow(cleaned, understood, plan, options = {}) {
 function buildWorkflowByCode(cleaned, understood, plan, aiBudget) {
   const question = cleaned.preprocessed_query;
   understood = { ...understood, question_text: question };
+  plan = explainNotCompare(cleaned, understood, plan);
   const removed = [];
   const finished = finishWorkflow(plan, understood, question, null, aiBudget, removed, null);
   return {
@@ -2253,7 +2285,7 @@ function buildWorkflowByCode(cleaned, understood, plan, aiBudget) {
 }
 
 module.exports = {
-  tabWordFor,
+  tabWordFor, explainNotCompare,
   buildWorkflow,
   buildWorkflowByCode,
   // parts, exported for the test file

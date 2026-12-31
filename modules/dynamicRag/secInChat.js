@@ -429,14 +429,16 @@ const plainWords = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '
  * Does the question ask for a ranking of companies? (code only, no AI)
  * @returns null, or { kind: 'industry'|'all'|'competitors', industry, metric, order, top, year, words }
  */
-async function rankingAsked(understood) {
+// anyPlace (31 Dec, the ranking from uploaded reports, reportNumbers.js): a place
+// outside the US is fine there, it checks the place itself
+async function rankingAsked(understood, { anyPlace = false } = {}) {
   const u = understood || {};
   const q = String(u.question_text || u.question_typed || '').trim();
   const m = q.match(RANK_WORD);
   if (!m && !WHICH_GROUP.test(q)) return null;
   // a place outside the US: our SEC data holds US-listed companies only
   const places = (u.places || []).map((p) => (typeof p === 'string' ? p : p && p.name)).filter(Boolean);
-  if (places.length && !places.some((p) => US_PLACES.test(String(p).trim()))) return null;
+  if (!anyPlace && places.length && !places.some((p) => US_PLACES.test(String(p).trim()))) return null;
   let after = m ? q.slice(m.index + m[0].length) : '';
   const end = after.search(GROUP_END);
   if (end >= 0) after = after.slice(0, end);

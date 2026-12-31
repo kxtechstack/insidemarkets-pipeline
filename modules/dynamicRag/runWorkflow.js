@@ -149,6 +149,27 @@ function realStore() {
       if (error) throw new Error(error.message);
       return (data || []).map((r) => ({ document_id: r.document_id, text: [r.heading, r.text].filter(Boolean).join(' ') }));
     },
+    // 31 Dec (reportNumbers.js): the client's uploaded documents: [{ id, source_id, title }]
+    async readCustomDocuments({ clientId }) {
+      return must(await supabase.from('custom_source_documents').select('id, source_id, title').eq('client_id', clientId).limit(1000), 'custom_source_documents');
+    },
+    // the pieces of these documents whose text matches every pattern (case-insensitive)
+    async matchCustomPieces({ clientId, documentIds, regexes, limit }) {
+      let q = supabase.from('custom_source_pieces').select('id, document_id, source_id, piece_no, page_from, page_to, heading, text')
+        .eq('client_id', clientId).in('document_id', documentIds);
+      for (const r of regexes) q = q.filter('text', 'imatch', r);
+      return must(await q.order('piece_no', { ascending: true }).limit(limit), 'custom_source_pieces');
+    },
+    // pieces by id, as the document search gives them (the name, kind and link of their document)
+    async readCustomHits({ clientId, ids }) {
+      const { QDRANT_COLLECTION } = require('../customSources/customSourceConfig');
+      const points = await qdrant.retrieve(QDRANT_COLLECTION, { ids, with_payload: true, with_vector: false });
+      return points.filter((x) => x.payload && x.payload.client_id === clientId).map(({ id, payload: x }) => ({
+        meaningScore: null, wordPlace: null, sourceId: x.source_id, documentId: x.document_id, sourceName: x.source_name, title: x.title, heading: x.heading || null, sheet: x.sheet || null,
+        pageFrom: x.page_from ?? null, pageTo: x.page_to ?? null, pieceNo: x.piece_no, pieceId: x.piece_id || String(id), sourceType: x.source_type || null, fileType: x.file_type || null,
+        text: x.text, url: x.url || null, publishedAt: x.published_at || null, readAt: x.read_at || null,
+      }));
+    },
     async searchPieces({ vector, clientId, moduleIds, dateFrom, dateTo, limit, offset = 0, only = null }) {
       const base = [{ key: 'client_id', match: { value: clientId } }, { key: 'module_id', match: { any: moduleIds } }];
       // only = { articleIds, pointIds }: search by meaning among these signals only
@@ -1250,6 +1271,47 @@ function namesYearOf(text, from, until, today) {
   return false;
 }
 
+// 31 Dec (Sneha, "How many dealers does Asian Paints have?": the annual report
+// says 72,873 in a table, but the pages found by meaning only talk about dealers):
+// when the question asks for a number of a company and no page found gives it,
+// that company's pages with a number right next to the word asked come first (at
+// most NUMBER_PAGES, once per question and company). Nothing asked, nothing
+// found, or a failed read: exactly as before.
+const NUMBER_PAGES = 3;
+const numberPageSearches = new WeakMap();
+const numberQuestion = (inputs, ctx) => {
+  const u = (ctx && ctx.understood) || {};
+  if (!(inputs.companies || []).length) return null;
+  return require('./reportNumbers').numberAsked(u.question_text || u.question_typed || '', [...inputs.companies, ...(inputs.countries || []), ...(u.places || []), (u.client && u.client.company_name) || '']);
+};
+async function pagesWithNumber(s, inputs, ctx, found) {
+  const asked = numberQuestion(inputs, ctx);
+  if (!asked || !asked.things.length || typeof s.readCustomDocuments !== 'function' || typeof s.matchCustomPieces !== 'function' || typeof s.readCustomHits !== 'function') return [];
+  const rn = require('./reportNumbers');
+  const gives = (text) => (asked.money ? Math.max(rn.givesNumberOf(text, asked.things), rn.givesAmountOf(text, asked.things) * 2) : rn.givesNumberOf(text, asked.things));
+  if (!numberPageSearches.has(ctx.understood)) numberPageSearches.set(ctx.understood, new Map());
+  const done = numberPageSearches.get(ctx.understood);
+  const key = inputs.companies.join('|');
+  if (!done.has(key)) {
+    done.set(key, (async () => {
+      const documents = await s.readCustomDocuments({ clientId: ctx.clientId });
+      const u = ctx.understood || {};
+      const every = [...new Set([...inputs.companies, ...knownCompanies(u).filter((k) => !inputs.companies.some((c) => sameCompany(c, k)))])];
+      const byCompany = rn.documentsOfCompanies(documents, every, isCommonWord, { all: true, industry: (u.client && u.client.industry) || '' });
+      const docs = inputs.companies.flatMap((c) => byCompany.get(c) || []);
+      if (!docs.length) return { docs, hits: [] };
+      const rows = await s.matchCustomPieces({ clientId: ctx.clientId, documentIds: docs.map((d) => d.id), regexes: [rn.databasePattern(asked.things)], limit: 200 });
+      const best = rows.map((r) => ({ r, score: gives(`${r.heading || ''}. ${r.text}`) })).filter((x) => x.score >= 2).sort((a, b) => b.score - a.score).slice(0, NUMBER_PAGES);
+      const hits = best.length ? await s.readCustomHits({ clientId: ctx.clientId, ids: best.map((x) => x.r.id) }) : [];
+      return { docs, hits: best.map((x) => hits.find((h) => h.pieceId === x.r.id)).filter(Boolean) };
+    })().catch(() => ({ docs: [], hits: [] })));
+  }
+  const { docs, hits } = await done.get(key);
+  const mine = new Set(docs.map((d) => d.id));
+  if (!hits.length || found.some((h) => mine.has(h.documentId) && gives(h.text) >= 4)) return [];
+  return hits.map((h) => ({ ...h, wordPlace: 1, by_number: true }));
+}
+
 async function withCustomSources(out, inputs, ctx) {
   const on = customOn === null ? CUSTOM_SOURCES_ON : customOn;
   const s = getStore();
@@ -1282,6 +1344,8 @@ async function withCustomSources(out, inputs, ctx) {
   const hits = [];
   const seenHit = new Set();
   const results = lists.map((f) => f.results || []);
+  const withNumber = await pagesWithNumber(s, inputs, ctx, results.flat().filter((h) => (h.meaningScore != null && h.meaningScore >= CUSTOM_MIN_MEANING) || (h.wordPlace != null && h.wordPlace <= CUSTOM_MAX_WORD_PLACE)));
+  if (withNumber.length) { results.unshift([]); hits.push(...withNumber); withNumber.forEach((h) => seenHit.add(h.pieceId)); notes.push(`documents: ${withNumber.length} page(s) with the number asked put first`); }
   for (let k = 0; results.some((r) => k < r.length); k += 1) {
     for (const r of results) {
       const h = r[k];
@@ -1346,6 +1410,7 @@ async function withCustomSources(out, inputs, ctx) {
     // the company / place it passed for, so every later check agrees.
     it.companies = (inputs.companies || []).filter((c) => namesCompanyAsTyped(withCover, c, asked));
     it.countries = (inputs.countries || []).filter((p) => textNamesPlace(`${text} ${cover}`, p));
+    if (hit.by_number) it.score = 0.99;   // first among the pages the AI reads
     kept.push(it);
     if (kept.length >= CUSTOM_MAX_ITEMS) break;
   }
@@ -1422,6 +1487,42 @@ function startSecRanking(understood, ctx) {
   return require('./secInChat').rankingForQuestion({ understood, askAI });
 }
 
+// 31 Dec (Sneha, "top 5 paint companies" showed no revenue and no chart: the
+// ranking came from SEC filings, US-listed companies only): the client and its
+// competitors ranked by the full-year number in their uploaded reports
+// (reportNumbers.js). Only when the SEC ranking is not for this client, with the
+// documents search and the document charts switched on. Runs next to the jobs, one
+// AI call counted in the question's calls. A problem is a note only.
+let reportRankingOn = null;
+/** Tests: turn the ranking from uploaded reports on / off; null = .env (DR_DOC_CHARTS). */
+function useReportRanking(on) { reportRankingOn = on; }
+function startReportRanking(understood, ctx) {
+  const cfg = require('./chatConfig');
+  if (!(customOn === null ? CUSTOM_SOURCES_ON : customOn) || !(reportRankingOn === null ? cfg.DOC_CHARTS_ON : reportRankingOn)) return null;
+  const s = getStore();
+  if (typeof s.readCustomDocuments !== 'function' || typeof s.matchCustomPieces !== 'function') return null;
+  const run = (async () => {
+    const sec = require('./secInChat');
+    // ("top 5 ... companies except X": the group is read without the part left out;
+    // Step 5 knows who is left out)
+    const cutOut = (q) => String(q || '').split(/\b(?:except|excluding|without|other than|apart from|besides|but not)\b/i)[0];
+    const spec = await sec.rankingAsked({ ...understood, question_text: cutOut(understood && (understood.question_text || understood.question_typed)) }, { anyPlace: true }).catch(() => null);
+    if (!spec) return null;
+    if ((secOn === null ? SEC_SOURCES_ON : secOn) && sec.secFitsClient(understood)) return null;
+    const ask = async (vars) => {
+      const template = await readPrompt(cfg.DOC_CHART_PROMPT_ID);
+      if (!template) throw new Error(`the prompt ${cfg.DOC_CHART_PROMPT_ID} is missing or off`);
+      if (ctx.ai.used >= ctx.ai.budget) throw new Error('no AI call left');
+      ctx.ai.used += 1;
+      const reply = await callAi([{ role: 'user', content: fillVars(template, vars) }], { temperature: 0, max_tokens: 1400, timeout: cfg.DOC_CHART_TIMEOUT_MS, maxRetries: 1 });
+      const o = strictReply(reply);
+      return o !== undefined ? o : readReply(reply);
+    };
+    return require('./reportNumbers').rankCompanies({ understood, spec, clientId: ctx.clientId, store: s, today: (understood && understood.today) || new Date().toISOString().slice(0, 10), isCommon: isCommonWord, ask });
+  })();
+  return withTimeout(run, cfg.REPORT_RANK_TIMEOUT_MS || 40000)
+    .catch((e) => ({ ranking: null, hits: [], notes: [`top companies from the uploaded reports: not made (${String(e.message).slice(0, 120)})`] }));
+}
 // 30 Dec (Sneha, dashboard: "What are today's opportunities?" said "one
 // clear opportunity" while the Find Opportunities tab had 3 that day; the 3
 // searches by meaning ("business opportunities", "market opportunity
@@ -1812,6 +1913,11 @@ function actionWordsOf(inputs, understood) {
   return [...new Set(plain(typed).split(' ').filter((w) => w.length >= 4 && /^[a-z]+$/.test(w) && !ACTION_SKIP.has(w) && !skip.has(w))
     .map(noEnding).filter((w) => w.length >= 4))];
 }
+// 31 Dec ("How much is Birla Opus investing?" put "CCI investigation order" first):
+// after the word only its own endings, one or more ("invest": invests, investors,
+// investments; "plan": planned; "digital": digitalisation), never the letters of
+// another word ("investigation", "plant"). Small grammar set.
+const TITLE_WORD_ENDINGS = '(e|s|d|es|ed|er|ier|or|ing|y|ies|ied|ly|al|ial|ic|ical|ive|ity|able|ible|ability|ibility|ance|ence|ment|ion|tion|ation|ition|ship|ist|ism|ness|less|ful|age|ary|ory|ery|i[sz](e|ing|ation))*';
 async function companyTitleBackfill(only, inputs, ctx, modules, kept, reasons, notes, inData) {
   const none = { add: [], mark: [] };
   const words = actionWordsOf(inputs, ctx.understood);
@@ -1820,7 +1926,7 @@ async function companyTitleBackfill(only, inputs, ctx, modules, kept, reasons, n
   if (typeof s.readTagged !== 'function') return none;
   const keyOf = (it) => `${it.module}:${it.module === 'competitor' ? it.signal_id : it.article_id}`;
   const inKept = new Map(kept.map((it) => [keyOf(it), it]));
-  const regex = `(^|[^a-z0-9])(${words.join('|')})`;
+  const regex = `(^|[^a-z0-9])(${words.map((w) => `${w}${/[bdgklmnprt]$/.test(w) ? `${w.slice(-1)}?` : ''}`).join('|')})${TITLE_WORD_ENDINGS}([^a-z0-9]|$)`;
   const matching = [];
   const toRead = new Map();
   for (const m of modules) {
@@ -1847,6 +1953,77 @@ async function companyTitleBackfill(only, inputs, ctx, modules, kept, reasons, n
   const picked = matching.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, ACTION_TITLE_MAX);
   if (!picked.length) return none;
   notes.push(`${picked.length} newest news of ${(inputs.companies || []).join(', ')} with ${words.map((w) => `"${w}"`).join(', ')} in the title put first (closeness by meaning alone could leave them out)`);
+  return { add: picked.filter((it) => !inKept.has(keyOf(it))), mark: picked };
+}
+// 31 Dec (Sneha, "How much is Birla Opus investing?": the news "committed
+// approximately 10,000 crore" was not among the 20 closest of its about 100 news,
+// so the answer said no total is given): a question for a number of a company
+// ("how many", "how much") puts its news that hold such a number first: a number
+// right next to the word asked, and for "how much" also the news with an amount
+// of money closest to the question. At most NUMBER_NEWS. No number asked, none
+// found, or a failed read: exactly as before.
+const NUMBER_NEWS = 6;
+// a company's name without its last word(s), 2 words or more, unless another
+// company we know starts with the same words
+function shorterNamesOf(name, known) {
+  const core = companyCore(name);
+  const w = core.split(' ').filter(Boolean);
+  return w.slice(2).map((_, k) => w.slice(0, k + 2).join(' ')).filter((x) => !known.some((o) => companyCore(o) !== core && ` ${companyCore(o)} `.startsWith(` ${x} `)));
+}
+async function numberNews(only, inputs, ctx, modules, kept, reasons, notes, inData) {
+  const none = { add: [], mark: [] };
+  const asked = numberQuestion(inputs, ctx);
+  const s = getStore();
+  if (!asked || (!asked.money && !asked.things.length) || typeof s.readTagged !== 'function') return none;
+  // a share or a rate is not an amount ("how much market share ...")
+  if (asked.money && asked.words.some((w) => /^(?:share|shares|percent|percentage|margin|margins|growth|faster|slower|more|less|better|worse|higher|lower)$/.test(w))) return none;
+  const rn = require('./reportNumbers');
+  const keyOf = (it) => `${it.module}:${it.module === 'competitor' ? it.signal_id : it.article_id}`;
+  const inKept = new Map(kept.map((it) => [keyOf(it), it]));
+  const found = [];
+  const toRead = new Map();
+  const patterns = [...(asked.things.length ? [rn.databasePattern(asked.things)] : []), ...(asked.money ? [rn.MONEY_PATTERN] : [])];
+  // also the news that write the company's name shorter ("Birla Opus" for Birla Opus
+  // Paints, "Berger Paints" for Berger Paints India); every news is still checked
+  // by the usual filters below
+  const u = ctx.understood || {};
+  const shorts = [...new Set((inputs.companies || []).flatMap((n) => [...shorterNamesOf(n, knownCompanies(u)), ...typedShortNames(n, u.question_text || u.question_typed || '')]))];
+  const wider = shorts.length ? await readTags({ kind: 'company', patterns: shorts.map((x) => likePattern(x, true)), regex: squeezedRegex(shorts) }, inputs, ctx, modules).catch(() => null) : null;
+  for (const m of modules) {
+    const t = TABLES[m];
+    const tagged = new Set([...((only.byModule && only.byModule[m]) || []), ...((wider && wider.byModule[m]) || [])]);
+    if (!tagged.size || !(t.textCols || []).length) continue;
+    const keys = new Set();
+    for (const regex of patterns) {
+      try {
+        (await s.readTagged(t.table, { clientId: ctx.clientId, keyCol: t.key, column: t.textCols[0], regex, dateCol: t.dateCol,
+          from: inputs.date_from, to: readUntil(inputs, ctx.understood), limit: TAGGED_MAX_SIGNALS })).forEach((k) => keys.add(k));
+      } catch (e) { /* a failed read: nothing from this table */ }
+    }
+    for (const k of [...keys].filter((x) => tagged.has(x))) {
+      if (inKept.has(`${m}:${k}`)) found.push(inKept.get(`${m}:${k}`));
+      else { if (!toRead.has(m)) toRead.set(m, new Map()); toRead.get(m).set(k, { score: null, url: null }); }
+    }
+  }
+  if (toRead.size) {
+    try {
+      const items = await rowsToItems(toRead, ctx.clientId, reasons);
+      found.push(...applyFilters(items, inputs, ctx.understood, notes, inData).items.filter((it) => !inKept.has(keyOf(it))));
+    } catch (e) { /* only those already found */ }
+  }
+  const textOf = (it) => `${it.title}. ${it.text || ''}`;
+  const newest = (a, b) => String(b.date || '').localeCompare(String(a.date || ''));
+  const exact = found.map((it) => ({ it, score: asked.things.length ? Math.max(rn.givesNumberOf(textOf(it), asked.things), asked.money ? rn.givesAmountOf(textOf(it), asked.things) * 2 : 0) : 0 }))
+    .filter((x) => x.score >= 2).sort((a, b) => b.score - a.score || newest(a.it, b.it)).map((x) => x.it).slice(0, NUMBER_NEWS / 2);
+  const picked = [...exact];
+  if (asked.money) {
+    const rest = found.filter((it) => !picked.includes(it) && rn.holdsMoney(textOf(it)));
+    const close = rest.length ? await closenessToQuestion(rest, ctx, modules) : null;
+    const near = (it) => (close && close.has(it.source_id) ? close.get(it.source_id) : 0);
+    picked.push(...rest.sort((a, b) => near(b) - near(a) || newest(a, b)).slice(0, NUMBER_NEWS - picked.length));
+  }
+  if (!picked.length) return none;
+  notes.push(`${picked.length} news of ${(inputs.companies || []).join(', ')} that hold the number asked put first`);
   return { add: picked.filter((it) => !inKept.has(keyOf(it))), mark: picked };
 }
 // ── 25 Dec: the signal (sub-tab) the question is about comes first ──────────
@@ -2221,6 +2398,7 @@ async function retrieveDataOnce(inputs, ctx) {
   let inData = false;              // the database names a company asked (set below)
   const wordTitled = new Set();    // news found by a rare word of its title (first)
   const actionTitled = new Set();  // 24 Dec: a company's newest news with the asked action word in the title
+  const numberFirst = new Map();   // 31 Dec: a company's news that hold the number asked -> their place
   timing.search_ms = 0;
   timing.rows_ms = 0;
   let pages = 0;
@@ -2364,6 +2542,13 @@ async function retrieveDataOnce(inputs, ctx) {
     // the rare word stays ahead of the wide search, which brought closer-
     // scoring news about other things (telecoms, KKR) above the K-Beauty news
     if (only.kind === 'word') kept.forEach((it) => wordTitled.add(it.source_id));
+    // 31 Dec: a number asked: the company's news that hold it
+    if (only.kind === 'company') {
+      const extra = await numberNews(only, inputs, ctx, modules, kept, reasons, notes, inData);
+      extra.mark.forEach((it, k) => numberFirst.set(it.source_id, 40 - 2 * k));
+      extra.add.forEach((it) => seen.add(`${it.module}:${it.module === 'competitor' ? it.signal_id : it.article_id}`));
+      kept = kept.concat(extra.add);
+    }
   }
   // 2) the wide search (Global news whose text names the place, Policy news
   // naming a company, Forward Outlook): at least one page, more only while
@@ -2396,7 +2581,7 @@ async function retrieveDataOnce(inputs, ctx) {
     asked.tab ? `tab: ${asked.tab.name} (by ${asked.tabBy})` : null, asked.tabTop && asked.tabTop.length ? `tabs: ${asked.tabTop.join(' | ')}` : null, `put first: ${signalFirst.size}`].filter(Boolean).join('; ') : 'not run (off, or no client)';
   // closest first; news with nothing in the search index (no score) just
   // after the close ones; news found by a rare word of its title first
-  const rank = (x) => (wordTitled.has(x.source_id) ? 10 : 0) + (actionTitled.has(x.source_id) ? 5 : 0) + (signalFirst.has(x.source_id) ? 2 : 0) + (x.score == null ? MIN_SEARCH_SCORE : x.score);
+  const rank = (x) => (numberFirst.get(x.source_id) || 0) + (wordTitled.has(x.source_id) ? 10 : 0) + (actionTitled.has(x.source_id) ? 5 : 0) + (signalFirst.has(x.source_id) ? 2 : 0) + (x.score == null ? MIN_SEARCH_SCORE : x.score);
   kept.sort((a, b) => rank(b) - rank(a));
   kept = onlyTogether(allNamesFirst(kept, inputs.companies), inputs, ctx, reasons, notes);
   kept = newestShare(kept, max, notes, rank, [inputs.query, ctx.understood && (ctx.understood.question_text || ctx.understood.question_typed),
@@ -2784,8 +2969,13 @@ function findingsOf(r) {
     const rows = o.rows.map((row) => ({
       text: `${row.point}: ${Object.entries(row.cells).map(([label, c]) => `${label}: ${c.text || 'no news'}`).join(' | ')}`,
       sources: [...new Set(Object.values(row.cells).flatMap((c) => c.sources))], kind: 'fact',
+      parts: Object.entries(row.cells).filter(([, c]) => c.text).map(([label, c]) => ({ label, text: c.text, sources: c.sources })),
     }));
-    return rows.concat((o.differences || []).map((d) => ({ text: `difference: ${d.text}`, sources: d.sources, kind: d.kind || 'interpretation' })));
+    // a difference: its news by side (the side whose cells use them)
+    const newsOfSide = new Map();
+    for (const row of o.rows) for (const [label, c] of Object.entries(row.cells)) newsOfSide.set(label, new Set([...(newsOfSide.get(label) || []), ...(c.sources || [])]));
+    return rows.concat((o.differences || []).map((d) => ({ text: `difference: ${d.text}`, sources: d.sources, kind: d.kind || 'interpretation',
+      parts: [...newsOfSide].map(([label, ids]) => ({ label, text: '', sources: (d.sources || []).filter((x) => ids.has(x)) })) })));
   }
   if (Array.isArray(o.groups)) {
     return o.groups.map((g) => ({ text: `group "${g.name}": ${g.sources.length} news items`, sources: g.sources, kind: 'fact' }));
@@ -2923,7 +3113,7 @@ function numbered(items, findings, letter = 'S') {
   const lines = [];
   const newsCount = items.filter(isNews).length;
   items.forEach((it, k) => { const code = `${letter}${k + 1}`; map.set(code, { sources: [it.source_id], kind: 'fact' }); lines.push(itemLine(code, it, newsCount)); });
-  (findings || []).forEach((f, k) => { const code = `F${k + 1}`; map.set(code, { sources: f.sources || [], kind: f.kind || 'fact' }); lines.push(`[${code}] earlier finding: ${cut(f.text, 400)}`); });
+  (findings || []).forEach((f, k) => { const code = `F${k + 1}`; map.set(code, { sources: f.sources || [], kind: f.kind || 'fact', ...(f.parts ? { parts: f.parts } : {}) }); lines.push(`[${code}] earlier finding: ${cut(f.text, 400)}`); });
   return { map, text: lines.join('\n') };
 }
 
@@ -3053,19 +3243,73 @@ const rawSources = (x) => (x ? (x.sources ?? x.source ?? x.items ?? x.ids ?? x.r
 // a removed point, kept as an example for the report (at most 3 per job)
 const example = (ctx, why, raw) => { if (ctx.job && ctx.job.removed_examples.length < 3) ctx.job.removed_examples.push(`${why}: ${cut(JSON.stringify(raw), 200)}`); };
 
+// 31 Dec (Sneha, "compare them" after JSW Dulux and Nerolac: "Kansai Nerolac
+// completed the Nerofix amalgamation ... [1][2][14][22][23]", where [1], [14] and
+// [22] are JSW news): a comparison row goes to the next job as ONE finding with
+// the news of every side, so a point about one side also got the other side's
+// news. The finding now knows whose news is whose (parts); a point keeps only the
+// news of the side(s) it is about. What the AI reads is not changed.
+// The names a text may use for each side: the whole name, the name without
+// Inc / Ltd, its first words, and a word only that side has that is not ordinary
+// English ("Nerolac" for Kansai Nerolac Paints).
+function sideNamesOf(labels) {
+  const wordsOf = (l) => companyCore(l).split(' ').filter(Boolean);
+  return new Map(labels.map((l) => {
+    const w = wordsOf(l);
+    const only = w.filter((x) => x.length >= 3 && !isCommonWord(x) && !labels.some((o) => o !== l && wordsOf(o).includes(x)));
+    const firstWords = w.slice(0, -1).map((_, k) => w.slice(0, k + 1).join(' ')).filter((x) => x.includes(' ') && !labels.some((o) => o !== l && ` ${wordsOf(o).join(' ')} `.includes(` ${x} `)));
+    return [l, [...new Set([plain(l), companyCore(l), ...firstWords, ...only])].filter((x) => x.length >= 2)];
+  }));
+}
+const amountsIn = (t) => (String(t || '').match(/(?<![A-Za-z\d.,])\d[\d,]*(?:\.\d+)?%?/g) || []).filter((x) => /[%.,]/.test(x) || Number(x) >= 10).map((x) => x.replace(/%$/, '').replace(/,/g, ''));
+/**
+ * The parts (sides) of a comparison row a text is about.
+ * One side named: that side. Both or none named: the sides whose text shares a
+ * word or a number with it, when at least one side clearly does; else all.
+ */
+function partsAbout(text, parts) {
+  const all = (parts || []).filter((p) => (p.sources || []).length);
+  if (all.length < 2) return all;
+  const names = sideNamesOf(all.map((p) => p.label));
+  const placeOf = (label) => { const p = standardPlace(label); return p && (PLACES[p] || REGION_MEMBERS[p]) ? p : null; };
+  const isNamed = (p) => names.get(p.label).some((x) => hasWords(text, x)) || Boolean(placeOf(p.label) && textNamesPlace(text, placeOf(p.label)));
+  const named = all.filter(isNamed);
+  if (named.length) return named.length < all.length ? named : all;
+  if (!all.every((p) => p.text)) return all;
+  const sideWords = new Set(all.flatMap((p) => plainWords(p.label)));
+  const words = new Set(plainWords(text).filter((w) => !sideWords.has(w)));
+  const nums = new Set(amountsIn(text));
+  const shared = all.map((p) => new Set(plainWords(p.text).filter((w) => words.has(w))).size + amountsIn(p.text).filter((x) => nums.has(x)).length);
+  return Math.max(...shared) >= 3 ? all.filter((_, k) => shared[k] > 0) : all;
+}
 // item codes the AI named -> real signal ids (side letter checked)
-function sourcesFrom(raw, n, reasons, letter = null) {
+// about (the point's text): "other" = the ids that only a side the point is not
+// about gave
+function sourcesFrom(raw, n, reasons, letter = null, about = null) {
   const codes = (Array.isArray(raw) ? raw : [raw]).flatMap((x) => String(x || '').toUpperCase().match(/[A-Z]\d+/g) || []);
   const ids = new Set();
+  const mine = new Set();
   let kind = 'fact';
   for (const code of new Set(codes)) {
     if (letter && code[0] !== letter && code[0] !== 'F') { count(reasons, 'used another side\'s news'); continue; }
     const hit = n.map.get(code);
     if (!hit) { count(reasons, 'named an item it was not given'); continue; }
-    hit.sources.forEach((s) => ids.add(s));
+    const about1 = about && hit.parts ? new Set(partsAbout(about, hit.parts).flatMap((p) => p.sources)) : null;
+    const ofASide = about1 && new Set(hit.parts.flatMap((p) => p.sources || []));
+    hit.sources.forEach((s) => { ids.add(s); if (!about1 || about1.has(s) || !ofASide.has(s)) mine.add(s); });
     kind = weaker(kind, hit.kind);
   }
-  return { ids: [...ids], kind };
+  return { ids: [...ids], kind, other: [...ids].filter((s) => !mine.has(s)) };
+}
+// the news of the other side taken off a point (never all of them, and never one
+// that alone holds a number the point writes)
+function withoutOtherSide(ids, other, texts, ctx, reasons) {
+  const drop = new Set(other || []);
+  let kept = ids.filter((id) => !drop.has(id));
+  if (!drop.size || !kept.length || kept.length === ids.length) return ids;
+  if (!numbersOk(texts, kept, ctx)) kept = ids.filter((id) => !drop.has(id) || texts.join(' ').match(/\d+(?:[.,]\d+)*%?/g).some((x) => !numbersOk([x], kept, ctx) && numbersOk([x], [id], ctx)));
+  if (kept.length < ids.length) count(reasons, 'news of the other side of the comparison taken off a point', ids.length - kept.length);
+  return kept;
 }
 
 // A number in a point must be in its sources (or the question). Counts
@@ -3184,11 +3428,12 @@ function makePoint(raw, n, ctx, reasons, { text, kind, extra = {}, letter = null
   if (!t) { count(reasons, 'empty point'); example(ctx, 'empty point', raw); return null; }
   // a point must say something: at least 2 words ("4" or "5" alone, 25 Nov)
   if ((t.match(/\p{L}{2,}/gu) || []).length < 2) { count(reasons, 'too short to mean anything'); example(ctx, 'too short', raw); return null; }
-  const s = sourcesFrom(rawSources(raw), n, reasons, letter);
+  const s = sourcesFrom(rawSources(raw), n, reasons, letter, t);
   if (!s.ids.length) { count(reasons, 'no source'); example(ctx, 'no source', raw); return null; }
   s.ids = sourcesAboutPoint(s.ids, [t, ...Object.values(extra).filter((v) => typeof v === 'string')], ctx, reasons);
   if (!s.ids.length) { count(reasons, 'cited many news items, none really about it'); example(ctx, 'many sources, none about it', raw); return null; }
   if (!numbersOk([t, ...Object.values(extra).filter((v) => typeof v === 'string')], s.ids, ctx)) { count(reasons, 'a number that is not in its sources'); example(ctx, 'number not in sources', raw); return null; }
+  s.ids = withoutOtherSide(s.ids, s.other, [t, ...Object.values(extra).filter((v) => typeof v === 'string')], ctx, reasons);
   return { text: t, kind: weaker(kind, s.kind), sources: s.ids, ...extra };
 }
 
@@ -4007,6 +4252,7 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
   // 3 Dec: an SEC company ranking ("top 10 airline companies") runs NEXT TO
   // the jobs, only with DR_SEC_SOURCES=on (off: null, nothing is loaded)
   const secRanking = startSecRanking(understood, ctx);
+  const reportRanking = startReportRanking(understood, ctx);
   ctx.secIndustry = startSecIndustry(understood, ctx);
 
   async function runOne(id) {
@@ -4094,6 +4340,16 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     if (got.ranking) secRankingOut = got.ranking;
     notes.push(...(got.notes || []));
   }
+  // the ranking from uploaded reports: its report pages become sources too
+  let reportRankingOut = null;
+  if (reportRanking && !secRankingOut) {
+    const got = await reportRanking;
+    if (got) {
+      for (const it of (got.hits || []).map(customToItem)) if (!ctx.sources.has(it.source_id)) ctx.sources.set(it.source_id, it);
+      if (got.ranking) reportRankingOut = { ...got.ranking, rows: got.ranking.rows.map((r) => ({ ...r, source_id: `custom:${r.piece_id}` })) };
+      notes.push(...(got.notes || []));
+    }
+  }
 
   const all = Object.values(results);
   const counts = {
@@ -4116,6 +4372,8 @@ async function runWorkflow(checked, workflow, understood, request, options = {})
     sources: Object.fromEntries(ctx.sources),
     // 3 Dec: only when an SEC ranking was made (else the result is as before)
     ...(secRankingOut ? { sec_ranking: secRankingOut } : {}),
+    // 31 Dec: only when a ranking from uploaded reports was made
+    ...(reportRankingOut ? { report_ranking: reportRankingOut } : {}),
   };
 }
 
@@ -4124,7 +4382,7 @@ module.exports = {
   wholeShortPeriod, SHORT_PERIOD_DAYS,
   companyInData, namesYearOf, newestDayInstead,
   runWorkflow, typoOfEnglishWord, actionWordsOf, namesWordsTogether, pickSignals, pickTab, tabDescriptions, signalsAsked, signalText, warmSignals, warmAllSignals, signalCache, factConflicts, useStore, useAi, usePrompts, useCustomSources, useSecSources, useIndustryCheck, industryAbsent, industryWordsOf, typedWithSlip, withIndustryCheck, typedForm, splitNameFor, foreignIndustries, itemsNamingIndustry, foreignOfStep, newsAboutIndustry, meaningNewsAbout, askAboutIndustry, compare, pickWithDocs, companiesInTurn, joinSameRows, secMaxFor, newsMaxFor, riskHeadingOf, sameAmountsAs, amountsOf, dropRoundedTwins, customToItem, applyFilters, toItem, visible, sameCompany, textNamesPlace, numbersOk, pickItems, salvageList, TABLES, plainWords, cutAtWord, squeezedRegex, fuzzyRegex, wordsInTitles, rareWordsOf, namesTogether,
-  newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames, newsCharsFor, numbered,
+  partsAbout, useReportRanking, newestShare, isCommonWord, endsInTable, searchTextOf, withoutCodes, itemLine, typedShortNames, newsCharsFor, numbered,
   // shared with Step 10 (generateAnswer.js): the same AI door, prompt reader and reply reader (and the same test fakes)
   callAiText: callAi, readPromptText: readPrompt, fillVars,
   readReplyText: (text) => { const o = strictReply(text); return o !== undefined ? o : readReply(text); },

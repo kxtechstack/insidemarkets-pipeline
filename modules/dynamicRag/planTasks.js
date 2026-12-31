@@ -155,6 +155,51 @@ const plainNeed = (text) => String(text).replace(/_+/g, ' ').replace(/\s+/g, ' '
  * @returns the parsed value, or undefined when it still cannot be read
  */
 function parseJsonLoose(text) {
+  const read = parseJsonTries(text);
+  if (read !== undefined) return read;
+  // 31 Dec (Sneha, "What happened in the paint industry between 1 and 15
+  // December 2026?": a good reply with real line breaks inside a text could not
+  // be read, so its detail paragraphs were lost): only when nothing above could
+  // read it, the line breaks (and then double quotes) INSIDE a text are written
+  // the JSON way and it is read once more. A reply that stops in the middle of a
+  // text stays unread (its last sentence is only half there)
+  const t = String(text);
+  for (const mended of [withTextBreaks(t), withTextBreaks(withTextQuotes(t))]) {
+    if (mended === t) continue;
+    const again = parseJsonTries(mended, false);
+    if (again !== undefined) return again;
+  }
+  return undefined;
+}
+// a real line break or tab inside a JSON text -> \n or a space
+function withTextBreaks(text) {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString && ch === '\\') { out += ch + (text[i + 1] === undefined ? '' : text[i + 1]); i += 1; continue; }
+    if (ch === '"') inString = !inString;
+    if (inString && ch < ' ') { out += ch === '\n' ? '\\n' : ch === '\r' ? '' : ' '; continue; }
+    out += ch;
+  }
+  return out;
+}
+// a double quote inside a JSON text ("the "big" one"): a quote ends the text only
+// when what follows is what JSON allows there (: } ] the end, or a comma and the
+// next value); any other quote belongs to the text
+function withTextQuotes(text) {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString && ch === '\\') { out += ch + (text[i + 1] === undefined ? '' : text[i + 1]); i += 1; continue; }
+    if (ch !== '"') { out += ch; continue; }
+    if (!inString) { inString = true; out += ch; continue; }
+    if (/^\s*(?:$|[:}\]]|,\s*(?:$|["{[\d-]|(?:true|false|null)\b))/.test(text.slice(i + 1, i + 40))) { inString = false; out += ch; } else out += '\\"';
+  }
+  return out;
+}
+function parseJsonTries(text, closeText = true) {
   // also: a comma missing between two items ("} {" or "\"a\" \"b\"")
   const commas = (t) => t.replace(/}\s*{/g, '},{').replace(/"\s*\n\s*"/g, '",\n"');
   // an apostrophe written the wrong way inside a word: "men\'s" (not a JSON
@@ -180,7 +225,7 @@ function parseJsonLoose(text) {
     }
   }
   // a reply cut short or missing its last brackets: add the missing ones
-  for (const t of base) tries.push(t + missingClosers(t));
+  for (const t of base) { const end = missingClosers(t); if (closeText || end[0] !== '"') tries.push(t + end); }
   for (const t of tries) {
     try { return JSON.parse(t); } catch (err) { /* try the next one */ }
   }

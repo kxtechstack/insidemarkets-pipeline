@@ -238,13 +238,14 @@ function companiesByWord(typed, companies, isCommon, placeWords = []) {
 // "explain point 2" -> "Tell me more about <the text of Summary 2>": the
 // typed number 2 may go only when the full question holds most (60%) of the
 // longer words of a part numbered 2.
+// (31 Dec: also in another form: "completing" covers "completed")
 const coversPart = (question) => {
-  const inQ = new Set(wordsOf(question).map(base));
+  const inQ = new Set(wordsOf(question).map(stem));
   return (p) => {
     // words of 4+ letters, numbers left out: the question may describe the
     // point without copying its figures and dates
     const ws = [...new Set(wordsOf(p.main || p.text).filter((w) => w.length >= 4 && !/\d/.test(w)))];
-    return ws.length > 0 && ws.filter((w) => inQ.has(base(w))).length / ws.length >= 0.6;
+    return ws.length > 0 && ws.filter((w) => inQ.has(stem(w))).length / ws.length >= 0.6;
   };
 };
 function pointNumbersCovered(typed, question, parts) {
@@ -510,7 +511,13 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   // itself "the answer" (11 Dec VPS: "make it shorter" after "where is
   // point 3 from?" shortened the sources reply)
   const latest = [...turns].reverse().find((t) => t.answer && !(t.state && t.state.about_answer)) || turns[turns.length - 1];
-  const parts = latest.answer ? answerParts.partsOf(latest.answer) : [];
+  // 31 Dec (Sneha: "give me in 3 points", then "explain point 2" explained point 2
+  // of the long answer): the points the user sees are those of the newest short
+  // version of that answer, when there is one after it
+  const isShort = (t) => t.answer && t.state && t.state.about_answer === 'reword';
+  const short = [...turns.slice(turns.indexOf(latest))].reverse().filter(isShort).map((t) => ({ answer: answerParts.shortAnswerParts(t.answer), text: t.text })).find((t) => t.answer) || null;
+  const shown = short || latest;
+  const parts = shown.answer ? answerParts.partsOf(shown.answer) : [];
   let reply;
   try {
     reply = await askAI([{ role: 'system', content: prompt }, { role: 'user', content: userMessage(turns, typed, namesFound, parts) }]);
@@ -533,11 +540,15 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
     const found = answerParts.findParts(parts, { keys: ai.parts, numbers: [typed, ai.number] });
     if (!found.length) return { status: 'unclear', question: typed, message: FOLLOW_UP_TEXT.source_not_found, why: 'asked where something of the answer is from, but it is not in the answer', kept: [], changed: [], ...used };
     return { status: 'about_answer', kind: 'source', question: typed, why: `the sources of ${found.map((p) => p.key).join(', ')} of the answer above`,
-      answer: answerParts.sourceAnswer(latest.answer, found), before_state: before, kept: [], changed: [], ...used };
+      // (a short version has only its points: "Point 1", not "Summary 1")
+      answer: answerParts.sourceAnswer(latest.answer, short ? found.map((p) => ({ ...p, key: p.key.replace(/^Summary /, 'Point ') })) : found), before_state: before, kept: [], changed: [], ...used };
   }
   if (ai.kind === 'reword' && parts.length) {
     const askReword = deps.askReword || ((messages) => require('../llmClient').callLLM(messages, { temperature: 0, max_tokens: 1500, timeout: FOLLOW_UP_TIMEOUT_MS, maxRetries: 2 }));
-    const r = await answerParts.rewordAnswer(latest.answer, latest.text, typed, { getPrompt, askReword, isCommon });
+    // ("make it shorter" twice: the short version is made shorter; points, a table
+    // or simple words are made from the whole answer)
+    const from = short && answerParts.onlyShorter(typed) ? short : latest;
+    const r = await answerParts.rewordAnswer(from.answer, from.text, typed, { getPrompt, askReword, isCommon });
     if (r.unchanged) return { status: 'stand_alone', question: typed, why: r.why, kept: [], changed: [], ...used, attempts: 2 };
     return { status: 'about_answer', kind: 'reword', question: typed, why: r.why, answer: r.answer, before_state: before, kept: [], changed: [], ...used, attempts: 1 + r.attempts };
   }
@@ -567,7 +578,8 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   // question really covers the point with that number ("2" of "point 2"),
   // never otherwise ("only last 3 months" keeps its 3).
   const more = ai.kind === 'more' && parts.length > 0;
-  const allowed = parts.length ? `${allowedText(turns, namesFound)} ${parts.map((p) => p.text).join(' ')}` : allowedText(turns, namesFound);
+  const longParts = short && latest.answer ? answerParts.partsOf(latest.answer) : [];
+  const allowed = parts.length ? `${allowedText(turns, namesFound)} ${[...parts, ...longParts].map((p) => p.text).join(' ')}` : allowedText(turns, namesFound);
   const droppable = [...pointNumbersCovered(typed, ai.question, parts), ...countOfNamesCovered(typed, ai.question, turns)];
   const check = checkRewrite(typed, ai.question, allowed, droppable, { older: notCarriedText(turns), isCommon });
   if (!check.ok) return asTyped('as_typed', `the full question was refused (${check.problems.join('; ')}): "${cut(ai.question, 200)}"`, used);
@@ -640,6 +652,8 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
           dates_left_out: again.time_expressions.filter((t) => !kept.includes(t)).map((t) => t.text) };
       }
     }
+    // (Step 7: a point is explained, never turned into a comparison)
+    if (follow.kind === 'more' && again) again = { ...again, about_a_point: true };
     return { asked: full, cleaned: again, follow };
   } catch (err) {
     // Step 2 failed on the full question: the message as typed (recorded)

@@ -111,6 +111,9 @@ module.exports = {
   DOC_CHART_DOC_CHARS: 12000,        // document text the AI reads (all documents together)
   DOC_CHART_TIMEOUT_MS: 30000,
   DOC_CHART_MAX_TOKENS: 900,
+  // 31 Dec: the ranking of companies from their uploaded reports (reportNumbers.js)
+  // may take this long next to the searches, its AI call included
+  REPORT_RANK_TIMEOUT_MS: 40000,
   // Items looked at per area (tab), newest important first; items of the
   // last STARTER_DAYS days come first
   STARTER_ITEMS_PER_AREA: 6,
@@ -307,6 +310,9 @@ module.exports = {
     // that is not the client's own, with news found about it
     outside_industry: '{industry} is outside your {own} industry, so this answer uses only our intelligence that is about it.',
     outside_industry_plain: '{industry} is outside your industry, so this answer uses only our intelligence that is about it.',
+    // 31 Dec: companies ranked by the full-year number in their uploaded reports (reportNumbers.js)
+    report_ranking_summary: 'By full-year {word}, the {first} in our intelligence are {list}.',
+    report_ranking_confidence: 'Good evidence: the numbers come from the annual reports of the companies.',
     list_intro: 'Here are the {n} items from our intelligence that match the question, with their sources.',
     list_intro_one: 'Here is the 1 item from our intelligence that matches the question, with its source.',
     // the AI points did not pass the checks, but news naming the company was found
@@ -346,6 +352,8 @@ module.exports = {
     confidence: {
       good: 'Good evidence: several sources support the main points.',
       some: 'Some evidence: the answer rests on a few sources, so read it with care.',
+      // 31 Dec: the answer itself says our intelligence does not have what was asked
+      partly: 'Some evidence: our intelligence answers only a part of this question.',
       not_enough: 'Not enough evidence in our intelligence to answer this.',
     },
   },

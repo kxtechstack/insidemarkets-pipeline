@@ -65,6 +65,40 @@ function partsOf(answer) {
   return parts.filter((p) => p.text);
 }
 
+/**
+ * 31 Dec (Sneha: "give me in 3 points", then "explain point 2" explained point 2
+ * of the LONG answer before it, not the point 2 on her screen): a reworded reply
+ * (shorter, points, a table) has only its text, so its points, table rows or
+ * sentences are read from it, numbered as the user sees them.
+ * @returns an answer with sections (partsOf numbers them), or null when it is
+ * not a short version (rewording failed: the answer as it was is shown there)
+ */
+function shortAnswerParts(answer) {
+  const text = String((answer && answer.summary) || '').trim();
+  if (!text || text.startsWith(FOLLOW_UP_TEXT.reword_failed)) return null;
+  const bare = (t) => String(t).replace(/\s*\[\d+\]/g, '').replace(/\*\*/g, '').replace(/\s+([.,;:])/g, '$1').trim();
+  const point = (t) => ({ text: bare(t), sources: [...new Set(citesIn(t))] });
+  const intro = [];
+  const items = [];
+  const table = [];
+  for (const line of text.split('\n')) {
+    if (/^\s*\|/.test(line)) { table.push(line); continue; }
+    const item = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(\S.*)$/);
+    if (item) items.push(item[1]);
+    else if (line.trim() && items.length && !/^\s*#/.test(line)) items[items.length - 1] += ` ${line.trim()}`;
+    else if (!items.length && !table.length) intro.push(line);
+  }
+  const cellsOf = (line) => line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  const rows = table.filter((l) => !/^[\s|:-]+$/.test(l)).map(cellsOf);
+  const sections = [];
+  let summary = intro.join('\n').trim();
+  if (rows.length > 1) sections.push({ title: 'Comparison', kind: 'table', sides: rows[0].slice(1), rows: rows.slice(1).map((r) => ({ point: bare(r[0]), cells: r.slice(1).map(point) })), differences: [] });
+  if (items.length) sections.unshift({ title: 'Summary', kind: 'points', points: items.map(point) });
+  // plain sentences ("in 2 lines"): each sentence is a point
+  if (!sections.length) { sections.push({ title: 'Summary', kind: 'points', points: sentencesIn(text).map(point) }); summary = ''; }
+  return { ...answer, summary, sections };
+}
+
 /** The parts as the AI is shown them (short). */
 function partsText(parts) {
   return parts.slice(0, FOLLOW_UP_PARTS_MAX).map((p) => `- ${p.key}: ${cut(p.text, FOLLOW_UP_PART_CHARS)}`).join('\n');
@@ -140,8 +174,15 @@ function checkReword(original, reworded, typed, isCommon) {
   const newNumbers = [...new Set(numbersIn(bare(out)).filter((n) => !known.has(n)))];
   if (newNumbers.length) problems.push(`numbers the answer does not have: ${newNumbers.join(', ')}`);
   // names: an uncommon word must be in the answer or typed
+  // 31 Dec ("make it shorter" was refused for "raises", "grows", "expands",
+  // "integrates"): another form of a word of the answer or of an ordinary English
+  // word is not a new name
   const words = new Set([...plain(original).split(' '), ...plain(typed).split(' ')]);
-  const newNames = [...new Set(plain(bare(out)).split(' ').filter((w) => w && /\p{L}/u.test(w) && !words.has(w) && !isCommon(w)))];
+  const starts = new Set([...words].filter((w) => w.length >= 6).map((w) => w.slice(0, 6)));
+  const forms = (w) => [w.replace(/ies$/, 'y'), w.replace(/s$/, ''), w.replace(/es$/, ''), w.replace(/d$/, ''), w.replace(/ed$/, ''), w.replace(/ing$/, ''), w.replace(/ing$/, 'e'), w.replace(/(.)\1(?:ed|ing)$/, '$1')]
+    .filter((x) => x !== w && x.length >= 3);
+  const isKnown = (w) => words.has(w) || isCommon(w) || forms(w).some((x) => words.has(x) || isCommon(x)) || (w.length >= 6 && starts.has(w.slice(0, 6)));
+  const newNames = [...new Set(plain(bare(out)).split(' ').filter((w) => w && /\p{L}/u.test(w) && !isKnown(w)))];
   if (newNames.length) problems.push(`names or words the answer does not have: ${newNames.slice(0, 10).join(', ')}`);
   // 11 Dec (Sneha: "make it shorter should give short for the entire answer,
   // not just the top paragraph"): an answer with sections reworded into its
@@ -189,6 +230,8 @@ function lengthAsked(typed, original) {
   if (count >= 1 && count <= 15) return { count, lines: /^(line|sentence)/.test(m[2]), maxWords: Math.min(half, Math.max(60, count * WORDS_PER_POINT)) };
   return SHORT_ASKED.test(t) ? { count: 0, lines: false, maxWords: half } : null;
 }
+/** Only "shorter" is asked (no number of points or lines, no table). */
+const onlyShorter = (typed) => { const t = plain(typed); return SHORT_ASKED.test(t) && !COUNT_ASKED.test(t); };
 function lengthProblems(text, asked) {
   const problems = [];
   const n = wordCount(text);
@@ -310,6 +353,6 @@ async function rewordAnswer(answer, savedText, typed, deps) {
 }
 
 module.exports = {
-  partsOf, partsText, findParts, sourceAnswer, rewordAnswer, checkReword, answerWithoutSources, numbersIn, lengthAsked, lengthProblems, shortByCode, wordCount,
+  shortAnswerParts, onlyShorter, partsOf, partsText, findParts, sourceAnswer, rewordAnswer, checkReword, answerWithoutSources, numbersIn, lengthAsked, lengthProblems, shortByCode, wordCount,
   rewordTimeout: FOLLOW_UP_TIMEOUT_MS,
 };
