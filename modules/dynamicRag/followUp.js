@@ -49,6 +49,7 @@ const {
   FOLLOW_UP_UNCLEAR_MESSAGE, MAX_QUESTION_CHARS, FOLLOW_UP_TEXT,
 } = require('./chatConfig');
 const answerParts = require('./followUpAnswer');
+const { standardPlace, isCountry } = require('../placeNames');
 
 // ── The table (tests give a fake store) ──────────────────────────────────
 let supabase = null;
@@ -362,6 +363,107 @@ const notCarriedText = (turns) => {
   return [...turns.filter((t) => !ctx.includes(t)).flatMap(turnText), ...turns.filter((t) => !answered(t)).map((t) => t.reply)].filter(Boolean).join(' ');
 };
 
+// ── Only the company (or the place) changes ──────────────────────────────
+// 31 Dec (Sneha: "What is JSW Dulux doing?", "why?", "what about Nerolac" ->
+// "Why is Kansai Nerolac pushing hard to scale after the Akzo Nobel India
+// acquisition ... while integrating with JSW Paints?"): "why?" was written as a
+// full question with the facts of the JSW answer (right), but then the next
+// message took over those facts for another company (wrong: they are JSW's).
+// When a message only names another company or place, and the question before
+// it was filled with the facts of an answer, the question the user really
+// typed ("What is JSW Dulux doing?") is asked for the new name.
+const contentWords = (t) => wordsOf(t).filter((w) => !POINTING_WORDS.has(w) && !JOINING_WORDS.has(w) && !QUESTION_WORDS.has(w));
+const questionOf = (t) => (t.state && t.state.question) || t.typed;
+const FILLED_FROM = 3;   // this many content words from nowhere but the answer = filled with its facts
+// The latest question made of the user's own words -> { question, turn }, or
+// null. A follow-up ("and Kansai?") is the user's own; one filled with the
+// facts of the answer before it ("why?") is not, then the one before counts.
+function ownQuestion(turns) {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (!answered(t) || (t.state && t.state.about_answer)) continue;
+    const q = questionOf(t);
+    if (plain(q) === plain(t.typed)) return { question: q, turn: t };
+    const before = ownQuestion(turns.slice(0, i));
+    const known = new Set([t.typed, before ? before.question : '', ...namesOfTurns(turns.slice(0, i + 1))].flatMap(contentWords).map(stem));
+    if (contentWords(q).filter((w) => !known.has(stem(w))).length < FILLED_FROM) return { question: q, turn: t };
+    return before;
+  }
+  return null;
+}
+// the longest run of words of one of the names in the text ("Berger" of "Berger
+// Paints India"), with at least one word that is not ordinary English
+function runOfName(text, name, isCommon) {
+  const inName = new Set(wordsOf(name));
+  let best = null;
+  const tokens = [...String(text).matchAll(/[\p{L}\p{N}&]+/gu)];
+  for (let i = 0; i < tokens.length; i++) {
+    let j = i;
+    while (j < tokens.length && inName.has(plain(tokens[j][0]))) j++;
+    const run = tokens.slice(i, j);
+    if (run.length && run.some((x) => !isCommon(plain(x[0]))) && (!best || run.length > best.length)) best = run;
+  }
+  return best ? { from: best[0].index, to: best[best.length - 1].index + best[best.length - 1][0].length } : null;
+}
+function runOfPlace(text, place) {
+  const tokens = [...String(text).matchAll(/[\p{L}\p{N}.&-]+/gu)];
+  for (let n = 4; n >= 1; n--) {
+    for (let i = 0; i + n <= tokens.length; i++) {
+      const last = tokens[i + n - 1];
+      const piece = text.slice(tokens[i].index, last.index + last[0].length);
+      if (piece === 'us' || piece.length < 2) continue;
+      if (standardPlace(piece) === place) return { from: tokens[i].index, to: last.index + last[0].length };
+    }
+  }
+  return null;
+}
+/**
+ * The question for the new name, or null (then the AI's question is used, as before).
+ * @param newNames { companies: [names found in the message], places: [standard names] }
+ */
+function sameQuestionForNewName(typed, aiQuestion, turns, newNames, isCommon) {
+  const latest = [...turns].reverse().find((t) => answered(t) && !(t.state && t.state.about_answer));
+  const own = latest && ownQuestion(turns);
+  if (!own || own.turn === latest) return null;                       // not filled with facts: as before
+  const left = (words) => contentWords(typed).filter((w) => !words.has(w));
+  const companies = newNames.companies || [];
+  const places = newNames.places || [];
+  let company = companies.length === 1 && !left(new Set(wordsOf(companies[0]))).length ? companies[0] : null;
+  // a company that is not on the client's list ("what about Sherwin-Williams"):
+  // the typed words, as the AI's question writes them as a name
+  if (!company && !companies.length && !places.length && contentWords(typed).length) {
+    const run = runOfName(String(aiQuestion), contentWords(typed).join(' '), isCommon);
+    const name = run ? String(aiQuestion).slice(run.from, run.to) : '';
+    if (/^\p{Lu}/u.test(name) && !left(new Set(wordsOf(name))).length) company = name;
+  }
+  const isCompany = Boolean(company);
+  const isPlace = !isCompany && !companies.length && places.length === 1 && standardPlace(contentWords(typed).join(' ')) === places[0];
+  if (!isCompany && !isPlace) return null;
+  // "explain point 2" then "what about Berger": the point's subject is meant
+  // ("raising prices"), so the AI's question stays, unless it carries another
+  // company's name over
+  const aboutAPart = wordsOf(latest.typed).some((w) => /^(point|points|part|row|item|line|explain|elaborate|expand|detail|details|more)$/.test(w));
+  // names carried over: a word of an earlier turn's company, or a word written
+  // as a name (a capital, 4+ letters, not ordinary English, not a place)
+  const fine = new Set([typed, own.question, company || '', ...places].flatMap(wordsOf));
+  const oldNames = new Set(turns.flatMap((t) => (t.state && t.state.companies) || []).flatMap(wordsOf).filter((w) => !isCommon(w) && !isCommon(base(w))));
+  const carried = [...String(aiQuestion).matchAll(/[\p{L}\p{N}]+/gu)].slice(1).map((m) => m[0]).filter((x) => {
+    const w = plain(x);
+    if (!w || fine.has(w) || isNumber(w)) return false;
+    return oldNames.has(w) || (/^\p{Lu}/u.test(x) && w.length >= 4 && !isCommon(w) && !isCommon(base(w)) && !isCountry(standardPlace(x)));
+  });
+  if (!carried.length && (aboutAPart || contentWords(latest.typed).length)) return null;
+  const q = own.question;
+  if (isCompany) {
+    const runs = [...new Set((own.turn.state && own.turn.state.companies) || [])].filter((c) => plain(c) !== plain(company))
+      .map((c) => runOfName(q, c, isCommon)).filter(Boolean);
+    if (runs.length !== 1) return null;
+    return `${q.slice(0, runs[0].from)}${company}${q.slice(runs[0].to)}`;
+  }
+  const old = [...new Set((own.turn.state && own.turn.state.places) || [])].filter((p) => p !== places[0]).map((p) => runOfPlace(q, p)).filter(Boolean);
+  return old.length === 1 ? `${q.slice(0, old[0].from)}${places[0]}${q.slice(old[0].to)}` : null;
+}
+
 // ── Step 4 main ──────────────────────────────────────────────────────────
 /**
  * @param request  what Step 1 returned
@@ -450,6 +552,15 @@ async function resolveFollowUp(request, cleaned, deps = {}) {
   if (ai.kind !== 'more' && standsAlone(typed)) {
     return { status: 'stand_alone', question: typed, why: `a whole question on its own: not joined to the one before ("${cut(ai.question, 160)}" not used)`, kept: [], changed: [], ...used };
   }
+  // 31 Dec: only another company or place is named, after a question filled
+  // with the facts of an answer ("why?"): the question typed before that, for
+  // the new name (code, no extra AI call)
+  if (ai.kind !== 'more') {
+    const swapped = sameQuestionForNewName(typed, ai.question, turns, { companies: namesFound, places: (cleaned && cleaned.places_named) || [] }, isCommon);
+    if (swapped) {
+      return { status: 'follow_up', question: swapped, why: `only the name changed: the question typed before, for the new name ("${cut(ai.question, 160)}" carried facts of the other answer)`, kept: [], changed: ai.changed, ...used };
+    }
+  }
   // The latest answer's points are part of the latest turn: their words may
   // always be used (11 Dec VPS: "explain point 2" was refused when the AI
   // did not label it "more"). A typed number may go only when the full
@@ -537,7 +648,7 @@ async function followUpStep({ on, request, cleaned, preprocess, deps }) {
 }
 
 module.exports = {
-  standsAlone, namesSomething,
+  standsAlone, namesSomething, ownQuestion, sameQuestionForNewName,
   followUpStep, resolveFollowUp, turnState, useFollowUpStore,
   // parts, exported for the test file
   checkRewrite, readAiReply, turnsFrom, userMessage, companiesByWord, pointNumbersCovered, pinnedSourcesOf, POINTING_WORDS,

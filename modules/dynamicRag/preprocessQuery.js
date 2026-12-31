@@ -769,18 +769,66 @@ function fixSpelling(text, protectedNames = []) {
 // words. Spelling is fixed ONCE, here in Step 2, on the user's question.
 // Later steps reuse this function only to find date words in the AI's text,
 // and must not "fix" names in it ("Lancme" must not become "Lance").
+// 31 Dec (Sneha, "wat r asian pants competiters doin in south india" -> "Our
+// intelligence does not cover Asian pants yet"): "pants" is a real word, so the
+// spelling fix leaves it. Two or more words side by side that are a company name
+// of the client (its own or a competitor's), all exactly right but ONE that is a
+// single letter off, are that name. Not a plural or singular ("asian paint
+// market" is a market), not when the first letter differs, and never a word the
+// client's own news writes that way (preprocessQuery looks it up, as for every
+// spelling fix).
+function fixNameSlips(text, names) {
+  const fixed = [];
+  const keep = new Set((names || []).map(plainLower).filter((n) => /^[a-z]+$/.test(n)));   // one word = never changed
+  const wanted = new Map();
+  for (const n of names || []) {
+    const ws = String(n).split(/[^\p{L}\p{N}&]+/u).filter(Boolean);
+    for (let k = 2; k <= Math.min(ws.length, 4); k++) wanted.set(ws.slice(0, k).map(plainLower).join(' '), ws.slice(0, k));
+  }
+  if (!wanted.size) return { text, fixed };
+  const parts = String(text).split(/(\s+)/);
+  const at = parts.map((x, i) => i).filter((i) => parts[i].trim());
+  const core = (i) => plainLower(parts[i]).replace(/^[^a-z0-9]+|(?:['’]s)?[^a-z0-9]*$/g, '');
+  const plural = (a, b) => a === `${b}s` || b === `${a}s` || a === `${b}es` || b === `${a}es`;
+  for (let s = 0; s < at.length; s++) {
+    for (const [name, ws] of wanted) {
+      const nw = name.split(' ');
+      const idx = at.slice(s, s + nw.length);
+      if (idx.length < nw.length) continue;
+      const typed = idx.map(core);
+      if (wanted.has(typed.join(' '))) continue;                     // written right already
+      const off = typed.map((t, j) => (t === nw[j] ? -1 : j)).filter((j) => j >= 0);
+      if (off.length !== 1) continue;
+      const j = off[0];
+      const a = typed[j]; const b = nw[j];
+      if (a.length < 4 || b.length < 4 || a[0] !== b[0] || keep.has(a) || plural(a, b) || slips(a, b) !== 1) continue;
+      // the right words must be able to name a company: "band of ..." is not "Bank of ..."
+      if (!nw.some((w, m) => m !== j && (w.length >= 4 || (w.length === 3 && !isEnglishWord(w))))) continue;
+      idx.forEach((i, m) => { parts[i] = parts[i].replace(/[\p{L}\p{N}&]+/u, ws[m]); });
+      fixed.push({ typed: typed.join(' '), name: ws.join(' '), word: `${a} -> ${ws[j]}` });
+      break;
+    }
+  }
+  return { text: parts.join(''), fixed };
+}
+
 function preprocessText(originalQuery, terms = [], protectedNames = [], options = {}) {
   const fixWords = options.fixWords !== false;
   const tidied = cleanText(originalQuery);
   const swapped = applyTerms(tidied, terms);
   const termSwaps = [...swapped.corrections];   // word-list swaps only (KSA -> Saudi Arabia)
   const spellingFixed = [];                     // spelling and date-word fixes
+  let namesFixed = [];                          // company names typed with one slip
   // obvious typos, after the word list (a word-list term is never "fixed")
   if (fixWords) {
     // names from the word list are protected (KSA, Saudi Arabia); its
     // ordinary words are not ("opps" -> "opportunities" must not stop
     // "opportunites" from being fixed)
     const nameTerms = (terms || []).filter((t) => t.kind === 'alias' || t.entity_type);
+    const named = fixNameSlips(swapped.text, protectedNames);
+    swapped.text = named.text;
+    namesFixed = named.fixed;
+    for (const f of namesFixed) { swapped.corrections.push(f.word); spellingFixed.push(f.word); }
     const spelling = fixSpelling(swapped.text, [...protectedNames, ...nameTerms.flatMap((t) => [t.term, t.replace_with])]);
     swapped.text = spelling.text;
     for (const c of spelling.corrections) if (!swapped.corrections.includes(c)) swapped.corrections.push(c);
@@ -805,6 +853,7 @@ function preprocessText(originalQuery, terms = [], protectedNames = [], options 
     corrections_applied: swapped.corrections,  // everything changed (word list + spelling)
     terms_swapped: termSwaps,                   // word-list swaps only
     spelling_fixed: spellingFixed,              // spelling fixes only
+    ...(namesFixed.length ? { names_fixed: namesFixed.map(({ typed, name }) => ({ typed, name })) } : {}),   // "asian pants" = Asian Paints
   };
 }
 
@@ -1038,6 +1087,7 @@ module.exports = {
   isEnglishWord,
   preprocessQuery,
   preprocessText,
+  fixNameSlips,
   companiesNamed,
   // 11 Dec: Step 4 (followUp.js) reads the client's company list (cached)
   loadClient,

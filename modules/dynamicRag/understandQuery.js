@@ -1055,7 +1055,7 @@ function placesNamedInText(text) {
 // A place that the question ALSO names outside the "except" part ("UAE
 // trends except Dubai": Dubai is stored as UAE) cannot be left out — the
 // news is stored by country — so it is recorded, not used.
-function readExclusions(question, companyList, checkCapitals) {
+function readExclusions(question, companyList, checkCapitals, saidCompanies = []) {
   const items = excludedItems(question);
   const outside = items.reduce((t, x) => t.slice(0, x.start) + ' '.repeat(Math.max(0, x.end - x.start)) + t.slice(x.end), String(question || ''));
   const named = placesNamedInText(outside);
@@ -1067,13 +1067,21 @@ function readExclusions(question, companyList, checkCapitals) {
     if (isDate && !it.weak) { add(result.dates, it.text); continue; }
     const placeHere = placesNamedInText(it.text);
     const p = placeKind(it.text);
-    const std = p.kind === 'place' && p.known ? p.standard : (placeHere.size === 1 ? [...placeHere][0] : null);
+    // 31 Dec (Sneha, "What are our competitors doing, other than Berger Paints
+    // India?" was answered ONLY about Berger): "India" in the name was read as
+    // the place to leave out, so India was left out and Berger was looked for.
+    // A company of the client's list, or one Step 5 names with these same words,
+    // is that company, never the place in its name ("except India" is the place)
+    const isPlace = p.kind === 'place' && p.known;
+    const listed = matchCompany(it.text, companyList);
+    const said = !isPlace && !listed && saidCompanies.some((c) => sameName(c, it.text));
+    const std = isPlace ? p.standard : (!listed && !said && placeHere.size === 1 ? [...placeHere][0] : null);
+    if (said) { add(result.companies, it.text); continue; }
     if (std) {
       if (named.has(std)) { add(result.not_used, `${it.text} (stored as ${std}, which the question also asks for)`); continue; }
       add(result.places, std);
       continue;
     }
-    const listed = matchCompany(it.text, companyList);
     if (listed && listed.type !== 'own_company') { add(result.companies, listed.name); continue; }
     const capital = checkCapitals ? typedWithCapital(it.text, question) : /\p{Lu}/u.test(it.text);
     if (capital) { add(result.companies, it.text); continue; }
@@ -1151,6 +1159,19 @@ function checkForm(form, question, names, typed = {}) {
     return keep ? [rest] : [];
   });
 
+  // 31 Dec ("asian pants" = Asian Paints, Step 2 names_fixed): the AI also
+  // sees the question as typed, so "asian pants" as a product, topic or
+  // industry is that company, already in the fixed question
+  if ((typed.namesFixed || []).length) {
+    form = { ...form };
+    for (const field of ['products', 'topics', 'industries']) {
+      form[field] = (form[field] || []).filter((item) => {
+        const f = typed.namesFixed.find((x) => sameName(x.typed, item) || sameName(x.name, item));
+        if (f) removed.push({ field, value: item, why: `typed with a slip: it is the company "${f.name}"` });
+        return !f;
+      });
+    }
+  }
   const askedCompanies = withoutDates('companies', keepIfAsked('companies'));
   const askedPlaces = withoutDates('places', keepIfAsked('places'));
   const movedToTopics = [];
@@ -1264,11 +1285,21 @@ function checkForm(form, question, names, typed = {}) {
   // "we / our / my / I" in an English question = about the client's own
   // business, even if the AI missed it.
   const ownWords = /\b(we|us|our|ours|my|mine|i)\b/i.test(String(question).replace(/\bI\.?\s?e\b/gi, ''));
+  const ex = skipChecks ? { places: [], companies: [], dates: [], other: [], not_used: [] }
+    : readExclusions(question, companyList, true, form.companies || []);
+  const isLeftOut = (c) => {
+    const n = (c.matched && c.matched.name) || c.name;
+    return ex.companies.some((x) => sameName(x, n) || sameName(x, c.name) || (c.matched && matchCompany(x, companyList) && matchCompany(x, companyList).name === c.matched.name));
+  };
+  // 31 Dec ("our competitors, other than Berger"): a company named only to
+  // leave it out is not a company asked about, so "competitors" still means
+  // all of the client's (without that one)
+  const companiesAsked = companiesOut.filter((c) => !isLeftOut(c));
   // "competitors" / "rivals" with no company named = the client's own
   // competitors ("Competitor activity since March"). With a company named
   // ("Nike's competitors") it is about that company instead.
   // ("How is <our company> doing against competitors?" = our own competitors too)
-  const onlyOwnNamed = companiesOut.length > 0 && companiesOut.every((c) => c.matched && c.matched.type === 'own_company');
+  const onlyOwnNamed = companiesAsked.length > 0 && companiesAsked.every((c) => c.matched && c.matched.type === 'own_company');
   // "competitors of nikee" / "rivals of Nike": the competitors of SOMEONE
   // ELSE, even when the AI did not keep that name as a company (20 Nov: the
   // searches were filtered to the client's competitor list). Only "of" + a
@@ -1284,7 +1315,7 @@ function checkForm(form, question, names, typed = {}) {
   }
   const ownCompetitors = !competitorsOfOther && (rivalsByName ||
     // ("the competition" = our competitors; "compare on demand and competition" = a topic)
-    (/\b(competitors?|rivals?|the competition)\b/i.test(String(question)) && (companiesOut.length === 0 || onlyOwnNamed)));
+    (/\b(competitors?|rivals?|the competition)\b/i.test(String(question)) && (companiesAsked.length === 0 || onlyOwnNamed)));
   const topics = withoutDates('topics');
   for (const t of movedToTopics) if (!topics.some((x) => x.toLowerCase() === t.toLowerCase())) topics.push(t);
   // a place hiding in a topic ("Korean market"), when the user really wrote it
@@ -1301,8 +1332,6 @@ function checkForm(form, question, names, typed = {}) {
   // What the user LEFT OUT never stays in places / companies / topics,
   // also when the AI put it there or a listed name was found in the
   // question ("all competitors except Lancôme").
-  const ex = skipChecks ? { places: [], companies: [], dates: [], other: [], not_used: [] }
-    : readExclusions(question, companyList, true);
   let placesKept = places;
   let companiesKept = companiesOut;
   let topicsKept = topics;
@@ -1314,7 +1343,7 @@ function checkForm(form, question, names, typed = {}) {
     });
     companiesKept = companiesOut.filter((c) => {
       const n = (c.matched && c.matched.name) || c.name;
-      if (!ex.companies.some((x) => sameName(x, n) || sameName(x, c.name) || (c.matched && matchCompany(x, companyList) && matchCompany(x, companyList).name === c.matched.name))) return true;
+      if (!isLeftOut(c)) return true;
       removed.push({ field: 'companies', value: n, why: 'the user left it out ("except" / "not"): excluded' });
       return false;
     });
@@ -1360,7 +1389,10 @@ function addMarketPlayers(checked, removed, question, names, companyList, skipCh
   if (skipChecks || !industry || hasSomethingToWorkOn(checked)) return;
   const word = plainWords(question).find((w) => PLAYER_WORDS.has(w));
   if (!word) return;
-  const listed = [...companyList.filter((e) => e.type === 'own_company'), ...companyList.filter((e) => e.type === 'competitor')];
+  // (never one the user left out: "top brands except Berger")
+  const out = (checked.excluded && checked.excluded.companies) || [];
+  const listed = [...companyList.filter((e) => e.type === 'own_company'), ...companyList.filter((e) => e.type === 'competitor')]
+    .filter((e) => !out.some((x) => sameName(x, e.name)));
   checked.companies = listed.map((e) => ({ name: e.name, matched: { type: e.type, id: e.id, name: e.name } }));
   checked.industries = [industry];
   if (listed.some((e) => e.type === 'own_company')) checked.about_own_business = true;
@@ -1423,6 +1455,11 @@ function askBack(message, names, extra) {
 // and from the date reader here (matched, but not a real date, e.g. "31 June").
 function unreadDates(cleaned, time) {
   return [...new Set([...(cleaned.time_unclear || []), ...((time && time.unread) || [])])];
+}
+
+// "wat r asian pants doin" -> "wat r Asian Paints doin" (names_fixed of Step 2)
+function withNamesRight(text, namesFixed) {
+  return (namesFixed || []).reduce((t, f) => t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${String(f.typed).split(' ').map((w) => w.replace(/[^a-z0-9]/gi, '')).join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'giu'), f.name), String(text || ''));
 }
 
 async function understandQuery(request, cleaned, options = {}) {
@@ -1523,7 +1560,7 @@ async function understandQuery(request, cleaned, options = {}) {
 
   form = { ...form, about_tab: aboutTabOf(form.about_tab, tabs) };
   const { checked, removed, checks_skipped } = checkForm(form, checkText, names,
-    { original: original || question, spellingFixed: cleaned.spelling_fixed || [] });
+    { original: original || question, spellingFixed: cleaned.spelling_fixed || [], namesFixed: cleaned.names_fixed || [] });
   const result = {
     status: 'understood',
     message: null,
@@ -1534,7 +1571,9 @@ async function understandQuery(request, cleaned, options = {}) {
     // step reads the same text (20 Nov: Step 6 and Step 8 had no question
     // text, so their framework rules did nothing in the real chat)
     question_text: question,
-    question_typed: original || question,   // exactly as typed (decides the language)
+    // exactly as typed (decides the language), only a company name typed with a
+    // slip is put right: the answer is written from this text (31 Dec, "asian pants")
+    question_typed: withNamesRight(original || question, cleaned.names_fixed),
     client: { ...names.client, competitors: (names.competitors || []).map((c) => c.name) },
     removed_by_check: removed,
     checks_skipped,
@@ -1658,4 +1697,5 @@ module.exports = {
   markOppTab,
   countryOfLocation,
   loadClientNames,
+  withNamesRight,
 };
