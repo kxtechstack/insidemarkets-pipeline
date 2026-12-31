@@ -7191,6 +7191,53 @@ async function testStep9Ai() {
       const o = out.results.T3.output;
       return (o.status === 'partial' && o.counts.supported === 0 && o.counts.weak === 6) || o;
     });
+    // 31 Dec, 3rd (Sneha, "Should Asian Paints expand in the UAE?": all 7 summary points were
+    // "interpretation", also plain facts, because each cited an earlier gap / risk / trend finding)
+    const gapsOneEach = (t) => J({ gaps: T.map((x) => ({ text: `A gap seen in ${x}`, sources: [code(t, x)] })) });
+    const ideasTwo = (t) => J({ opportunities: T.slice(0, 2).map((x) => ({ text: `An idea from ${x}`, why: 'it may help', sources: [code(t, x)] })) });
+    // each summary point: what it cites (words of an item or finding line) and the AI mark (none = no "kind")
+    const summaryOf = (pts) => (t) => J({ points: pts.map((x, k) => ({ text: `Summary point ${k + 1} about ${x.about}`, ...('kind' in x ? { kind: x.kind } : {}), sources: x.cite.map((w) => code(t, w)) })) });
+    const entryPlan = (withIdeas) => [search('T1'),
+      job('T2', 'identify_gaps', { inputs: ['T1.output'] }, ['T1']),
+      ...(withIdeas ? [job('T3', 'discover_opportunities', { inputs: ['T1.output'] }, ['T1'])] : []),
+      job('T4', 'summarise', { input: [...(withIdeas ? ['T2.output', 'T3.output'] : ['T2.output']), 'T1.output'], focus: 'Market entry' }, withIdeas ? ['T1', 'T2', 'T3'] : ['T1', 'T2']),
+      job('T5', 'validate_evidence', { findings: ['T4.output'] }, ['T4'])];
+    const kindsOf = (out) => out.results.T4.output.findings.map((f) => `${f.text.replace(/^Summary point (\d).*/, '$1')}:${f.kind}`).join(' ');
+    await check('31 Dec, 3rd: a summary point the AI marks "fact" is a fact, also when it cites an earlier GAP finding: 7 points, 3 with 2 sources, 4 with 1 (2 marked fact, 2 marked view) -> 5 supported, 2 weak, "sufficient" (it was "partial": all 7 were interpretations)', async () => {
+      const g = (k) => `A gap seen in ${T[k]}`;
+      replies = { [P('identify_gaps')]: gapsOneEach, [P('summarise')]: summaryOf([
+        { about: 'two gaps', kind: 'view', cite: [g(0), g(1)] }, { about: 'two more', kind: 'fact', cite: [g(2), g(3)] }, { about: 'two last', cite: [g(4), g(5)] },
+        { about: 'a fact', kind: 'fact', cite: [g(0)] }, { about: 'a fact too', kind: 'fact', cite: [g(2)] },
+        { about: 'a view', kind: 'view', cite: [g(4)] }, { about: 'a view too', kind: 'view', cite: [g(5)] },
+      ]) };
+      const out = await go(entryPlan(false));
+      const o = out.results.T5.output;
+      const kinds = kindsOf(out);
+      return (o.status === 'sufficient' && o.counts.supported === 5 && o.counts.weak === 2 &&
+        kinds === '1:interpretation 2:fact 3:interpretation 4:fact 5:fact 6:interpretation 7:interpretation') || { st: o.status, c: o.counts, kinds };
+    });
+    await check('31 Dec, 3rd: the mark only turns an interpretation into a fact: " Fact. " and "FACT" count, "fact or view" and no mark do not; a news point marked "view" stays a fact; a point citing an IDEA stays an idea even when marked "fact"', async () => {
+      replies = { [P('identify_gaps')]: gapsOneEach, [P('discover_opportunities')]: ideasTwo, [P('summarise')]: summaryOf([
+        { about: 'a', kind: ' Fact. ', cite: [`A gap seen in ${T[0]}`] }, { about: 'b', kind: 'FACT', cite: [`A gap seen in ${T[1]}`] },
+        { about: 'c', kind: 'fact or view', cite: [`A gap seen in ${T[2]}`] }, { about: 'd', cite: [`A gap seen in ${T[3]}`] },
+        { about: 'e', kind: 'view', cite: [T[4]] }, { about: 'f', kind: 'fact', cite: [`An idea from ${T[0]}`] },
+      ]) };
+      const out = await go(entryPlan(true));
+      const kinds = kindsOf(out);
+      return kinds === '1:fact 2:fact 3:interpretation 4:interpretation 5:fact 6:hypothesis' || { kinds, f: out.results.T4.output.findings.map((f) => [f.text, f.kind, f.sources]) };
+    });
+    await check('must not change (31 Dec, 3rd): one-source summary points that cite NEWS stay facts even when the AI marks every one "view" ("What is Berger doing?" stays "sufficient")', async () => {
+      replies = { [P('summarise')]: (t) => J({ points: JSON.parse(onePer(t, false)).points.map((x) => ({ ...x, kind: 'view' })) }) };
+      const out = await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'rules' }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
+      const o = out.results.T3.output;
+      return (o.status === 'sufficient' && o.counts.supported === 6 && o.counts.weak === 0 && out.results.T2.output.findings.every((f) => f.kind === 'fact')) || o;
+    });
+    await check('must not change (31 Dec, 3rd): with NO mark (the older prompt), a summary point citing a gap finding is an interpretation, as before -> one-source points weak, "partial"', async () => {
+      replies = { [P('identify_gaps')]: gapsOneEach, [P('summarise')]: summaryOf(T.map((x) => ({ about: x, cite: [`A gap seen in ${x}`] }))) };
+      const out = await go(entryPlan(false));
+      const o = out.results.T5.output;
+      return (o.status === 'partial' && o.counts.supported === 0 && o.counts.weak === 6 && out.results.T4.output.findings.every((f) => f.kind === 'interpretation')) || { st: o.status, c: o.counts, kinds: kindsOf(out) };
+    });
   }
   // 25 Nov, from the first real AI report
   const q1 = { ...understood, time: { from: '2025-01-01', to: '2025-03-31', ranges: [{ text: 'Q1 2025', kind: 'quarter', from: '2025-01-01', to: '2025-03-31' }] } };

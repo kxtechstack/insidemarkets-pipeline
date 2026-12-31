@@ -3411,6 +3411,9 @@ async function extractFacts(inputs, ctx) {
 }
 
 // ── DI – 6. summarise ────────────────────────────────────────────────────
+// 31 Dec: the AI's mark of a summary point is "fact" (any letter case, a dot
+// or spaces around it are fine; "fact or view" is not a mark)
+const markedFact = (raw) => String((raw && raw.kind) || '').toLowerCase().replace(/[^a-z]/g, '') === 'fact';
 async function summarise(inputs, ctx) {
   const reasons = {};
   const notes = [];
@@ -3446,6 +3449,16 @@ async function summarise(inputs, ctx) {
     const extra = { ...(heading ? { heading } : {}), ...(why ? { why } : {}) };
     const pt = makePoint(raw, n, ctx, reasons, { text: raw && raw.text, kind: 'fact', extra });
     if (!pt) continue;
+    // 31 Dec (Sneha, "Should Asian Paints expand in the UAE?": all 7 summary
+    // points were "interpretation", also plain facts such as an investment in a
+    // second plant, so a fact with one source counted as weak -> "Some
+    // evidence"): a point takes the kind of the earlier findings it cites (a
+    // trend, risk or gap = interpretation), also when it only repeats a fact
+    // they carry. The AI marks each point "fact" (the items report it as it
+    // is) or "view" (its own conclusion): a point it marks "fact" is a fact
+    // again. Only interpretation -> fact: an idea stays an idea, a fact stays
+    // a fact, and no mark (the older prompt) = exactly as before.
+    if (pt.kind === 'interpretation' && markedFact(raw)) pt.kind = 'fact';
     if (heading) perHeading[heading] = (perHeading[heading] || 0) + 1;
     findings.push(pt);
   }
