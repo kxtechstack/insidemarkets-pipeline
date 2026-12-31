@@ -7140,7 +7140,7 @@ async function testStep9Ai() {
     const r = runner.pickItems([a, [a[0], ...mk('b', 19)]], 25);
     return (r.items.length === 25 && r.items.slice(0, 3).some((i) => i.source_id === 'b:0') && new Set(r.items.map((i) => i.source_id)).size === 25 && r.left_out === 14) || r;
   });
-  await check('Evidence check (code, no AI): runs even when a job before it failed (listed, never hidden); 2+ sources = supported, 1 = weak; facts about the same thing with different numbers = a conflict', async () => {
+  await check('Evidence check (code, no AI): runs even when a job before it failed (listed, never hidden); a fact with 1 source = supported (31 Dec); facts about the same thing with different numbers = a conflict', async () => {
     missing.add(P('analyse_risks'));
     replies = { [P('extract_facts')]: (t) => J({ facts: [
       { about: 'ban', text: 'The ban covers 3 products', sources: [code(t, 'UAE bans parabens'), code(t, 'Kuwait labelling')] },
@@ -7150,7 +7150,7 @@ async function testStep9Ai() {
       job('T3', 'analyse_risks', { evidence: ['T1.output'] }, ['T1']), job('T4', 'validate_evidence', { findings: ['T2.output', 'T3.output'] }, ['T2', 'T3'])]);
     missing.clear();
     const o = out.results.T4.output;
-    return (out.results.T4.status === 'done' && o.status === 'partial' && o.supported.length === 1 && o.weak.length === 1 && o.conflicts.length === 1 &&
+    return (out.results.T4.status === 'done' && o.status === 'partial' && o.supported.length === 2 && o.weak.length === 0 && o.conflicts.length === 1 &&
       o.limitations.some((l) => /T3 \(analyse_risks\) did not finish: failed/.test(l)) && out.results.T4.ai_calls === 0) || { o, st: out.results.T4 };
   });
   await check('Evidence check: nothing found anywhere -> "insufficient", and each empty search is listed', async () => {
@@ -7179,11 +7179,17 @@ async function testStep9Ai() {
       const o = out.results.T3.output;
       return (o.status === 'sufficient' && o.counts.weak === 0 && o.limitations.some((l) => /no news found for .*Weaknesses/.test(l))) || o;
     });
-    await check('must not change (31 Dec): the same one-source points WITHOUT headings stay "partial"', async () => {
+    await check('31 Dec, 2nd ("What is Berger doing?": 15 sources, "Some evidence"): one-source summary points WITHOUT headings are facts from one news item each -> "sufficient"', async () => {
       replies = { [P('summarise')]: (t) => onePer(t, false) };
       const out = await go([search('T1'), job('T2', 'summarise', { input: ['T1.output'], focus: 'rules' }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
       const o = out.results.T3.output;
-      return (o.status === 'partial' && o.counts.supported === 0) || o;
+      return (o.status === 'sufficient' && o.counts.supported === 6 && o.counts.weak === 0) || o;
+    });
+    await check('must not change (31 Dec): one-source INTERPRETATIONS (gaps) still need 2 sources -> weak, "partial"', async () => {
+      replies = { [P('identify_gaps')]: (t) => J({ gaps: T.map((x) => ({ text: `A gap seen in ${x}`, sources: [code(t, x)] })) }) };
+      const out = await go([search('T1'), job('T2', 'identify_gaps', { inputs: ['T1.output'] }, ['T1']), job('T3', 'validate_evidence', { findings: ['T2.output'] }, ['T2'])]);
+      const o = out.results.T3.output;
+      return (o.status === 'partial' && o.counts.supported === 0 && o.counts.weak === 6) || o;
     });
   }
   // 25 Nov, from the first real AI report
@@ -7885,7 +7891,8 @@ async function testStep10() {
     const { a } = await answerFor([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Saudi Arabia'] }),
       job('T3', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Saudi Arabia', ref: 'T2.output' }] }, ['T1', 'T2']),
       job('T4', 'validate_evidence', { findings: ['T3.output'] }, ['T3'])], { aiOpts: { aiCalls: 1 } });
-    return (a.limits.some((l) => /could not write the comparison/.test(l)) && /\| main items found \|/.test(a.answer_text)) || a.answer_text;
+    // 31 Dec: a row name is shown with a capital first letter
+    return (a.limits.some((l) => /could not write the comparison/.test(l)) && /\| Main items found \|/.test(a.answer_text)) || a.answer_text;
   });
   await check('A step whose AI points all failed the checks is said in plain words in what was not done ("is left out: what the AI wrote did not pass the checks")', async () => {
     replies = { dynamic_rag_job_extract_facts_v1: [J({ facts: [{ about: 'x', text: 'Lancome launched 4 new products', sources: [] }] })], dynamic_rag_answer_v1: 'x' };
@@ -7946,7 +7953,8 @@ async function testStep10() {
     const { a } = await answerFor([search('T1', { countries: ['United Arab Emirates'] }), search('T2', { countries: ['Saudi Arabia'] }), search('T3', { countries: ['Qatar'] }),
       job('T4', 'compare', { sides: [{ label: 'United Arab Emirates', ref: 'T1.output' }, { label: 'Saudi Arabia', ref: 'T2.output' }, { label: 'Qatar', ref: 'T3.output' }] }, ['T1', 'T2', 'T3']),
       job('T5', 'validate_evidence', { findings: ['T4.output'] }, ['T4'])], { aiOpts: { aiCalls: 1 } });
-    return (/\| \| United Arab Emirates \| Saudi Arabia \| Qatar \|/.test(a.answer_text) && /\| rules \| Parabens ban \[\d\] \| Halal rules \[\d\] \| not covered \|/.test(a.answer_text) &&
+    // 31 Dec: the row "rules" is shown as "Rules" (a capital first letter); the short answer keeps "On rules,"
+    return (/\| \| United Arab Emirates \| Saudi Arabia \| Qatar \|/.test(a.answer_text) && /\| Rules \| Parabens ban \[\d\] \| Halal rules \[\d\] \| not covered \|/.test(a.answer_text) && /On rules, /.test(a.answer_text) &&
       a.limits.some((l) => /Our intelligence has nothing on Qatar \(one side of the comparison\)/.test(l))) || a.answer_text;
   });
   await check('What was not found / not done is written in plain words (a failed job, an empty search), never hidden', async () => {

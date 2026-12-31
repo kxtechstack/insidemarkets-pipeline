@@ -629,6 +629,78 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
       && b === 'Based on services and home solutions expand and a gap for integrated home-decor and painting services.'
       && c === 'A gap for heat-reducing roof coatings; two makers show offers' && d === 'Competitive pressure could constrain pricing, margins and market execution.') || [a, b, c, d];
   });
+  // 31 Dec, 3rd round (Sneha's answers: "Asian White Inc [1]. FZE", the same A&M idea twice, rows in small letters)
+  {
+    const P = (text, sources, why) => ({ text, sources, why });
+    const IDEAS = {
+  uaeIdeasToday: [
+    P('Offer protective, industrial, floor and waterproofing coatings to TAQA for Ruwais utilities infrastructure.', [7, 8, 9, 10, 11, 12], 'Shows TAQA and ADNOC sealed the Ruwais utilities deal, creating likely coatings demand.'),
+    P('Pitch protective and industrial coatings to Jerry Oil and Gas Engineering for ADNOC Onshore projects.', [7, 8, 9, 10, 11, 12], 'Shows Jerry Oil and Gas Engineering received three ADNOC Onshore award letters.'),
+    P('Supply waterproofing and floor coatings to Ghv Infra Projects for Ras Al Khaimah EPC buildings.', [7, 9, 11, 13], 'Based on waterproofing and floor coatings demand; Ghv Infra Projects wins Rs 2645 crore UAE EPC order.'),
+    P('Discuss coatings and waterproofing with A&M International for Sukoon in Sharjah.', [7, 9, 11, 13], 'Based on waterproofing and floor coatings demand; A&M International won AED 1.4 billion Sukoon construction agreement.'),
+    P('Develop lower-impact UAE coatings using recycled, bio-based, low-VOC and reflective roof formulations.', [2, 3], 'Shows sustainable coatings entering the UAE through COMUS and Toyo Ink Europe.'),
+    P('Test reflective or passive cooling roof coatings for UAE heat-resilient buildings.', [2, 6], 'Based on reflective roof coatings point to a gap in heat-reducing building solutions in UAE; i2Cool scales passive cooling coatings globally.'),
+    P('Engage A&M International on coatings and waterproofing for the Sukoon residential development.', [13], 'Shows A&M International won an AED 1.4 billion Sukoon construction agreement.'),
+    P('Use the new Abu Dhabi paint facility to serve UAE industrial, utilities and construction project demand.', [12, 14], 'Shows Asian Paints expanding UAE manufacturing; shows large UAE project coatings demand.'),
+  ],
+  uaeIdeasYesterday: [
+    P('Expand second UAE plant in Khalifa Economic Zones Abu Dhabi to support local supply.', [5, 6, 7, 8], 'Asian Paints Annual Report FY25-26 and Asian Paints Board Report FY26 show the second UAE paint manufacturing facility.'),
+    P('Engage TAQA on Ruwais utilities and Taweelah C for protective, floor and waterproofing coatings.', [9, 10, 11, 12, 13, 14], 'TAQA and ADNOC sealed the Ruwais utilities deal, and Taqa-led consortium won the Taweelah C power deal.'),
+    P('Pitch protective and industrial coatings to Jerry Oil and Gas Engineering for ADNOC Onshore projects.', [9, 10, 11, 12, 13, 14], 'Jerry Oil and Gas Engineering received three ADNOC Onshore award letters, creating likely coating demand.'),
+    P('Supply waterproofing and floor coatings to Ghv Infra Projects for Ras Al Khaimah EPC buildings', [9, 10, 11], 'UAE project demand for coatings and Ghv Infra Projects UAE EPC order'),
+    P('Develop lower-impact recycled and bio-based coatings for UAE construction buyers', [2], 'Lower-impact coatings demand and COMUS entering UAE with recycled and bio-based innovations'),
+    P('Offer heat-reducing roof and facade coatings for UAE buildings.', [2, 3], 'A gap for heat-reducing roof and facade coatings; COMUS and i2Cool show relevant offers.'),
+    P('Strengthen premium interior and exterior offerings for UAE consultants and interior designers.', [5, 6, 7, 8], 'Asian Paints can strengthen premium offerings; Asian Paints Business Review FY26 notes ColourNext in Dubai.'),
+  ],
+  gapsIdeasLeads: [
+    P('Offer waterproofing and protective coatings to J. Kumar Infraprojects, Kalpataru Projects International and HCC infrastructure projects', [7, 13, 14, 15, 16], 'J. Kumar Infraprojects, Kalpataru Projects International and HCC show repeated project wins across infrastructure'),
+    P('Sell industrial, powder and floor coatings to Tata Motors, Hitachi Energy India and Rpp Infra Projects facilities', [17, 18, 19, 20], 'Tata Motors, Hitachi Energy India and Rpp Infra Projects show manufacturing expansion'),
+    P('Pitch automotive coatings to Tata Motors, eNeg Mobility and Zuperia Auto EV or vehicle programmes', [18, 21, 22, 23], 'Tata Motors, eNeg Mobility and Zuperia Auto show new EV plants or models'),
+    P('Expand premium, durable and application-specific decorative paints for urban and emerging markets', [1, 2, 3, 4, 5], 'Berger Paints and Asian Paints show product and campaign responses'),
+  ],
+  apRisksOpps: [
+    P('Scale in-house VAM-VAE production to protect margins and input security.', [6, 10, 11, 12, 13, 14], 'Based on backward integration secures inputs and margin protection through in-house VAM-VAE.'),
+    P('Expand premium waterproofing, anti-damp and heat-resistant coatings for unmet functional demand.', [10, 11, 15, 16, 17], 'Based on premium and functional demand rises.'),
+    P('Grow painting services, colour consultancy and integrated home-decor offerings.', [10, 11], 'Based on services and home solutions expand.'),
+    P('Improve digital colour, 3-D visualisation and decision tools for customers.', [3, 16, 18], 'Based on digital tools shape buying.'),
+    P('Deepen B2B and industrial coatings relationships with infrastructure and institutional customers.', [19], 'Based on competition intensifies in India and industrial coatings alliance extends.'),
+    P('Review dealer agreements and incentives to reduce competition scrutiny risk.', [1, 2], 'Based on dealer practices face regulatory risk.'),
+  ],
+  hitachiTwoProducts: [
+    P('Offer protective coatings to Hitachi Energy India for its plant expansion.', [8], 'Hitachi Energy India expands manufacturing with Rs 4,000 crore projects.'),
+    P('Offer powder coatings to Hitachi Energy India for transformer production.', [8], 'Hitachi Energy India builds new transformer lines.'),
+  ],
+};
+    await check('31 Dec: "Asian White Inc. FZE" stays ONE sentence even when the report writes "Inc FZE" (a company form before a capital never ends a sentence)', async () => {
+      const book2 = answerer.sourceBook({ sources: { 'custom:ar': { module: 'custom', title: 'Asian Paints Annual Report FY25-26', text: 'Berger Paints Emirates LLC availed working capital facilities. Asian White Inc FZE reported a loss for the year.', url: 'u', date: '2026-06-01' } } });
+      const pts = [{ text: 'Berger Paints Emirates LLC availed working capital facilities, while Asian White Inc FZE reported a loss for the year', sources: book2.nums(['custom:ar']) }];
+      const r = answerer.checkSummary('Berger Paints Emirates had working capital facilities, while Asian White Inc. FZE reported a loss [1]. This suggests expansion should be staged [1].', book2, pts, 'Should Asian Paints expand in the UAE?');
+      const t = r.text || '';
+      return (/Asian White Inc\. FZE reported a loss \[1\]\./.test(t) && !/Inc \[1\]/.test(t)) || t;
+    });
+    const ideasAfter = (pts) => { const S = [{ title: 'Opportunities (ideas to test)', kind: 'points', points: pts.map((x) => ({ ...x })) }]; answerer.withoutRepeatedPoints(S); return S[0]; };
+    await check('31 Dec: in the ideas, the same idea twice (same company and project, same reason) is shown once: UAE ideas 8 -> 7, the A&M "Sukoon residential development" copy goes, the Sharjah one stays', async () => {
+      const x = ideasAfter(IDEAS.uaeIdeasToday);
+      const t = x.points.map((p) => p.text);
+      return (t.length === 7 && t.some((y) => /A&M International for Sukoon in Sharjah/.test(y)) && !t.some((y) => /Sukoon residential development/.test(y))) || x.repeats_left_out;
+    });
+    await check('must not change (31 Dec): yesterday\'s UAE ideas, the leads ideas, the Asian Paints ideas lose nothing; two DIFFERENT products for the same company (protective / powder coatings to Hitachi) stay two', async () => {
+      const n = ['uaeIdeasYesterday', 'gapsIdeasLeads', 'apRisksOpps', 'hitachiTwoProducts'].map((k) => [k, ideasAfter(IDEAS[k]).points.length, IDEAS[k].length]);
+      return n.every(([, a, b]) => a === b) || n;
+    });
+    await check('must not change (31 Dec): the same-idea rule is for the ideas part only (two risks about the same company stay)', async () => {
+      const S = [{ title: 'Risks', kind: 'points', points: IDEAS.hitachiTwoProducts.concat(IDEAS.uaeIdeasToday.slice(3, 4), IDEAS.uaeIdeasToday.slice(6, 7)).map((x) => ({ ...x })) }];
+      answerer.withoutRepeatedPoints(S);
+      return S[0].points.length === 4 || S[0].repeats_left_out;
+    });
+    await check('31 Dec: a table row name starts with a capital, and a name the table writes with a capital ("India") gets it too; a word also written in small letters ("paints") stays small', async () => {
+      const T = 'Berger Paints India . Asian Paints . Berger positions 108 for elite urban homes. Asian Paints has a strong position in organised decorative paints.';
+      const a = answerer.rowName('brand positioning in india paints', T);
+      const b = answerer.rowName('luxury positioning', T);
+      const c = answerer.rowName('Company profile', T);
+      return (a === 'Brand positioning in India paints' && b === 'Luxury positioning' && c === 'Company profile') || [a, b, c];
+    });
+  }
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],

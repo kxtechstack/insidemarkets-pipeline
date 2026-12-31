@@ -134,6 +134,43 @@ const REPEAT_SKIP = new Set(['with', 'from', 'that', 'this', 'there', 'their', '
 const repeatStems = (t) => (String(t || '').replace(/\[\d+\]/g, ' ').match(/\p{L}{4,}/gu) || [])
   .map((w) => w.toLowerCase().replace(/['’]s$/, '').slice(0, 5)).filter((w) => !REPEAT_SKIP.has(w));
 const repeatNums = (t) => (String(t || '').replace(/\[\d+\]/g, ' ').match(/\d[\d,.]*\d|\d/g) || []).map((x) => x.replace(/,/g, '').replace(/\.0+$/, ''));
+const IDEA_SKIP = new Set([...REPEAT_SKIP, 'shows', 'based']);
+const ideaStems = (t) => (String(t || '').replace(/\[\d+\]/g, ' ').match(/\p{L}{4,}/gu) || []).map((w) => w.toLowerCase().slice(0, 5)).filter((w) => !IDEA_SKIP.has(w));
+const ideaNames = (t) => [...new Set(String(t || '').replace(/\[\d+\]/g, ' ').trim().split(/\s+/).slice(1)
+  .filter((w) => /^["'(]?\p{Lu}/u.test(w)).map((w) => w.replace(/[^\p{L}\p{N}&]/gu, '').toLowerCase()).filter((w) => w.length >= 2))];
+const ideaRest = (t) => {
+  const names = ideaNames(t).map((x) => x.slice(0, 5));
+  const first = String(t || '').trim().split(/\s+/)[0].toLowerCase().slice(0, 5);
+  return [...new Set(ideaStems(t))].filter((w) => w !== first && !names.includes(w));
+};
+const shareOf = (a, bSet) => (a.length ? a.filter((w) => bSet.has(w)).length / a.length : 0);
+function sameIdea(a, b) {
+  if (!(a.sources || []).some((n) => (b.sources || []).includes(n))) return false;
+  const na = ideaNames(a.text);
+  const nb = new Set(ideaNames(b.text));
+  if (na.length < 2 || !na.every((n) => nb.has(n))) return false;
+  if (shareOf(ideaRest(a.text), new Set(ideaRest(b.text))) > 0.5) return true;
+  return Boolean(a.why && b.why && shareOf([...new Set(ideaStems(a.why))], new Set(ideaStems(b.why))) >= 0.7);
+}
+// 31 Dec (Sneha, "How does Berger Paints India's luxury push compare with Asian
+// Paints' premium positioning?": rows read "luxury positioning" and "brand
+// positioning in india paints"): a row name starts with a capital, and a word the
+// table writes with a capital inside a sentence (a name such as "India"), and
+// never in small letters, is written with that capital in the row name too
+function rowName(point, tableText) {
+  const s = String(point == null ? '' : point).trim();
+  if (!s) return point;
+  const text = String(tableText || '');
+  const inside = new Map();
+  const small = new Set();
+  for (const m of text.matchAll(/([.!?:]\s*|^\s*)?(?<![\p{L}\p{N}])([\p{L}][\p{L}\p{N}&'’-]*)/gu)) {
+    const w = m[2];
+    if (w === w.toLowerCase()) small.add(w);
+    else if (!m[1] && /^\p{Lu}\p{Ll}/u.test(w)) inside.set(w.toLowerCase(), w);
+  }
+  const named = s.replace(/(?<![\p{L}\p{N}])[\p{Ll}][\p{L}\p{N}&'’-]*/gu, (w) => (inside.has(w) && !small.has(w) ? inside.get(w) : w));
+  return named.charAt(0).toUpperCase() + named.slice(1);
+}
 function withoutRepeatedPoints(sections) {
   for (const x of sections || []) {
     if (!x || x.kind !== 'points' || (x.points || []).length < 2) continue;
@@ -152,11 +189,19 @@ function withoutRepeatedPoints(sections) {
       const bStems = new Set(repeatStems(bText));
       return w.filter((n) => bStems.has(n)).length / w.length >= REPEAT_POINT_COVER;
     };
+    // 31 Dec (Sneha, UAE ideas: "Discuss coatings and waterproofing with A&M
+    // International for Sukoon in Sharjah" and "Engage A&M International on coatings
+    // and waterproofing for the Sukoon residential development"): in the IDEAS part,
+    // two ideas are one when they share a source, every name of one (2 or more) is in
+    // the other, and more than half of its other words, or 70% of its reason, are the
+    // same. Two products for the same company ("protective" / "powder") stay two.
+    const isIdeas = x.title === SECTION_TITLES.discover_opportunities;
+    const same = (a, b) => says(a, b) || (isIdeas && sameIdea(a, b));
     const drop = new Set();
     for (let i = 0; i < pts.length; i++) {
       for (let j = 0; j < pts.length; j++) {
-        if (i === j || drop.has(i) || drop.has(j) || !says(pts[i], pts[j])) continue;
-        if (says(pts[j], pts[i]) && String(pts[i].text).length > String(pts[j].text).length) continue;
+        if (i === j || drop.has(i) || drop.has(j) || !same(pts[i], pts[j])) continue;
+        if (same(pts[j], pts[i]) && String(pts[i].text).length > String(pts[j].text).length) continue;
         drop.add(i);
       }
     }
@@ -1148,6 +1193,8 @@ const BACK_WORDS = /^["']?(other|others|it|its|this|that|these|those|they|their|
 // ALSO points to ...": a word that adds to something said before, a few
 // words in. Leans back too (small grammar set).
 const ADDED_WORDS = /^["']?(\S+\s+){1,3}(also|too|additionally|furthermore|further|again)\b/i;
+// company forms and titles that end with a dot inside a name (small grammar set)
+const NAME_FORMS = new Set(['inc', 'ltd', 'pvt', 'co', 'corp', 'llc', 'llp', 'plc', 'mr', 'mrs', 'ms', 'dr', 'st', 'jr', 'sr']);
 function checkSummary(text, book, points, question, ownName = null, limits = []) {
   const usAsked = questionAboutUs(question, ownName);
   const problems = [];
@@ -1193,7 +1240,12 @@ function checkSummary(text, book, points, question, ownName = null, limits = [])
   // a dot inside ("U.S") can be a short form; a longer word or a number
   // before the dot ends the sentence, as everywhere else.
   const canBeShort = (a) => { const w = a.replace(/^[("'\u201c\u2018]+/, ''); return /\p{L}\.\p{L}/u.test(w) || /^\p{L}{1,4}$/u.test(w); };
-  t = t.replace(/(\S+)\.\s+(\S+)/g, (m, a, b) => (canBeShort(a) && (newsText.includes(`${a}. ${b}`.toLowerCase()) || (bareWord(b) && bareWord(b) !== b && newsText.includes(`${a}. ${bareWord(b)}`.toLowerCase()))) ? `${a}${KEEP} ${b}` : m));
+  // 31 Dec (Sneha, UAE answer: "... while Asian White Inc [1][2][3]. FZE reported a
+  // loss": the report writes "Inc FZE", so the news check above did not keep it):
+  // a company form or a title (small grammar set) followed by a word that starts
+  // with a capital never ends a sentence
+  const nameForm = (a, b) => NAME_FORMS.has(a.replace(/^[("'\u201c\u2018]+/, '').toLowerCase()) && /^["'(\u201c\u2018]?\p{Lu}/u.test(b);
+  t = t.replace(/(\S+)\.\s+(\S+)/g, (m, a, b) => ((canBeShort(a) && (newsText.includes(`${a}. ${b}`.toLowerCase()) || (bareWord(b) && bareWord(b) !== b && newsText.includes(`${a}. ${bareWord(b)}`.toLowerCase())))) || nameForm(a, b) ? `${a}${KEEP} ${b}` : m));
   const sentences = t.split(/(?<=(?:[a-z0-9%)\]]|[a-z]{2}\.|(?:^|[\s(])[A-Z]{2,})[.!?])\s+(?=["'A-Z])/).filter((x) => x.trim()).map((x) => x.split(KEEP).join('.'));
   const kept = [];
   let firstOut = false;
@@ -1386,7 +1438,8 @@ function renderAnswer(summary, sections, confidence, limits, sources, withSource
     }
     if (s.kind === 'table') {
       L.push(`| | ${s.sides.join(' | ')} |`, `|---|${s.sides.map(() => '---').join('|')}|`);
-      for (const row of s.rows) L.push(`| ${row.point} | ${row.cells.map((c) => (c.text ? `${c.text.replace(/\|/g, '/')} ${cites(c.sources)}` : ANSWER_TEXT.no_news_cell)).join(' | ')} |`);
+      const tableText = [...(s.sides || []), ...s.rows.flatMap((row) => row.cells.map((c) => c.text || ''))].join(' . ');
+      for (const row of s.rows) L.push(`| ${row.by_code || s.sec_ranking || s.sec_numbers ? row.point : rowName(row.point, tableText)} | ${row.cells.map((c) => (c.text ? `${c.text.replace(/\|/g, '/')} ${cites(c.sources)}` : ANSWER_TEXT.no_news_cell)).join(' | ')} |`);
       // 30 Dec (Sneha, answer layout): the lines under a table had no heading and
       // read as loose text; they get a small heading of their own
       if ((s.differences || []).length) L.push('', `**${KEY_DIFFERENCES_TITLE}**`, '');
@@ -1901,5 +1954,5 @@ async function saveAnswer(request, status, content, payload) {
 
 module.exports = {
   listOnlyAnswer, frameworkOf,
-  pointText, reasonText, ideasWithShownGaps, withoutRepeatedPoints, joinedRiskLimits,
+  pointText, reasonText, ideasWithShownGaps, withoutRepeatedPoints, joinedRiskLimits, sameIdea, rowName, NAME_FORMS,
   comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf, mainPartsOf };

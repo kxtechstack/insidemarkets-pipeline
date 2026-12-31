@@ -3921,7 +3921,11 @@ async function validateEvidence(inputs, ctx) {
         return !(time && time.from && d < time.from) && !(until && d > until);
       };
       if (!real.some(inside)) { count(reasons, 'every source is outside the dates asked'); continue; }
-      (real.length >= 2 || underHeadings ? supported : weak).push({ task_id: id, text: cut(pt.text, 200), sources: real });
+      // 31 Dec (Sneha, "What is Berger doing?": 15 sources, 9 points, each one fact
+      // from one news item -> "Some evidence: the answer rests on a few sources"):
+      // a FACT needs one real source; an interpretation (trend, gap, risk) or an
+      // idea still needs two, except under headings (above)
+      (real.length >= 2 || underHeadings || pt.kind === 'fact' ? supported : weak).push({ task_id: id, text: cut(pt.text, 200), sources: real });
     }
     for (const h of o.empty_headings || []) limitations.push(`no news found for ${h}`);
     if ((o.quiet_headings || []).length) limitations.push(`no risks found in our intelligence for: ${o.quiet_headings.join(', ')}`);
