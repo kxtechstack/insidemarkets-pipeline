@@ -482,6 +482,143 @@ const ask = (opts) => answerer.generateAnswer(listRun(), wf, und, { request_id: 
     const w = partOf(a, 'Opportunities (ideas to test)').points.map((p) => p.why);
     return w[0] === 'Based on Infrastructure coatings demand gap; contractors show repeated project wins' || w;
   });
+  // 31 Dec (Sneha, "Should Asian Paints expand in the UAE?": the same risk 2 or 3 times in one part) - tonight's real points
+  {
+    const P = (text, sources, why) => ({ text, sources, why });
+    const REAL = {
+  uaeRisks: [
+    P('Shalimar Paints has an indirect stake in a Fujairah clinker plant, with a possible merger pending approvals.', [1], "Approval uncertainty could affect Shalimar Paints' UAE downstream cement-link exposure."),
+    P('COMUS is entering the UAE with recycled, bio-based and reflective roof coating innovations.', [2], 'This could intensify competition in lower-impact and sustainable coating segments.'),
+    P('i2Cool has commercialised passive cooling coatings and expanded into more than 30 countries and regions.', [3], 'Its heat-reducing coatings could compete for building facade and rooftop applications.'),
+    P('Toyo Ink Europe reports emissions cuts and renewable power gains across covered operations including the UAE.', [4], 'Its disclosed ESG progress may raise sustainability expectations in coatings.'),
+    P("Asian Paints' UAE revenue and profitability remained under pressure due to uncertain market conditions.", [5], 'Uncertain demand and pricing conditions could hurt UAE earnings.'),
+    P('Asian Paints faces competitive intensity across key markets while focusing on profitability and cash flow discipline.', [6], 'Competitive pressure could constrain pricing, margins and market execution.'),
+    P('i2Cool scales passive cooling coatings globally, including projects across more than 30 countries and regions.', [3], 'Its heat-reducing coatings may compete for building facade and rooftop demand.'),
+    P("Asian Paints' international growth slowed in constant currency terms as rupee depreciation continued to impact the business.", [8], 'Currency movement could reduce reported gains from UAE operations.'),
+    P('Asian Paints initiated setting up a second UAE paint manufacturing facility with an estimated investment.', [6, 7], 'Execution, capacity ramp-up and capital deployment could strain operations.'),
+    P('Asian Paints initiated setting up its second UAE paint manufacturing facility with estimated investment of AED 140 million.', [6, 7], 'Execution and capital deployment could strain operations if demand conditions weaken.'),
+    P('Asian Paints has availed short-term fund and non-fund based facilities for working capital, cash credit, bank guarantees and letters of credit.', [6, 7], 'Working capital needs could rise as UAE operations and facilities expand.'),
+    P("Asian Paints' UAE subsidiary has short-term fund and non-fund based facilities for working capital and other purposes.", [6, 7], 'Working capital needs and bank guarantee exposure could raise financial pressure.'),
+    P("Asian Paints' international business saw slower growth on constant currency terms as rupee depreciation impacted the business.", [8], 'Currency movements could reduce reported international performance.'),
+    P('Asian Paints is navigating currency volatility across key markets.', [6], 'Currency volatility could affect reported earnings and cash flows.'),
+    P('COMUS promotes recycled and bio-based coatings with low VOC content, strong indoor-emissions rating and an EU environmental label.', [2], 'This may shift buyer preferences toward verified lower-impact coating offerings.'),
+    P('i2Cool says its passive cooling coating can cut cooling power use by up to 40 percent.', [3], 'Energy-saving claims could appeal to buyers seeking extreme-heat resilience.'),
+    P('Toyo Ink Europe disclosed emissions cuts, renewable electricity gains, waste reduction and increased reusable raw-material packaging.', [4], "Peer ESG disclosure may increase pressure on Asian Paints' sustainability credentials."),
+  ],
+  apRisks: [
+    P('Competition authorities and courts have examined alleged dealer restrictions, exclusive supply arrangements and resale price maintenance.', [1, 2], 'Investigations and legal challenges can create regulatory exposure and constrain dealer practices.'),
+    P("Changes to existing regulations or new regulatory requirements may affect Asian Paints' operations and compliance landscape.", [3], 'Non-compliance may cause penalties, operational impacts and financial stress.'),
+    P('Asian Paints tracks emerging Labour Codes and Data Privacy laws as part of its compliance readiness.', [3], 'Failure to adapt could lead to non-compliance, penalties and operational disruption.'),
+    P('Birla Opus arrival and responses from Berger and Kansai Nerolac have heightened competitive pressure in decorative paints.', [4], 'Competition can pressure market share, pricing and revenue.'),
+    P('Asian Paints identifies competition risk and shifting consumer preferences among its material risks.', [3], 'These factors can affect demand, market position and strategic execution.'),
+    P('Counterfeit products are identified as a risk for Asian Paints.', [3], 'Counterfeits can harm customers, brand trust and legitimate sales.'),
+    P('Asian Paints faces raw material inflation and supply constraints while operating in decorative and industrial coatings.', [5], 'Input pressure can raise costs and constrain supply continuity.'),
+    P('Asian Paints identifies large capex execution and management as a risk.', [3], 'Poor execution could disrupt operations and weaken returns on major investments.'),
+    P('Manufacturing operations could expose employees and contract workers to occupational health and safety risks.', [3], 'Machinery, chemical substances and logistics activities can cause harm and operational disruption.'),
+    P('Asian Paints identifies supply chain disruptions and safety risk among its material risks.', [3], 'Disruptions and safety incidents can impair operations, delivery and reputation.'),
+    P('Non-compliance and penalties may have a direct impact on operations and cause financial stress.', [3], 'Penalties and operational impacts can hurt financial performance.'),
+    P("Information and cyber security risk is identified among Asian Paints' material risks.", [3], 'Cyber incidents could disrupt systems, information and business operations.'),
+    P('Asian Paints tracks mixed progress against FY2030 ESG targets, including a gap in renewable electricity.', [6], 'Missing stated sustainability goals could weaken credibility with investors and stakeholders.'),
+    P('Greenhouse gas emissions from manufacturing, energy use, logistics and value chain activities contribute to climate change.', [3], 'Climate impacts and emissions exposure can harm environmental performance and stakeholder trust.'),
+    P('Use of pigments, solvents, additives and other chemical substances could pose human health, safety or environmental risks.', [3], 'Poor handling during manufacturing, application or disposal could create liability and reputational harm.'),
+    P('Manufacturing processes generate compounds and pollutants like VOCs, SOx and NOx.', [3], 'These emissions could adversely affect human health, communities and the environment.'),
+    P('Asian Paints identifies reputation risk, climate risk, fraud risk and geopolitical risk among its material risks.', [3], 'These risks can damage trust, operations and strategic objectives.'),
+  ],
+  gaps: [
+    P('Unmet demand for premium, durable, eco-friendly and application-specific decorative finishes.', [1, 2, 3, 4, 5]),
+    P('A gap in organised paint penetration across Tier II, Tier III and emerging markets.', [3]),
+    P('A gap in integrated finishing solutions beyond paint, including surface protection and construction chemicals.', [4, 6, 7]),
+    P('A gap in digital decision support for customers comparing information and visualising colour or design choices.', [5, 8, 9]),
+    P('Demand for infrastructure protective coatings across highways, metros, airports, bridges, railways, ports and substations.', [1, 3]),
+    P('A gap in low-waste, clean-energy paint manufacturing as competitors expand responsible practices.', [3, 10, 11]),
+  ],
+  ideas: [
+    P('Offer premium, durable, eco-friendly, application-specific decorative finishes for urban and emerging markets.', [1, 2, 3, 4, 5], 'Based on Premium functional finishes gap and Indian Decorative Coating Market demand drivers'),
+    P('Expand waterproofing and construction chemicals for housing, renovation and infrastructure projects.', [3, 4, 6, 7], 'Based on Waterproofing and construction chemicals gap'),
+    P('Build organised paint distribution in Tier II, Tier III and emerging markets.', [3, 4, 5, 7, 12, 13], 'Based on Underpenetrated organised market gap'),
+    P('Sell integrated finishing solutions combining paints, surface protection, construction chemicals, protective, marine and powder coatings.', [4, 6, 7], 'Based on Integrated finishing solutions gap'),
+    P('Scale digital visualisation and comparison tools for Asian Paints Homes Stores and kitchen customers.', [5, 8, 9], 'Based on Digital decision support gap'),
+    P('Develop low-waste, clean-energy paint manufacturing practices alongside Birla Opus Paints responsible manufacturing.', [3, 10, 11], 'Based on gap in low-waste, clean-energy paint manufacturing'),
+  ],
+  swot: [
+    P('JSW Dulux reported 21% Q2 FY27 volume growth, revenue of ₹961.9 crore and market share gain of around 0.3 percentage points.', [1, 2]),
+    P('JSW Dulux has globally trusted brands including Dulux, International and Sikkens, plus five manufacturing facilities, one R&D centre and pan-India distribution.', [3]),
+    P('JSW Dulux plans further India capex in manufacturing capacity, distribution infrastructure, tinting machines and Dulux store development.', [4]),
+    P('JSW Dulux aims to leverage JSW Group steel synergies, global technology licensing, AI-driven manufacturing and sustainable power from JSW Energy.', [3, 5]),
+    P('JSW Dulux aims to move from India’s 4th-largest decorative paint player to the top three and eventually the top two, while targeting industrial coatings leadership.', [3, 5]),
+    P('Integration of JSW Dulux and JSW Paints offers synergies across manufacturing, procurement, supply chain, market access and institutional relationships.', [3]),
+    P('JSW Dulux is expanding distribution with strategic intent across urban, semi-urban and emerging markets while improving service levels and customer engagement.', [3]),
+    P('JSW Dulux flagged volatility in forex and raw materials, especially crude oil and its derivatives.', [3]),
+    P('JSW Dulux received a West Bengal GST appeal demand of INR 50,48,105 relating to input tax credit disallowance for April 2022 to March 2023.', [11]),
+    P("Karnataka GST authorities reduced JSW Dulux's FY21 demand from ₹118.33 crore to ₹42.04 crore, while West Bengal GST demanded ₹56.72 lakh and later INR 50,48,105 in appeal orders.", [11, 17, 18]),
+  ],
+  pestle: [
+    P('PureSil Paints created an indigenous mineral coating technology using silicate binders from rice husk ash and coal fly ash.', [15]),
+    P('PureSil launched low-carbon mineral coatings using rice husk ash and industrial coal by-products.', [24]),
+    P('Berger Paints took selective price increases as input prices rose, with paintmakers taking aggregate hikes of around 13%.', [4]),
+    P('Berger Paints plans ₹2,000 crore manufacturing investment in West Bengal and Odisha.', [7]),
+    P('Berger Paints reported Q2FY27 profit rise with operating margin narrowing to 11.58% from 12.46%.', [8]),
+    P('Birla Opus says all six of its Indian plants run on Zero Liquid Discharge principles and reuse over 100 million litres of water a year.', [20, 21]),
+    P('Asian Paints is building digital customer tools, including 3-D visualization technology and software named Eureka.', [13]),
+  ],
+  fiveForcesSameSource: [
+    P('Berger Paints took selective price increases as input costs rose, while paintmakers have taken aggregate hikes of around 13%.', [5], 'Pricing action shows cost pressure and competitive margin management.'),
+    P('Berger Paints took selective price increases as input prices rose significantly, and the increases do not fully offset higher raw material costs.', [5], 'Raw material cost pressure limits pricing recovery.'),
+    P('Berger Paints reported Q2FY27 profit rise, but operating margin narrowed to 11.58% from 12.46%.', [6]),
+  ],
+  ceoFacts: [
+    P('Roy had already held the top role since 2012.', [1]),
+    P('Roy has spent more than three decades with the company, with roughly 33 years of cumulative experience in sales and marketing.', [1]),
+    P("Mr Roy's appointment as Managing Director & CEO was approved by Members at the Annual General Meeting held on 2nd August, 2012.", [2]),
+    P('Mr Roy was re-appointed as Managing Director and CEO by the Board on 30th May, 2016 for five consecutive years with effect from 1st July, 2017.', [2]),
+    P('Mr Roy was further re-appointed as Managing Director and CEO by the Board on 26th May, 2021 for five consecutive years with effect from 1st July, 2022.', [2]),
+  ],
+};
+    const after = (pts) => { const S = [{ title: 'Risks', kind: 'points', points: JSON.parse(JSON.stringify(pts)) }]; answerer.withoutRepeatedPoints(S); return S[0]; };
+    await check('31 Dec: inside one part a point another point already says (shared source, its figures, 70% of its OWN words) is left out: UAE risks 17 -> 13 (2nd plant, working capital, currency, i2Cool copies), the longer one stays', async () => {
+      const x = after(REAL.uaeRisks);
+      const t = x.points.map((p) => p.text);
+      return (t.length === 13 && t.some((y) => /AED 140 million/.test(y)) && !t.some((y) => /with an estimated investment\.$/.test(y))
+        && t.filter((y) => /working capital/.test(y)).length === 1 && t.filter((y) => /rupee depreciation/.test(y)).length === 1
+        && t.filter((y) => /i2Cool/.test(y)).length === 2 && t.some((y) => /up to 40 percent/.test(y)) && (x.repeats_left_out || []).length === 4) || { n: t.length, out: x.repeats_left_out };
+    });
+    await check('31 Dec: Asian Paints risks 17 -> 16: only the non-compliance copy goes; the cyber, climate/fraud and counterfeit risks of the same annual report stay (they share only the report words)', async () => {
+      const x = after(REAL.apRisks);
+      const t = x.points.map((p) => p.text);
+      return (t.length === 16 && !t.some((y) => /^Non-compliance and penalties/.test(y)) && t.some((y) => /cyber security/.test(y)) && t.some((y) => /fraud risk/.test(y)) && t.some((y) => /Counterfeit/.test(y))) || x.repeats_left_out;
+    });
+    await check('must not change (31 Dec): tonight\'s gaps, ideas, SWOT, PESTLE, Five Forces and CEO facts lose nothing', async () => {
+      const n = ['gaps', 'ideas', 'swot', 'pestle', 'fiveForcesSameSource', 'ceoFacts'].map((k) => [k, after(REAL[k]).points.length, REAL[k].length]);
+      return n.every(([, a, b]) => a === b) || n;
+    });
+    await check('31 Dec: the "no risks found" lines become ONE line, without a heading that has points; none left -> no line; other lines stay as they are', async () => {
+      const S = [{ title: 'Risks', kind: 'points', points: [{ heading: 'Regulatory and legal', text: 'x', sources: [1] }] }];
+      const a = answerer.joinedRiskLimits(['a', 'no risks found in our intelligence for: Technology and cyber', 'b', 'no risks found in our intelligence for: Regulatory and legal, Technology and cyber'], S);
+      const b = answerer.joinedRiskLimits(['no risks found in our intelligence for: Regulatory and legal'], S);
+      const c = answerer.joinedRiskLimits(['a', 'b'], S);
+      return (a.join('|') === 'a|no risks found in our intelligence for: Technology and cyber|b' && b.length === 0 && c.join('|') === 'a|b') || { a, b, c };
+    });
+    await check('31 Dec (whole answer): a risks run with a repeated point and two "no risks" lines shows the point once and one clean "no risks" line', async () => {
+      useFake({ answer: ANSWER, details: [] });
+      const run = listRun();
+      run.results.r1 = { capability: 'analyse_risks', status: 'done', output: { findings: [
+        { heading: 'Operations and supply chain', text: 'Berger initiated setting up a second plant with an estimated investment.', why: 'Execution could strain operations.', level: 'Medium', kind: 'interpretation', sources: ['n1'] },
+        { heading: 'Operations and supply chain', text: 'Berger initiated setting up its second plant with estimated investment of 140 crore.', why: 'Execution could strain operations.', level: 'Medium', kind: 'interpretation', sources: ['n1'] },
+        { heading: 'Market and competition', text: 'Berger is considering a 2-3% price increase in January.', why: 'Prices may rise.', level: 'Medium', kind: 'interpretation', sources: ['n3'] },
+      ] } };
+      run.results.v1 = { capability: 'validate_evidence', status: 'done', output: { status: 'sufficient', limitations: ['no risks found in our intelligence for: Technology and cyber', 'no risks found in our intelligence for: Market and competition, Technology and cyber'] } };
+      const a = await answerer.generateAnswer(run, { tasks: [...wf.tasks, { id: 'r1', capability: 'analyse_risks' }, { id: 'v1', capability: 'validate_evidence', inputs: { findings: ['r1.output'] } }] }, und, { request_id: 'r', original_query: und.question_text }, { save: false, detailed: true });
+      const risks = (a.sections || []).find((x) => x.title === 'Risks') || { points: [] };
+      const noRisk = (a.limits || []).filter((l) => /no risks found/i.test(l));
+      return (risks.points.length === 2 && risks.points.some((p) => /140 crore/.test(p.text)) && noRisk.length === 1 && /Technology and cyber$/.test(noRisk[0]) && !/Market and competition/.test(noRisk[0])) || { pts: risks.points.map((p) => p.text), limits: a.limits };
+    });
+    await check('31 Dec: an idea reason that starts "Our intelligence suggests ..." starts with what it says ("A gap for heat-reducing ...")', async () => {
+      useFake({ answer: ANSWER, details: [] });
+      const a = await gapsRun([], ['Our intelligence suggests a gap for heat-reducing roof coatings; two makers show offers'], false);
+      const w = ((a.sections || []).find((x) => x.title === 'Opportunities (ideas to test)') || { points: [] }).points.map((p) => p.why);
+      return w[0] === 'A gap for heat-reducing roof coatings; two makers show offers' || w;
+    });
+  }
   const ga = require('../modules/dynamicRag/generateAnswer');
   await check('first sentence cut, the next one says "these ... categories" later in the sentence: left out (paint "Premium product demand")', async () => {
     const res = da.checkDetails([{ heading: 'Premium product demand', text: 'Demand is moving toward premium, functional and sustainable products such as texture finishes [9][11]. For Asian Paints, the future market may reward stronger offerings in these higher-value categories [9][11].' }],

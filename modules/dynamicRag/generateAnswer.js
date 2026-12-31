@@ -111,6 +111,76 @@ function ideasWithShownGaps(sections) {
   }
   return sections;
 }
+// 31 Dec (Sneha, "Should Asian Paints expand in the UAE?": the Risks part said the
+// second UAE plant twice, working capital twice and currency three times): inside
+// ONE part, a point is left out when another point of the same part shares a
+// source, has every figure of it, and holds at least REPEAT_POINT_COVER of its own
+// words: the words that make it different, not the words most points of the part
+// share ("Asian Paints identifies ... among its material risks" kept the cyber and
+// the climate risks apart). When both points say each other, the longer one stays.
+// A point with fewer than 3 own words is never left out.
+const REPEAT_POINT_COVER = 0.7;
+const REPEAT_SKIP = new Set(['with', 'from', 'that', 'this', 'there', 'their', 'about', 'into', 'over', 'under', 'also', 'while', 'which', 'where', 'when', 'than', 'then', 'both', 'each', 'other', 'among', 'after', 'befor', 'withi', 'witho', 'throu', 'these', 'those', 'were', 'have', 'been', 'being', 'could', 'would', 'shoul', 'might', 'some', 'more']);
+const repeatStems = (t) => (String(t || '').replace(/\[\d+\]/g, ' ').match(/\p{L}{4,}/gu) || [])
+  .map((w) => w.toLowerCase().replace(/['’]s$/, '').slice(0, 5)).filter((w) => !REPEAT_SKIP.has(w));
+const repeatNums = (t) => (String(t || '').replace(/\[\d+\]/g, ' ').match(/\d[\d,.]*\d|\d/g) || []).map((x) => x.replace(/,/g, '').replace(/\.0+$/, ''));
+function withoutRepeatedPoints(sections) {
+  for (const x of sections || []) {
+    if (!x || x.kind !== 'points' || (x.points || []).length < 2) continue;
+    const pts = x.points;
+    const often = Math.max(3, Math.ceil(pts.length * 0.4));
+    const seenIn = new Map();
+    for (const p of pts) for (const w of new Set(repeatStems(p.text))) seenIn.set(w, (seenIn.get(w) || 0) + 1);
+    const ownWords = (p) => [...new Set(repeatStems(p.text))].filter((w) => (seenIn.get(w) || 0) < often);
+    const says = (a, b) => {
+      if (!(a.sources || []).some((n) => (b.sources || []).includes(n))) return false;
+      const bText = [b.text, b.why].filter(Boolean).join(' ');
+      const bNums = new Set(repeatNums(bText));
+      if (!repeatNums(a.text).every((n) => bNums.has(n))) return false;
+      const w = ownWords(a);
+      if (w.length < 3) return false;
+      const bStems = new Set(repeatStems(bText));
+      return w.filter((n) => bStems.has(n)).length / w.length >= REPEAT_POINT_COVER;
+    };
+    const drop = new Set();
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = 0; j < pts.length; j++) {
+        if (i === j || drop.has(i) || drop.has(j) || !says(pts[i], pts[j])) continue;
+        if (says(pts[j], pts[i]) && String(pts[i].text).length > String(pts[j].text).length) continue;
+        drop.add(i);
+      }
+    }
+    if (drop.size) {
+      x.repeats_left_out = pts.filter((_, k) => drop.has(k)).map((p) => p.text);
+      x.points = pts.filter((_, k) => !drop.has(k));
+    }
+  }
+  return sections;
+}
+// 31 Dec (same answer: "no risks found ... for: Technology and cyber" AND "... for:
+// Regulatory and legal, Technology and cyber", while a Regulatory point was shown):
+// the "no risks found" lines become one line, without the headings that have points
+const NO_RISKS_LINE = /^no risks found in our intelligence for:\s*(.+)$/i;
+function joinedRiskLimits(limits, sections) {
+  const shownHeads = new Set((sections || []).filter((x) => x && x.kind === 'points' && x.title === SECTION_TITLES.analyse_risks)
+    .flatMap((x) => (x.points || []).map((p) => String(p.heading || '').trim().toLowerCase())).filter(Boolean));
+  const out = [];
+  const heads = [];
+  let at = -1;
+  for (const l of limits || []) {
+    const m = String(l).match(NO_RISKS_LINE);
+    if (!m) { out.push(l); continue; }
+    if (at < 0) { at = out.length; out.push(null); }
+    for (const h of m[1].split(/\s*,\s*/).map((y) => y.trim()).filter(Boolean)) {
+      if (!shownHeads.has(h.toLowerCase()) && !heads.some((y) => y.toLowerCase() === h.toLowerCase())) heads.push(h);
+    }
+  }
+  if (at >= 0) {
+    if (heads.length) out[at] = `no risks found in our intelligence for: ${heads.join(', ')}`;
+    else out.splice(at, 1);
+  }
+  return out;
+}
 // 25 Dec: an answer reply the JSON readers could not read: the "answer" text
 // itself. Real line breaks inside it (headings) broke the readers even when
 // the reply was whole. Cut off before it closed: up to its last whole
@@ -476,7 +546,7 @@ function buildSections(run, workflow, book) {
     if (Array.isArray(o.findings)) {
       const points = o.findings.map((f) => ({
         text: pointText(f.text), kind: f.kind, heading: f.heading || null, level: f.level || null,
-        why: whyText(f.why || f.why_it_matters), sources: book.nums(f.sources),
+        why: pointText(whyText(f.why || f.why_it_matters)), sources: book.nums(f.sources),
       })).filter((p) => p.sources.length);
       if (points.length || (o.empty_headings || []).length || (o.cut_headings || []).length) {
         sections.push({ title, kind: 'points', points, empty_headings: o.empty_headings || [], ...((o.cut_headings || []).length ? { cut_headings: o.cut_headings } : {}) });
@@ -591,9 +661,9 @@ function buildSections(run, workflow, book) {
     const seen = new Set();
     const items = lists.flatMap((x) => x.items).filter((it) => { const k = it.sources.join(); if (seen.has(k)) return false; seen.add(k); return true; });
     const merged = { title: lists[0].title, kind: 'list', from: lists.some((x) => x.from === 'retrieve_data') ? 'retrieve_data' : lists[0].from, items };
-    return ideasWithShownGaps([merged, ...sections.filter((x) => x.kind !== 'list')]);
+    return withoutRepeatedPoints(ideasWithShownGaps([merged, ...sections.filter((x) => x.kind !== 'list')]));
   }
-  return ideasWithShownGaps(sections);
+  return withoutRepeatedPoints(ideasWithShownGaps(sections));
 }
 
 // 26 Nov (DI tab): the searches found news NAMING the company asked, but no
@@ -1452,7 +1522,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   const ownNameA = understood && understood.client && understood.client.company_name;
   const allLimits = limitsOf(run, evidence);
   const ownSearch = (l) => { const m = String(l).match(/^No news found for "(.*)"/); return Boolean(m && ownNameA && ownNameIn(m[1], ownNameA)); };
-  const limits = allLimits.filter((l) => !ownSearch(l));
+  const limits = joinedRiskLimits(allLimits.filter((l) => !ownSearch(l)), sections);
   const points = pointsForAi(sections);
   let nothing = confidence.level === 'not_enough' || !points.length;
   // a list of the newest / highest-impact news (exact read) is answered by
@@ -1472,7 +1542,7 @@ async function generateAnswer(run, workflow, understood, request, options = {}) 
   const onlyLists = (named.length > 0 && !detailedOn) || (!detailedOn && sections.length > 0 && sections.every((s) => s.kind === 'list' && s.from !== 'retrieve_data'));
   const question = (understood && (understood.question_typed || understood.question_text)) || (request && request.original_query) || '';
   const check = { passed: null, problems: [] };
-  if (allLimits.length !== limits.length) check.hidden_limits = allLimits.filter(ownSearch);
+  if (allLimits.some(ownSearch)) check.hidden_limits = allLimits.filter(ownSearch);
   let aiCalls = 0;
   const foundNews = Object.keys((run && run.sources) || {}).length > 0;
   let summary = codeSummary(sections, nothing, foundNews, named.length > 0 && named[0].from === 'closest' ? 'closest' : named.length > 0);
@@ -1821,5 +1891,5 @@ async function saveAnswer(request, status, content, payload) {
 
 module.exports = {
   listOnlyAnswer, frameworkOf,
-  pointText, ideasWithShownGaps,
+  pointText, ideasWithShownGaps, withoutRepeatedPoints, joinedRiskLimits,
   comparesNothing, comparisonLeftOut, outsideIndustryNote, generateAnswer, saveAnswer, useSaver, checkSummary, sourceBook, codeSummary, chartsOf, renderAnswer, limitsOf, secNumberTable, numbersIn, cutAtSentence, withoutOwnParts, whyText, salvageAnswer, readsClientIn, withoutSaidPoints, tableTextOf, mainPartsOf };
